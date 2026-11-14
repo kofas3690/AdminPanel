@@ -17,15 +17,19 @@ function show(title, text) {
 }
 
 const LABEL = { start: "Starting…", stop: "Stopping…", restart: "Restarting…", pull: "Pulling images…", up: "Applying…" };
+function warn(p) {
+  const o = (p.owners || []).filter((x) => x !== "root");
+  return o.length ? "\n\nThe compose file is owned by " + o.join(", ") + ", who can change what it runs. Applying runs it with root's rights on this machine." : "";
+}
 const ASK = {
   stop: (n) => "Stop every container of the project \"" + n + "\"?",
   restart: (n) => "Restart every container of the project \"" + n + "\"?",
-  up: (n) => "Apply \"" + n + "\"? Containers whose image or settings changed are recreated.",
+  up: (n, p) => "Apply \"" + n + "\"? Containers whose image or settings changed are recreated." + warn(p),
 };
 
 async function act(p, action, btn) {
   if (busy) return;
-  if (ASK[action] && !confirm(ASK[action](p.name))) return;
+  if (ASK[action] && !confirm(ASK[action](p.name, p))) return;
   busy = true; $("err").textContent = "";
   const old = btn.textContent; btn.disabled = true; btn.textContent = LABEL[action];
   show(p.name + ": " + action, "Working. Pulling images can take a few minutes…");
@@ -59,7 +63,7 @@ function draw(d) {
   for (const p of d.projects) {
     const c = el("div", undefined, "proj");
     const h = el("h3", p.name); h.append(" ", el("span", p.status, p.status.startsWith("running") ? "ok" : "muted")); c.append(h);
-    c.append(el("div", p.files.length ? p.files.join(", ") : "The compose file is not on this machine any more.", "muted"));
+    c.append(el("div", p.files.length ? p.files.join(", ") + (p.owners && p.owners.length ? "  (owner: " + p.owners.join(", ") + ")" : "") : "The compose file is not on this machine any more.", "muted"));
     const t = el("table"), th = el("thead"), hr = el("tr");
     for (const x of ["Service", "Container", "Image", "State", "Ports"]) hr.append(el("th", x));
     th.append(hr); t.append(th);

@@ -15,6 +15,8 @@ MAX_PROJECTS = 100
 LOG_LINES = 300
 LOG_CAP = 200_000
 FILE_CAP = 200_000
+MAX_FILE = 1_000_000
+FILE_RE = re.compile(r".*\.ya?ml")
 OUT_CAP = 20_000
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -71,6 +73,23 @@ def safe_path(f):
         p = os.path.dirname(p)
 
 
+def file_ok(real):
+    """The file Docker recorded, after links are resolved: a regular .yml or .yaml file of reasonable size. The path
+    comes from container labels, so anything else (such as /etc/shadow) is ignored rather than opened as root."""
+    try:
+        st = os.lstat(real)
+    except OSError:
+        return False
+    return bool(FILE_RE.fullmatch(real)) and stat.S_ISREG(st.st_mode) and st.st_size <= MAX_FILE
+
+
+def owner(f):
+    try:
+        return pwd.getpwuid(os.lstat(f).st_uid).pw_name
+    except (OSError, KeyError):
+        return "unknown"
+
+
 def projects():
     """The projects Docker lists, as {name: {status, files}}. Only absolute paths of existing regular files are kept."""
     r = docker("compose", "ls", "-a", "--format", "json", timeout=30)
@@ -90,7 +109,7 @@ def projects():
             f = f.strip()
             if f.startswith("/") and ".." not in f.split("/") and os.path.isfile(f):
                 real = safe_path(f)
-                if real:
+                if real and file_ok(real):
                     files.append(real)
         out[name] = {"status": cut(p.get("Status", ""), 80), "files": files}
     return out
@@ -129,7 +148,7 @@ def cmd_list():
         print(json.dumps({"installed": True, "running": True, "compose": False, "projects": []}))
         return
     ps = projects()
-    out = [{"name": n, "status": p["status"], "files": [cut(f, 300) for f in p["files"]], "services": services(n, p["files"])}
+    out = [{"name": n, "status": p["status"], "files": [cut(f, 300) for f in p["files"]], "owners": sorted({owner(f) for f in p["files"]}), "services": services(n, p["files"])}
            for n, p in sorted(ps.items())]
     print(json.dumps({"installed": True, "running": True, "compose": True, "version": cut(c.stdout.strip(), 40), "projects": out}))
 
@@ -141,7 +160,7 @@ def known(name):
     if not p:
         die("Docker has no such Compose project")
     if not p["files"]:
-        die("The compose file is missing, or it or a folder above it can be changed by someone who is not root or in the docker group")
+        die("The compose file is missing, is not a .yml or .yaml file of at most 1 MB, or it or a folder above it can be changed by someone who is not root or in the docker group")
     return p
 
 
@@ -172,7 +191,8 @@ def cmd_file(name):
     out = []
     for f in p["files"]:
         try:
-            with open(f, encoding="utf-8", errors="replace") as fh:
+            fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, encoding="utf-8", errors="replace") as fh:
                 body = fh.read(FILE_CAP)
         except OSError as e:
             body = "(could not read: " + cut(e, 100) + ")"
