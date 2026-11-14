@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Password aging</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .ok { color: var(--ok); } .warn { color: var(--warn, #c69026); } .bad { color: var(--crit, #e5534b); }
+  #edit { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 14px 0; }
+  #edit label { margin-right: 14px; }
+</style>
+<p class="subtabs"><a href="/users.html">Users</a><a href="/logins.html">Login history</a><a href="/groups.html">Groups</a><a href="/sudo.html">Sudo activity</a><a href="/sshkeys.html">SSH keys</a><a href="/aging.html" class="on">Password aging</a><a href="/seccheck.html">Security check</a></p>
+<h1>Password aging</h1>
+<p class="muted">Rules for how long a Linux account's password may be used before it must be changed, how many days before that the user is warned, and
+an optional date when the whole account stops working. They apply to ordinary login accounts only (not root or system accounts), and take effect the
+next time the user signs in. Password hashes are never shown.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Account</th><th>Password changed</th><th>Must change by</th><th>Warn</th><th>Account expires</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<form id="edit" hidden>
+  <h2 id="ehead" style="margin-top:0"></h2>
+  <label><input type="checkbox" id="maxon"> Password must be changed every <input id="maxd" type="number" min="1" max="99998" value="90" style="width:80px"> days</label><br>
+  <label>Warn the user <input id="warn" type="number" min="0" max="30" value="7" style="width:60px"> days before</label><br>
+  <label><input type="checkbox" id="expon"> Account expires on <input id="exp" type="date"></label>
+  <p><button class="primary">Save</button> <button type="button" id="cancel">Cancel</button></p>
+</form>
+<script src="/page/aging.js"></script>
