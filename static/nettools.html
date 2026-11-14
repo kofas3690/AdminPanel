@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network tools</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  form.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  pre.box { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 460px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+</style>
+<p class="subtabs"><a href="/network.html#config">Interfaces</a><a href="/vpn.html">VPN</a><a href="/proxy.html">Proxy</a><a href="/hosts.html">Hosts file</a><a href="/nettools.html" class="on">Tools</a></p>
+<h1>Network tools</h1>
+<p class="muted">Check connectivity <b>from this machine</b>: ping a host, look up its DNS records, test whether a TCP port answers, or trace the route.
+These run on the server, so they can reach networks your own computer cannot. Every use is recorded in the audit log.</p>
+<p id="err" class="crit"></p>
+<form id="form" class="row">
+  <label>Tool <select id="tool">
+    <option value="ping">Ping</option><option value="dns">DNS lookup</option><option value="port">Port check (TCP)</option><option value="trace">Trace route</option>
+  </select></label>
+  <label>Host <input id="host" maxlength="253" placeholder="example.com or 192.168.1.1" required></label>
+  <label id="recl" hidden>Record <select id="record"><option>A</option><option>AAAA</option><option>MX</option><option>NS</option><option>TXT</option><option>CNAME</option><option>SOA</option><option>PTR</option></select></label>
+  <label id="portl" hidden>Port <input id="port" type="number" min="1" max="65535" value="443" style="width:90px"></label>
+  <button class="primary" id="go">Run</button>
+</form>
+<pre id="out" class="box">Choose a tool and a host, then press Run.</pre>
+<script src="/page/nettools.js"></script>
