@@ -1,0 +1,110 @@
+#!/usr/bin/python3 -I
+"""Root helper for the Volumes page (Docker): list volumes with their size and whether a container uses them, and
+remove one that nothing uses.
+
+Access to Docker is the same as root, so this helper allows two things only. A volume is named by its Docker name,
+which must be one Docker itself lists. Removal is plain `docker volume rm`, never forced, so Docker refuses a volume a
+container still uses. It cannot prune, create, inspect contents or touch containers or images."""
+import json, os, re, subprocess, sys
+
+DOCKER = "/usr/bin/docker"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+MAX = 500
+CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def docker(*args, timeout=90):
+    try:
+        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        die("Docker did not answer in time", 1)
+
+
+def cut(v, n=200):
+    return CTRL.sub("", str(v))[:n]
+
+
+def last_error(r, default="failed"):
+    e = (r.stderr or r.stdout or default).strip().splitlines()
+    return cut(e[-1] if e else default, 240)
+
+
+def volumes():
+    r = docker("volume", "ls", "--format", "{{json .}}")
+    if r.returncode != 0:
+        die(last_error(r, "docker volume ls failed"), 1)
+    out = {}
+    for line in r.stdout.splitlines()[:MAX]:
+        try:
+            v = json.loads(line)
+        except ValueError:
+            continue
+        n = str(v.get("Name", ""))
+        if NAME_RE.fullmatch(n):
+            out[n] = {"name": n, "driver": cut(v.get("Driver", ""), 30), "size": "", "links": None}
+    return out
+
+
+def sizes(vols):
+    """Sizes and the number of containers using each volume, from `docker system df -v` (best effort)."""
+    r = docker("system", "df", "-v", "--format", "json", timeout=180)
+    if r.returncode != 0:
+        return
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        return
+    for v in (data.get("Volumes") or [])[:MAX] if isinstance(data, dict) else []:
+        n = str(v.get("Name", ""))
+        if n in vols:
+            vols[n]["size"] = cut(v.get("Size", ""), 30)
+            try:
+                vols[n]["links"] = int(v.get("Links"))
+            except (TypeError, ValueError):
+                pass
+
+
+def cmd_list():
+    if not os.path.exists(DOCKER):
+        print(json.dumps({"installed": False, "running": False, "volumes": []}))
+        return
+    v = docker("version", "--format", "{{.Server.Version}}", timeout=15)
+    if v.returncode != 0:
+        print(json.dumps({"installed": True, "running": False, "volumes": [], "error": last_error(v, "the Docker service is not running")}))
+        return
+    vols = volumes()
+    sizes(vols)
+    out = sorted(vols.values(), key=lambda x: x["name"])
+    print(json.dumps({"installed": True, "running": True, "volumes": out}))
+
+
+def cmd_remove(name):
+    if not NAME_RE.fullmatch(name or ""):
+        die("invalid volume name")
+    if name not in volumes():
+        die("Docker has no such volume")
+    r = docker("volume", "rm", name, timeout=120)
+    if r.returncode != 0:
+        die(last_error(r), 1)
+    print("ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True}))
+    if len(a) == 2 and a[0] == "remove":
+        return cmd_remove(a[1])
+    die("usage: list | remove NAME | check")
+
+
+main()

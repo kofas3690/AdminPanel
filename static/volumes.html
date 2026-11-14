@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volumes</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .ok { color: var(--ok); }
+  td.m { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; }
+</style>
+<p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html" class="on">Volumes</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
+<h1>Volumes</h1>
+<p class="muted">Docker volumes hold the data of containers, such as a database's files. You can see how big each one is and whether a container
+uses it. A volume that no container uses can be removed, but <b>removing a volume deletes its data for good</b>, so you must type its name to
+confirm. A volume a container still uses cannot be removed here, and nothing is ever forced. Take a backup first if you might need the data.</p>
+<p id="err" class="crit"></p>
+<p id="banner" class="muted"></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Volume</th><th>Size</th><th>Used by containers</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<script src="/page/volumes.js"></script>
