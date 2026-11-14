@@ -51,6 +51,7 @@ from certrenew import router as certrenew_router
 from weblogs import router as weblogs_router
 from hosts import router as hosts_router
 from compose import router as compose_router
+from databases import router as databases_router
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -111,6 +112,7 @@ app.include_router(certrenew_router)
 app.include_router(weblogs_router)
 app.include_router(hosts_router)
 app.include_router(compose_router)
+app.include_router(databases_router)
 
 app.include_router(fleet_router)
 app.include_router(health_router)

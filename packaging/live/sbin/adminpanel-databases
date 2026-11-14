@@ -1,0 +1,106 @@
+#!/usr/bin/python3 -I
+"""Root helper for the Databases page: a read-only overview of MariaDB/MySQL and PostgreSQL on this machine.
+
+It takes no input from the caller. It runs a few fixed queries and prints what they return: the version, how long the
+server has been up, how many connections are open and the size of every database. It never reads table contents,
+user accounts or passwords, and never changes anything."""
+import json, os, re, subprocess, sys
+
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/nonexistent"}
+MYSQL_BINS = ("/usr/bin/mariadb", "/usr/bin/mysql")
+PSQL = "/usr/bin/psql"
+RUNUSER = "/usr/sbin/runuser"
+MAX_DBS = 200
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def cut(v, n=120):
+    return CTRL.sub("", str(v))[:n]
+
+
+def run(args, timeout=20):
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout, env=ENV,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, "the server did not answer in time"
+    except OSError as e:
+        return None, cut(e)
+    if r.returncode != 0:
+        e = (r.stderr or r.stdout or "failed").strip().splitlines()
+        return None, cut(e[-1] if e else "failed", 200)
+    return r.stdout, None
+
+
+def num(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def mysql():
+    bin_ = next((b for b in MYSQL_BINS if os.path.exists(b)), None)
+    if not bin_:
+        return {"installed": False}
+    base = [bin_, "--no-defaults", "--batch", "--raw", "--skip-column-names", "-e"]
+    out, err = run(base + ["SELECT VERSION()"])
+    if err:
+        return {"installed": True, "running": False, "error": err}
+    res = {"installed": True, "running": True, "version": cut(out.strip(), 60)}
+    st, _ = run(base + ["SHOW GLOBAL STATUS WHERE Variable_name IN ('Uptime','Threads_connected','Questions')"])
+    vals = {}
+    for line in (st or "").splitlines():
+        p = line.split("\t")
+        if len(p) == 2:
+            vals[p[0]] = num(p[1])
+    res.update({"uptime": vals.get("Uptime"), "connections": vals.get("Threads_connected"), "queries": vals.get("Questions")})
+    dbs, _ = run(base + ["SELECT table_schema, COALESCE(SUM(data_length+index_length),0), COUNT(*) FROM information_schema.tables "
+                         "GROUP BY table_schema ORDER BY table_schema"])
+    out_dbs = []
+    for line in (dbs or "").splitlines()[:MAX_DBS]:
+        p = line.split("\t")
+        if len(p) == 3:
+            out_dbs.append({"name": cut(p[0], 80), "size": num(p[1]), "tables": num(p[2]),
+                            "system": p[0] in ("information_schema", "performance_schema", "mysql", "sys")})
+    res["databases"] = out_dbs
+    return res
+
+
+def postgres():
+    if not os.path.exists(PSQL):
+        return {"installed": False}
+    base = [RUNUSER, "-u", "postgres", "--", PSQL, "-X", "-At", "-F", "|", "-c"]
+    out, err = run(base + ["SHOW server_version"])
+    if err:
+        return {"installed": True, "running": False, "error": err}
+    res = {"installed": True, "running": True, "version": cut(out.strip(), 60)}
+    up, _ = run(base + ["SELECT extract(epoch FROM now()-pg_postmaster_start_time())::bigint"])
+    cn, _ = run(base + ["SELECT count(*) FROM pg_stat_activity"])
+    res.update({"uptime": num((up or "").strip()), "connections": num((cn or "").strip())})
+    dbs, _ = run(base + ["SELECT datname, pg_database_size(datname) FROM pg_database WHERE NOT datistemplate ORDER BY datname"])
+    out_dbs = []
+    for line in (dbs or "").splitlines()[:MAX_DBS]:
+        p = line.split("|")
+        if len(p) == 2:
+            out_dbs.append({"name": cut(p[0], 80), "size": num(p[1]), "tables": None, "system": p[0] == "postgres"})
+    res["databases"] = out_dbs
+    return res
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        print(json.dumps({"mysql": mysql(), "postgres": postgres()}))
+    elif a == ["check"]:
+        print(json.dumps({"ok": True}))
+    else:
+        die("usage: list | check")
+
+
+main()
