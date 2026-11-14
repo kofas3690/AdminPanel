@@ -1,0 +1,115 @@
+#!/usr/bin/python3 -I
+"""Root helper for the Images page (Docker): list images, remove one that no container uses, prune dangling images.
+
+Access to Docker is the same as root, so this helper allows three things only. An image is named by its 64-letter id,
+which must be one Docker itself lists. Removal never uses --force, so Docker refuses an image a container still uses,
+and `prune` removes only dangling images (untagged leftovers), never tagged ones and never volumes or containers."""
+import json, os, re, subprocess, sys
+
+DOCKER = "/usr/bin/docker"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+ID_RE = re.compile(r"[0-9a-f]{64}")
+MAX = 500
+CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def docker(*args, timeout=60):
+    try:
+        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        die("Docker did not answer in time", 1)
+
+
+def cut(v, n=200):
+    return CTRL.sub("", str(v))[:n]
+
+
+def bare(i):
+    return str(i).replace("sha256:", "")
+
+
+def last_error(r, default="failed"):
+    e = (r.stderr or r.stdout or default).strip().splitlines()
+    return cut(e[-1] if e else default, 240)
+
+
+def images():
+    r = docker("images", "-a", "--no-trunc", "--format", "{{json .}}")
+    if r.returncode != 0:
+        die(last_error(r, "docker images failed"), 1)
+    out = []
+    for line in r.stdout.splitlines()[:MAX]:
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        i = bare(c.get("ID", ""))
+        if ID_RE.fullmatch(i):
+            out.append((i, c))
+    return out
+
+
+def in_use():
+    r = docker("container", "ls", "-a", "-q", "--no-trunc")
+    ids = [x for x in r.stdout.split() if ID_RE.fullmatch(x)][:MAX] if r.returncode == 0 else []
+    if not ids:
+        return set()
+    r = docker("inspect", "--format", "{{.Image}}", *ids)
+    return {bare(x) for x in r.stdout.split()} if r.returncode == 0 else set()
+
+
+def cmd_list():
+    if not os.path.exists(DOCKER):
+        print(json.dumps({"installed": False, "running": False, "images": []}))
+        return
+    v = docker("version", "--format", "{{.Server.Version}}", timeout=15)
+    if v.returncode != 0:
+        print(json.dumps({"installed": True, "running": False, "images": [], "error": last_error(v, "the Docker service is not running")}))
+        return
+    used = in_use()
+    out = []
+    for i, c in images():
+        repo, tag = cut(c.get("Repository", ""), 120), cut(c.get("Tag", ""), 60)
+        out.append({"id": i, "repository": repo, "tag": tag, "dangling": repo == "<none>" and tag == "<none>",
+                    "size": cut(c.get("Size", ""), 30), "created": cut(c.get("CreatedSince", ""), 40), "used": i in used})
+    print(json.dumps({"installed": True, "running": True, "images": out}))
+
+
+def cmd_remove(i):
+    if not ID_RE.fullmatch(i or ""):
+        die("invalid image id")
+    if i not in {x for x, _ in images()}:
+        die("Docker has no such image")
+    r = docker("rmi", i, timeout=120)
+    if r.returncode != 0:
+        die(last_error(r), 1)
+    print("ok")
+
+
+def cmd_prune():
+    r = docker("image", "prune", "-f", timeout=300)
+    if r.returncode != 0:
+        die(last_error(r), 1)
+    print(CTRL.sub("", r.stdout).strip()[-2000:] or "ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True}))
+    if a == ["prune"]:
+        return cmd_prune()
+    if len(a) == 2 and a[0] == "remove":
+        return cmd_remove(a[1])
+    die("usage: list | remove ID | prune | check")
+
+
+main()
