@@ -32,6 +32,27 @@
 </table></div>
 <p class="muted" id="restore"></p>
 
+<div id="browse" class="card" hidden>
+  <h2 id="browsehead" style="margin-top:0"></h2>
+  <form id="bform" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <label>Only names containing <input id="bfilter" maxlength="200" placeholder="etc/nginx, notes.txt..."></label>
+    <button class="primary">Search</button>
+    <button type="button" id="bclose">Close</button>
+  </form>
+  <p class="muted" id="bnote"></p>
+  <div id="blist" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-family:monospace;font-size:12px"></div>
+  <p><button id="rsel" disabled>Restore selected</button> <button id="rall">Restore everything</button> <span id="rmsg" class="muted"></span></p>
+</div>
+
+<h2>Restored folders</h2>
+<p class="muted">Restoring copies files out of a backup into a protected folder on this machine (only root can open it). It never overwrites your live files.
+To put something back, sign in on the console and copy it from the folder shown, for example
+<code>sudo cp -a /var/lib/adminpanel/restore/&lt;folder&gt;/etc/hostname /etc/hostname</code>. Delete a restored folder when you are done with it; up to 3 can exist.</p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Restored from</th><th>Files</th><th>Size</th><th>Folder</th><th></th></tr></thead>
+  <tbody id="restores"></tbody>
+</table></div>
+
 <h2>Settings</h2>
 <form id="form">
   <label>Folders to save (one full path per line)

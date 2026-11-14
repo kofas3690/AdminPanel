@@ -4,7 +4,7 @@
 Archives are written to one fixed folder that only root can read, so the panel can list and delete
 them but never read their contents. Which folders are saved, how often, and how many are kept is a small
 settings file written only by this helper after checking every value."""
-import fcntl, json, os, re, shutil, subprocess, sys, time
+import fcntl, json, os, re, shutil, subprocess, sys, tarfile, time
 
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 LOCAL_DEST = "/var/backups/adminpanel"
@@ -20,6 +20,14 @@ STATE = "/var/lib/adminpanel"
 CONF = STATE + "/backup.json"
 LAST = STATE + "/backup-last.json"
 LOCK = STATE + "/backup.lock"
+RESTORE = STATE + "/restore"
+STEM_RE = re.compile(r"adminpanel-backup-\d{8}-\d{6}")
+MAX_RESTORES = 3
+MAX_PATHS = 50
+MAX_SHOWN = 1000
+MAX_FILTER = 200
+RESTORE_MARGIN = 200 * 1024 * 1024
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
 SYSTEMCTL = "/usr/bin/systemctl"
 TAR = "/usr/bin/tar"
 NAME_RE = re.compile(r"adminpanel-backup-\d{8}-\d{6}\.tar\.gz")
@@ -358,15 +366,159 @@ def cmd_delete(name):
     print("deleted")
 
 
+def clean(name):
+    """A member name as it is shown and compared: no control characters, no leading ./ or /."""
+    n = CTRL.sub("", name)
+    while n.startswith("./") or n.startswith("/"):
+        n = n[2:] if n.startswith("./") else n[1:]
+    return n
+
+
+def kind(m):
+    return "d" if m.isdir() else "l" if (m.issym() or m.islnk()) else "f" if m.isfile() else "o"
+
+
+def cmd_contents(name):
+    """List what is inside one copy: the names, sizes and kinds, optionally only those containing a plain-text filter."""
+    p = known(name)
+    flt = sys.stdin.read(MAX_FILTER + 1)
+    if len(flt) > MAX_FILTER:
+        die("the filter is too long")
+    flt = CTRL.sub("", flt).strip().lower()
+    total = matched = 0
+    shown = []
+    try:
+        with tarfile.open(p, "r|gz") as tf:
+            for m in tf:
+                total += 1
+                n = clean(m.name)
+                if flt and flt not in n.lower():
+                    continue
+                matched += 1
+                if len(shown) < MAX_SHOWN:
+                    shown.append({"name": n[:400], "size": m.size if m.isfile() else 0, "kind": kind(m)})
+    except (tarfile.TarError, OSError, EOFError) as e:
+        die("this archive could not be read: " + CTRL.sub("", str(e))[:120], 1)
+    print(json.dumps({"total": total, "matched": matched, "shown": shown, "truncated": matched > len(shown)}))
+
+
+def wanted(name, paths):
+    n = clean(name)
+    return not paths or any(n == q or n.startswith(q + "/") for q in paths)
+
+
+def check_paths(paths):
+    if not isinstance(paths, list) or len(paths) > MAX_PATHS:
+        die("choose at most " + str(MAX_PATHS) + " paths, or none to restore everything")
+    out = []
+    for q in paths:
+        if not isinstance(q, str):
+            die("invalid path")
+        q = clean(q).rstrip("/")
+        if not q or len(q) > 500 or ".." in q.split("/") or CTRL.search(q):
+            die("invalid path")
+        out.append(q)
+    return out
+
+
+def restore_dirs():
+    try:
+        return sorted(n for n in os.listdir(RESTORE) if STEM_RE.fullmatch(n))
+    except OSError:
+        return []
+
+
+def cmd_restore(name):
+    """Extract a whole copy, or chosen paths of it, into a private staging folder. Nothing outside that folder is ever
+    written: the standard 'data' extraction filter refuses names outside it and links that point outside it, and removes
+    set-uid bits and world-writable permissions. Live files are never touched."""
+    p = known(name)
+    try:
+        req = json.loads(sys.stdin.read(100000) or "{}")
+    except ValueError:
+        die("invalid request")
+    paths = check_paths(req.get("paths", []))
+    stem = name[:-len(".tar.gz")]
+    if not STEM_RE.fullmatch(stem):
+        die("no such backup")
+    dest = os.path.join(RESTORE, stem)
+    if os.path.lexists(dest):
+        die("this copy was already restored: delete that restored folder first")
+    if len(restore_dirs()) >= MAX_RESTORES:
+        die("there are already " + str(MAX_RESTORES) + " restored folders: delete one first")
+    os.makedirs(RESTORE, 0o700, exist_ok=True)
+    os.chmod(RESTORE, 0o700)
+    need = count = 0
+    try:
+        with tarfile.open(p, "r|gz") as tf:
+            for m in tf:
+                if wanted(m.name, paths):
+                    count += 1
+                    need += m.size if m.isfile() else 0
+    except (tarfile.TarError, OSError, EOFError) as e:
+        die("this archive could not be read: " + CTRL.sub("", str(e))[:120], 1)
+    if not count:
+        die("nothing in this copy matches the chosen paths")
+    if shutil.disk_usage(RESTORE).free < need + RESTORE_MARGIN:
+        die("not enough free space to restore (" + str(need // 1048576) + " MB needed plus a safety margin)")
+    os.mkdir(dest, 0o700)
+    done = skipped = 0
+    try:
+        with tarfile.open(p, "r|gz") as tf:
+            for m in tf:
+                if not wanted(m.name, paths):
+                    continue
+                try:
+                    tf.extract(m, dest, filter="data")
+                    done += 1
+                except (tarfile.FilterError, OSError):
+                    skipped += 1
+    except (tarfile.TarError, OSError, EOFError) as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        die("the restore stopped: " + CTRL.sub("", str(e))[:120], 1)
+    print(json.dumps({"ok": True, "folder": dest, "restored": done, "skipped": skipped}))
+
+
+def cmd_restores():
+    out = []
+    for n in restore_dirs():
+        d = os.path.join(RESTORE, n)
+        if os.path.islink(d) or not os.path.isdir(d):
+            continue
+        files = size = 0
+        for root, dirs, fs in os.walk(d, followlinks=False):
+            for f in fs:
+                files += 1
+                try:
+                    size += os.lstat(os.path.join(root, f)).st_size
+                except OSError:
+                    pass
+            if files > 200000:
+                break
+        out.append({"name": n, "path": d, "files": files, "size": size, "t": int(os.lstat(d).st_mtime)})
+    print(json.dumps({"restores": out, "dir": RESTORE}))
+
+
+def cmd_restore_delete(name):
+    if not STEM_RE.fullmatch(name or ""):
+        die("invalid name")
+    d = os.path.join(RESTORE, name)
+    if not os.path.lexists(d) or os.path.islink(d) or not os.path.isdir(d):
+        die("no such restored folder")
+    shutil.rmtree(d)
+    print("deleted")
+
+
 def main():
     a = sys.argv[1:]
     one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start}
-    two = {"verify": cmd_verify, "delete": cmd_delete}
+    one["restores"] = cmd_restores
+    two = {"verify": cmd_verify, "delete": cmd_delete, "contents": cmd_contents, "restore": cmd_restore, "restore-delete": cmd_restore_delete}
     if len(a) == 1 and a[0] in one:
         return one[a[0]]()
     if len(a) == 2 and a[0] in two:
         return two[a[0]](a[1])
-    die("usage: status | set | start | run | run-scheduled | verify NAME | delete NAME")
+    die("usage: status | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
 
 
 main()

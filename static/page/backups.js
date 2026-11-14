@@ -62,12 +62,11 @@ function drawCopies(d) {
       if (!r.ok) $("err").textContent = await errText(r);
       load(false);
     };
-    td.append(v, " ", x); tr.append(td); tb.append(tr);
+    const br = el("button", "Browse and restore"); br.onclick = () => openBrowse(a);
+    td.append(v, " ", br, " ", x); tr.append(td); tb.append(tr);
   }
   const r = $("restore"); r.replaceChildren();
-  r.append("To restore, sign in on the console and run, for example: ");
-  r.append(el("code", "sudo tar -xzf " + (d.dest_path || "/var/backups/adminpanel") + "/" + (list[0] ? list[0].name : "FILE") + " -C /tmp/restore"));
-  r.append(" (create the folder first), then copy back what you need. Copies are readable only by root, so this page cannot restore for you.");
+  r.append("Use Browse and restore to look inside a copy and restore all of it or chosen files into a protected folder (see Restored folders below).");
 }
 
 async function fillDest(current, targets) {
@@ -86,7 +85,7 @@ async function load(fillForm) {
   const r = await api("/api/backup");
   if (!r.ok) { $("err").textContent = await errText(r); return; }
   const d = await r.json();
-  drawState(d); drawCopies(d);
+  drawState(d); drawCopies(d); loadRestores();
   if (fillForm) {
     $("sources").value = d.config.sources.join("\n");
     await fillDest(d.config.dest, d.targets);
@@ -111,3 +110,69 @@ $("form").addEventListener("submit", async (e) => {
   load(false);
 });
 load(true);
+
+// Browse a copy and restore into a protected folder
+let current = null;
+const picked = new Set();
+
+function openBrowse(a) {
+  current = a; picked.clear();
+  $("browse").hidden = false; $("browsehead").textContent = "Copy from " + when(a.t);
+  $("bfilter").value = ""; $("rmsg").textContent = "";
+  search(); $("browse").scrollIntoView();
+}
+function updatePicked() {
+  $("rsel").disabled = picked.size === 0 || picked.size > 50;
+  $("rsel").textContent = "Restore selected" + (picked.size ? " (" + picked.size + ")" : "");
+}
+async function search() {
+  $("err").textContent = ""; $("bnote").textContent = "Reading the copy… large copies can take a minute."; $("blist").replaceChildren();
+  const r = await send("POST", "/api/backup/contents", { name: current.name, filter: $("bfilter").value });
+  if (!r.ok) { $("bnote").textContent = ""; $("err").textContent = await errText(r); return; }
+  const d = await r.json(), box = $("blist");
+  $("bnote").textContent = d.total + " items in the copy" + ($("bfilter").value ? ", " + d.matched + " match" : "") + (d.truncated ? "; showing the first " + d.shown.length + ", narrow the search to see others" : "") + ". Tick up to 50.";
+  for (const m of d.shown) {
+    const row = el("label"); row.style.display = "block";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = picked.has(m.name);
+    cb.onchange = () => { cb.checked ? picked.add(m.name) : picked.delete(m.name); updatePicked(); };
+    row.append(cb, " " + m.name + (m.kind === "d" ? "/" : m.kind === "f" ? "  (" + fmtBytes(m.size) + ")" : m.kind === "l" ? "  (link)" : ""));
+    box.append(row);
+  }
+  if (!d.shown.length) box.append(el("span", "Nothing matches.", "muted"));
+  updatePicked();
+}
+async function doRestore(paths, btn) {
+  const what = paths.length ? paths.length + " chosen item" + (paths.length === 1 ? "" : "s") : "everything in this copy";
+  if (!confirm("Restore " + what + " into a protected folder on this machine? Your live files are not touched.")) return;
+  $("err").textContent = ""; $("rmsg").textContent = "Restoring… this can take a while."; btn.disabled = true;
+  const r = await send("POST", "/api/backup/restore", { name: current.name, paths });
+  if (!r.ok) $("rmsg").textContent = ""; 
+  if (!r.ok) $("err").textContent = await errText(r);
+  else { const j = await r.json(); $("rmsg").textContent = "Restored " + j.restored + " item" + (j.restored === 1 ? "" : "s") + " to " + j.folder + (j.skipped ? ". Skipped " + j.skipped + " unsafe or unreadable item(s) (for example links pointing outside the folder)." : "."); }
+  updatePicked(); $("rall").disabled = false; loadRestores();
+}
+$("bform").onsubmit = (e) => { e.preventDefault(); search(); };
+$("bclose").onclick = () => { $("browse").hidden = true; current = null; };
+$("rsel").onclick = () => doRestore([...picked], $("rsel"));
+$("rall").onclick = () => doRestore([], $("rall"));
+
+async function loadRestores() {
+  const r = await api("/api/backup/restores");
+  const tb = $("restores"); tb.replaceChildren();
+  if (!r.ok) return;
+  const d = await r.json();
+  if (!d.restores.length) { const tr = el("tr"), td = el("td", "Nothing restored.", "muted"); td.colSpan = 5; tr.append(td); tb.append(tr); }
+  for (const x of d.restores) {
+    const tr = el("tr");
+    tr.append(el("td", x.name.replace("adminpanel-backup-", "")), el("td", String(x.files)), el("td", fmtBytes(x.size)));
+    const f = el("td"); f.append(el("code", x.path)); tr.append(f);
+    const ac = el("td"), b = el("button", "Delete");
+    b.onclick = async () => {
+      if (!confirm("Delete the restored folder " + x.name + " and everything in it?")) return;
+      const rr = await send("POST", "/api/backup/restore/delete", { name: x.name });
+      if (!rr.ok) $("err").textContent = await errText(rr);
+      loadRestores();
+    };
+    ac.append(b); tr.append(ac); tb.append(tr);
+  }
+}

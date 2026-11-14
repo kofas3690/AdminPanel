@@ -30,6 +30,20 @@ class Copy(BaseModel):
     name: str = Field(pattern=NAME)
 
 
+class Browse(BaseModel):
+    name: str = Field(pattern=NAME)
+    filter: str = Field(default="", max_length=200)
+
+
+class Restore(BaseModel):
+    name: str = Field(pattern=NAME)
+    paths: List[str] = Field(default_factory=list, max_length=50)
+
+
+class Folder(BaseModel):
+    name: str = Field(pattern=r"^adminpanel-backup-\d{8}-\d{6}$")
+
+
 def run(*args, stdin=None, timeout=60):
     kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:
@@ -79,5 +93,40 @@ def verify(body: Copy, user: str = Depends(current_user)):
 def delete(body: Copy, request: Request, user: str = Depends(current_user)):
     r = run("delete", body.name)
     audit(user, request.client.host, "backup_delete", target=body.name, ok=(r.returncode == 0))
+    must(r)
+    return {"ok": True}
+
+
+@router.post("/contents")
+def contents(body: Browse, user: str = Depends(current_user)):
+    try:
+        return json.loads(must(run("contents", body.name, stdin=body.filter, timeout=3700)).stdout)
+    except ValueError:
+        raise HTTPException(500, "The backup helper returned something unexpected")
+
+
+@router.post("/restore")
+def restore(body: Restore, request: Request, user: str = Depends(current_user)):
+    paths = [p for p in body.paths if p.strip() and len(p) <= 500]
+    r = run("restore", body.name, stdin=json.dumps({"paths": paths}), timeout=3700)
+    audit(user, request.client.host, "backup_restore", target=body.name, ok=(r.returncode == 0), paths=len(paths))
+    try:
+        return json.loads(must(r).stdout)
+    except ValueError:
+        raise HTTPException(500, "The backup helper returned something unexpected")
+
+
+@router.get("/restores")
+def restores(user: str = Depends(current_user)):
+    try:
+        return json.loads(must(run("restores")).stdout)
+    except ValueError:
+        raise HTTPException(500, "The backup helper returned something unexpected")
+
+
+@router.post("/restore/delete")
+def restore_delete(body: Folder, request: Request, user: str = Depends(current_user)):
+    r = run("restore-delete", body.name, timeout=300)
+    audit(user, request.client.host, "backup_restore_delete", target=body.name, ok=(r.returncode == 0))
     must(r)
     return {"ok": True}
