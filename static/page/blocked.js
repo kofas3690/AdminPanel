@@ -55,4 +55,43 @@ async function load() {
   $("err").textContent = "";
   draw(await r.json());
 }
+
+async function manualLoad() {
+  const r = await api("/api/blocked/manual");
+  if (!r.ok) { $("manualmsg").textContent = await errText(r); return; }
+  const d = await r.json();
+  $("manualmsg").textContent = d.firewall_active ? ""
+    : "The firewall is switched off, so these blocks are saved but do nothing until you turn it on (Firewall page).";
+  const tb = $("manual"); tb.replaceChildren();
+  if (!d.blocks.length) { const tr = el("tr"), td = el("td", "Nothing is blocked by hand.", "muted"); td.colSpan = 2; tr.append(td); tb.append(tr); }
+  for (const a of d.blocks) {
+    const tr = el("tr"), b = el("button", "Unblock");
+    b.onclick = () => unblock(a, b);
+    const td = el("td"); td.append(b);
+    tr.append(el("td", a), td); tb.append(tr);
+  }
+}
+async function post(path, address) {
+  return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address }) });
+}
+async function unblock(a, btn) {
+  if (!confirm("Unblock " + a + "?")) return;
+  $("err").textContent = ""; btn.disabled = true;
+  const r = await post("/api/blocked/unblock", a);
+  if (!r.ok) $("err").textContent = a + ": " + await errText(r);
+  manualLoad();
+}
+$("blockform").onsubmit = async (e) => {
+  e.preventDefault();
+  const a = $("addr").value.trim();
+  if (!a) return;
+  if (!confirm("Block all traffic from " + a + "?")) return;
+  $("err").textContent = ""; $("blockbtn").disabled = true;
+  const r = await post("/api/blocked/block", a);
+  $("blockbtn").disabled = false;
+  if (!r.ok) $("err").textContent = await errText(r);
+  else $("addr").value = "";
+  manualLoad();
+};
+manualLoad();
 load();

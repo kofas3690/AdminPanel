@@ -15,9 +15,22 @@
 </style>
 <p class="subtabs"><a href="/firewall.html">Firewall</a><a href="/blocked.html" class="on">Blocked addresses</a><a href="/listening.html">Listening ports</a></p>
 <h1>Blocked addresses</h1>
-<p class="muted">fail2ban watches the logs and blocks an address for a while after too many failed sign-ins. Here you can see what it
-is blocking and lift a block, for example if you locked yourself out. Adding or changing blocks is left to the command line on purpose.</p>
+<p class="muted">Block an address or a network by hand, and see what fail2ban is blocking on its own. A block here is a firewall rule that
+refuses <b>all</b> traffic from that address, including the panel and SSH. The panel will not let you block your own address, this machine's addresses
+or a huge network. Docker ports that are published to the world are not covered by these firewall rules.</p>
+<h2>Blocked by you</h2>
+<form id="blockform" class="row" autocomplete="off">
+  <input id="addr" placeholder="203.0.113.5 or 203.0.113.0/24" size="34" maxlength="50" spellcheck="false">
+  <button id="blockbtn" type="submit">Block</button>
+</form>
+<p id="manualmsg" class="muted"></p>
 <p id="err" class="crit"></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Address or network</th><th></th></tr></thead>
+  <tbody id="manual"></tbody>
+</table></div>
+<h2>Blocked automatically by fail2ban</h2>
+<p class="muted">fail2ban watches the logs and blocks an address for a while after too many failed sign-ins. You can lift one of its blocks, for example if you locked yourself out.</p>
 <p id="banner" class="muted"></p>
 <div id="jails"></div>
 <script src="/page/blocked.js"></script>

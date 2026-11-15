@@ -4,6 +4,9 @@ import ipaddress, re, subprocess, sys
 UFW = "/usr/sbin/ufw"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 SSH_LINE = re.compile(r"(^|[\s/])22(/tcp|\s|$)|OpenSSH|\bssh\b")
+BLOCK_COMMENT = "adminpanel block"
+BLOCK_LINE = re.compile(r"^ufw (?:insert \d+ |prepend )?deny from (\S+)(?: to any)? comment ['\"]?" + BLOCK_COMMENT + r"['\"]?$")
+MAX_BLOCKS = 200
 
 
 def die(msg):
@@ -46,10 +49,60 @@ def rule_args(port, proto, source):
     return ["proto", proto, "from", source, "to", "any", "port", str(port)]
 
 
+def norm_block(text):
+    """A block target as ufw will store it: an address, or a network that is not absurdly wide."""
+    try:
+        net = ipaddress.ip_network((text or "").strip(), strict=False)
+    except ValueError:
+        die("That is not an IP address or a network such as 203.0.113.0/24")
+    if net.prefixlen < (8 if net.version == 4 else 16):
+        die("That network is too large to block here. Use a narrower one (IPv4 /8 or smaller, IPv6 /16 or smaller)")
+    if net.network_address.is_loopback or net.network_address.is_unspecified or net.network_address.is_multicast:
+        die("That address cannot be blocked")
+    return str(net.network_address) if net.num_addresses == 1 else str(net)
+
+
+def own_addresses():
+    """Addresses of this machine, read from /proc (no program needed)."""
+    out = []
+    try:
+        last = None
+        with open("/proc/net/fib_trie", encoding="ascii", errors="replace") as f:
+            for line in f:
+                t = line.strip()
+                if t.startswith("|--"):
+                    last = t[3:].strip()
+                elif "/32 host LOCAL" in t and last:
+                    try:
+                        out.append(ipaddress.ip_address(last))
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    try:
+        with open("/proc/net/if_inet6", encoding="ascii", errors="replace") as f:
+            for line in f:
+                h = line.split()[0]
+                if len(h) == 32:
+                    out.append(ipaddress.ip_address(int(h, 16)))
+    except (OSError, ValueError, IndexError):
+        pass
+    return out
+
+
+def current_blocks():
+    out = []
+    for line in ufw("show", "added").stdout.splitlines():
+        m = BLOCK_LINE.match(line.strip())
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
 def main():
     a = sys.argv[1:]
     if not a:
-        die("usage: status|added|allow|delete|enable")
+        die("usage: status|added|allow|delete|enable|blocks|block ADDRESS|unblock ADDRESS")
     cmd, rest = a[0], a[1:]
 
     if cmd == "status" and not rest:
@@ -70,6 +123,33 @@ def main():
         if not ok:
             die("refusing to enable: no SSH (22/tcp) allow rule exists yet")
         show(ufw("--force", "enable"))
+    if cmd == "blocks" and not rest:
+        print("\n".join(current_blocks()))
+        return
+    if cmd == "block" and len(rest) == 1:
+        target = norm_block(rest[0])
+        net = ipaddress.ip_network(target, strict=False)
+        if any(a in net for a in own_addresses()):
+            die("That would block this machine's own address")
+        have = current_blocks()
+        if target in have:
+            die("That address is already blocked")
+        if len(have) >= MAX_BLOCKS:
+            die("Too many blocks. Unblock some first")
+        r = ufw("prepend", "deny", "from", target, "comment", BLOCK_COMMENT)
+        if r.returncode != 0:
+            die((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "ufw failed")
+        print("ok")
+        return
+    if cmd == "unblock" and len(rest) == 1:
+        target = norm_block(rest[0])
+        if target not in current_blocks():
+            die("That address was not blocked by this page")
+        r = ufw("delete", "deny", "from", target)
+        if r.returncode != 0:
+            die((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "ufw failed")
+        print("ok")
+        return
     die("unknown or malformed command")
 
 
