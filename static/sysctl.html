@@ -8,9 +8,11 @@
 <style>
   .tbl-wrap { overflow-x: auto; }
   .ok { color: var(--ok); } .warn { color: var(--warn, #c69026); }
-  td.desc { max-width: 380px; }
+  td.desc { width: 42%; min-width: 200px; }
   td input[type=number] { width: 110px; }
-  td:first-child { min-width: 250px; } code { word-break: normal; }
+  code { overflow-wrap: anywhere; font-size: 12.5px; }
+  td:first-child { min-width: 270px; }
+  th:nth-child(3), th:nth-child(4), th:nth-child(5) { width: 80px; }
 </style>
 <p class="subtabs"><a href="/hardware.html">Hardware</a><a href="/kernel.html">Kernel</a><a href="/sysctl.html" class="on">Kernel settings</a></p>
 <h1>Kernel settings</h1>
