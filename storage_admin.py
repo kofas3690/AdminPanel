@@ -24,7 +24,8 @@ def call(cmd, payload=None, timeout=120):
         return subprocess.run([SUDO, "-n", HELPER, cmd], capture_output=True, text=True,
                               timeout=timeout, env=ENV, **kw)
     except subprocess.TimeoutExpired:
-        raise HTTPException(504, "The disk helper took too long to answer. Check the device state before retrying.")
+        # reported like a failed run, so the caller still writes its audit line (the change may have partly happened)
+        return subprocess.CompletedProcess([cmd], 124, "", "The disk helper took too long to answer. Check the device state before retrying.")
 
 
 def must(r):
@@ -33,9 +34,17 @@ def must(r):
     return r
 
 
+def parse(r):
+    """The helper's JSON answer, or a clear error instead of a crash."""
+    try:
+        return json.loads(must(r).stdout)
+    except ValueError:
+        raise HTTPException(500, "The disk helper returned something unexpected")
+
+
 @router.get("/inventory")
 def inventory(user: str = Depends(current_user)):
-    return json.loads(must(call("inventory")).stdout)
+    return parse(call("inventory"))
 
 
 class OpBody(BaseModel):
@@ -45,7 +54,7 @@ class OpBody(BaseModel):
 
 @router.post("/plan")
 def plan(body: OpBody, user: str = Depends(current_user)):
-    return json.loads(must(call("plan", body.model_dump())).stdout)
+    return parse(call("plan", body.model_dump()))
 
 
 # ---------------- unlocking ----------------
@@ -105,8 +114,7 @@ def apply(body: OpBody, request: Request, user: str = Depends(current_user)):
     r = call("apply", body.model_dump(), timeout=1000)
     audit(user, request.client.host, "disk_apply", op=body.op,
           args=json.dumps(redact(body.args))[:400], ok=(r.returncode == 0))
-    must(r)
-    return json.loads(r.stdout)
+    return parse(r)
 
 
 # ---------------- secrets and iSCSI discovery ----------------
@@ -133,8 +141,7 @@ class DiscoverBody(BaseModel):
 def iscsi_discover(body: DiscoverBody, request: Request, user: str = Depends(current_user)):
     r = call("iscsi-discover", body.model_dump(), timeout=60)
     audit(user, request.client.host, "iscsi_discover", portal=body.portal, ok=(r.returncode == 0))
-    must(r)
-    return json.loads(r.stdout)
+    return parse(r)
 
 
 # ---------------- background jobs and LUKS header backup ----------------
@@ -151,7 +158,7 @@ def require_unlocked(request):
 
 @router.get("/jobs")
 def jobs(user: str = Depends(current_user)):
-    return json.loads(must(call("jobs")).stdout)
+    return parse(call("jobs"))
 
 
 class JobBody(BaseModel):
@@ -176,7 +183,7 @@ def luks_header(body: HeaderBody, request: Request, user: str = Depends(current_
     require_unlocked(request)
     r = call("luks-header", body.model_dump(), timeout=120)
     audit(user, request.client.host, "luks_header_backup", device=body.device, ok=(r.returncode == 0))
-    d = json.loads(must(r).stdout)
+    d = parse(r)
     return Response(base64.b64decode(d["gz_b64"]), media_type="application/gzip",
                     headers={"Content-Disposition": f'attachment; filename="{d["name"]}"',
                              "Cache-Control": "no-store"})

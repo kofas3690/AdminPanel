@@ -7,6 +7,7 @@ Click a folder on the page to look inside it.
 import json, os, re, subprocess
 from fastapi import APIRouter, Depends, HTTPException
 from auth import current_user
+import fsusage
 
 router = APIRouter(prefix="/api/du")
 
@@ -35,9 +36,6 @@ def scan(path: str = "/", user: str = Depends(current_user)):
         d = json.loads(r.stdout)
     except ValueError:
         raise HTTPException(500, "The helper returned something unexpected")
-    try:
-        v = os.statvfs(d["path"])
-        d["fs"] = {"total": v.f_blocks * v.f_frsize, "free": v.f_bavail * v.f_frsize}
-    except OSError:
-        d["fs"] = None
+    st, u = fsusage.stat(d["path"])
+    d["fs"] = {"total": u["total"], "free": u["free"]} if st == "ok" else None
     return d

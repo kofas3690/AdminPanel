@@ -29,17 +29,18 @@ async function load(path) {
     cur = d.path; $("path").value = cur; crumbs(cur);
     $("summary").textContent = size(d.total) + " in " + d.count + " item" + (d.count === 1 ? "" : "s") +
       (d.fs ? " · this filesystem: " + size(d.fs.total - d.fs.free) + " used of " + size(d.fs.total) + ", " + size(d.fs.free) + " free" : "");
-    if (d.partial) $("partial").textContent = "This folder is very large, so the measurement stopped early. The sizes shown are a lower bound. Look inside the biggest folders for a full count.";
+    if (d.partial) $("partial").textContent = "This folder is very large, so the measurement ran out of time" + (d.unmeasured ? " and " + d.unmeasured + " item" + (d.unmeasured === 1 ? " was" : "s were") + " not measured at all (marked below)" : "") + ". The sizes shown are a lower bound. Click into the biggest folders for a full count.";
     const body = $("rows"); body.textContent = "";
     const max = Math.max(1, ...d.items.map((x) => x.size));
     for (const x of d.items) {
       const tr = document.createElement("tr");
       let name;
-      if (x.kind === "dir") { name = document.createElement("a"); name.textContent = x.name + "/"; name.onclick = () => load(join(cur, x.name)); }
-      else { name = document.createElement("span"); name.textContent = x.name + (x.kind === "link" ? " (link)" : x.kind === "mount" ? " (another filesystem)" : ""); }
+      if (x.kind === "dir" || x.kind === "mount") { name = document.createElement("a"); name.textContent = x.name + "/" + (x.kind === "mount" ? " (another filesystem)" : "") + (x.unmeasured ? " (not measured)" : ""); name.onclick = () => load(join(cur, x.name)); }
+      else { name = document.createElement("span"); name.textContent = x.name + (x.kind === "link" ? " (link)" : x.kind === "mount" ? " (another filesystem)" : "") + (x.unmeasured ? " (not measured)" : ""); }
       const track = document.createElement("div"); track.className = "track";
       const fill = document.createElement("div"); fill.className = "fill"; fill.style.width = Math.max(1, Math.round(100 * x.size / max)) + "%"; track.append(fill);
-      tr.append(cell(name), cell(track, "barcell"), cell(size(x.size), "num"), cell(String(x.files), "num"));
+      const na = x.unmeasured || x.kind === "mount";
+      tr.append(cell(name), cell(track, "barcell"), cell(na ? "\u2014" : size(x.size), "num"), cell(na ? "\u2014" : String(x.files), "num"));
       body.append(tr);
     }
     if (d.count > d.items.length) { const tr = document.createElement("tr"); const td = cell("Showing the biggest " + d.items.length + " of " + d.count + "."); td.colSpan = 4; td.className = "small"; tr.append(td); body.append(tr); }

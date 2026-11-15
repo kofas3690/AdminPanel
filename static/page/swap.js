@@ -37,7 +37,8 @@ function draw(d) {
     $("size").max = String(max);
     if (!$("size").value) $("size").value = String(Math.min(Math.max(d.min_mb, Math.round(d.mem_mb / 128) * 128 || d.min_mb), max || d.min_mb));
     $("createhint").textContent = max < d.min_mb ? "Not enough free disk space for a swap file." : "Up to " + mb(max) + " fits; at least " + mb(d.margin_mb) + " stays free.";
-    $("createbtn").disabled = max < d.min_mb;
+    $("createbtn").disabled = max < d.min_mb || !!d.unsupported;
+    if (d.unsupported) $("createhint").textContent = d.unsupported + " Use a swap partition instead.";
   }
   if (d.file && !d.file_in_fstab) $("warn").textContent = "The swap file is not in /etc/fstab, so it will not come back after a restart.";
   if (document.activeElement !== $("sw") && d.swappiness !== null) $("sw").value = String(d.swappiness);

@@ -6,6 +6,7 @@ cached and refreshed in the background once an hour; the Health tab can also ask
 import json, subprocess, threading, time
 from fastapi import APIRouter, Depends, HTTPException
 from auth import current_user
+from audit import audit
 
 router = APIRouter(prefix="/api/smart")
 
@@ -32,7 +33,10 @@ def read():
 
 
 def refresh():
+    asked = time.time()
     with _lock:
+        if _cache["data"] is not None and _cache["t"] >= asked - 1:
+            return dict(_cache)             # another request finished a reading while this one waited; use it
         d = read()
         _cache["data"], _cache["t"] = d, int(time.time())
         return dict(_cache)
@@ -52,12 +56,17 @@ def report(fresh: bool = False, user: str = Depends(current_user)):
 
 
 def loop():
+    failing = False
     time.sleep(45)
     while True:
         try:
             refresh()
-        except Exception:
-            pass
+        except Exception as e:              # keep the loop alive, but leave a trace once per run of failures
+            if not failing:
+                audit("system", "-", "disk_health_failed", error=str(getattr(e, "detail", e))[:200])
+            failing = True
+        else:
+            failing = False
         time.sleep(REFRESH)
 
 

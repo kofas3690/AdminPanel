@@ -15,6 +15,14 @@ SYSCTL_CONF = "/etc/sysctl.d/99-adminpanel-swap.conf"
 FALLOCATE, MKSWAP, SWAPON, SWAPOFF = "/usr/bin/fallocate", "/usr/sbin/mkswap", "/usr/sbin/swapon", "/usr/sbin/swapoff"
 SYSCTL = "/usr/sbin/sysctl"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+MOUNTINFO = "/proc/self/mountinfo"
+DD = "/usr/bin/dd"
+UNSUPPORTED = {"btrfs": "btrfs needs a special swap file (no copy-on-write, no compression)",
+               "zfs": "ZFS cannot hold a swap file",
+               "tmpfs": "a RAM-backed filesystem cannot hold a swap file",
+               "overlay": "an overlay filesystem cannot hold a swap file",
+               "nfs": "a network share cannot hold a swap file", "nfs4": "a network share cannot hold a swap file",
+               "cifs": "a network share cannot hold a swap file"}
 MIN_MB, MAX_MB = 128, 65536
 MARGIN_MB = 1024  # always leave this much free on the disk
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
@@ -72,6 +80,29 @@ def read_swappiness():
         return None
 
 
+def fs_type(path):
+    """Filesystem type that holds the path, from the mount table (longest matching mount point)."""
+    best, kind = "", ""
+    try:
+        lines = open(MOUNTINFO).read().splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        left, _, right = line.partition(" - ")
+        f, r = left.split(), right.split()
+        if len(f) < 5 or not r:
+            continue
+        mp = f[4].replace("\\040", " ")
+        if (path == mp or path.startswith(mp.rstrip("/") + "/")) and len(mp) > len(best):
+            best, kind = mp, r[0]
+    return kind
+
+
+def unsupported():
+    k = fs_type(SWAPFILE)
+    return ("The disk holding /swapfile is " + k + ": " + UNSUPPORTED[k] + ".") if k in UNSUPPORTED else ""
+
+
 def free_mb(path):
     st = os.statvfs(os.path.dirname(path) or "/")
     return st.f_bavail * st.f_frsize // (1024 * 1024)
@@ -123,7 +154,8 @@ def cmd_status():
     print(json.dumps({"swaps": active(), "mem_mb": meminfo("MemTotal"), "swap_total_mb": meminfo("SwapTotal"),
                       "swap_free_mb": meminfo("SwapFree"), "swappiness": read_swappiness(),
                       "file": f, "file_in_fstab": in_fstab(), "disk_free_mb": free,
-                      "min_mb": MIN_MB, "max_mb": MAX_MB, "margin_mb": MARGIN_MB}))
+                      "min_mb": MIN_MB, "max_mb": MAX_MB, "margin_mb": MARGIN_MB,
+                      "fs": fs_type(SWAPFILE), "unsupported": unsupported()}))
 
 
 def cmd_create(arg):
@@ -134,6 +166,8 @@ def cmd_create(arg):
         die("The size must be between %d and %d MB" % (MIN_MB, MAX_MB))
     if os.path.lexists(SWAPFILE):
         die("A swap file already exists. Remove it first.", 1)
+    if unsupported():
+        die(unsupported() + " Use a swap partition instead.", 1)
     if free_mb(SWAPFILE) < mb + MARGIN_MB:
         die("Not enough free disk space: %d MB free, and %d MB must stay free after the file is made" % (free_mb(SWAPFILE), MARGIN_MB), 1)
     r = run(FALLOCATE, "-l", "%dM" % mb, SWAPFILE)
@@ -152,8 +186,20 @@ def cmd_create(arg):
         os.unlink(SWAPFILE)
         fail(r, "mkswap failed")
     r = run(SWAPON, SWAPFILE)
-    if r.returncode != 0:
+    if r.returncode != 0 and "hole" in ((r.stderr or "") + (r.stdout or "")).lower():
+        # some filesystems make a sparse file with fallocate; write the file out in full instead and try again
         os.unlink(SWAPFILE)
+        r = run(DD, "if=/dev/zero", "of=" + SWAPFILE, "bs=1M", "count=%d" % mb, "conv=fsync", timeout=900)
+        if r.returncode == 0:
+            os.chmod(SWAPFILE, 0o600)
+            r = run(MKSWAP, SWAPFILE)
+        if r.returncode == 0:
+            r = run(SWAPON, SWAPFILE)
+    if r.returncode != 0:
+        try:
+            os.unlink(SWAPFILE)
+        except OSError:
+            pass
         fail(r, "swapon failed")
     rewrite_fstab(True)
     print("ok")

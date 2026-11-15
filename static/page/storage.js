@@ -33,12 +33,16 @@ function setTab(t) {
 /* ---------------- overview ---------------- */
 async function loadOverview() {
   const r = await api("/api/storage");
-  if (!r.ok) return;
+  if (!r.ok) { const e = $("ovmsg"); if (e) { e.textContent = await errText(r); e.className = "crit"; } return; }
   const d = await r.json();
+  { const e = $("ovmsg"); if (e) e.textContent = ""; }
   const mb = $("mounts"); mb.replaceChildren();
   for (const m of d.mounts) {
     const tr = document.createElement("tr");
-    cell(tr, m.mount + (m.readonly ? " (read-only)" : "")); cell(tr, m.device); cell(tr, m.fstype);
+    const first = cell(tr, m.mount + (m.readonly ? " (read-only)" : "") + (m.network ? " (network share)" : ""));
+    if (m.also && m.also.length) { const s = document.createElement("div"); s.className = "muted"; s.style.fontSize = "12px"; s.textContent = "also mounted at " + m.also.join(", "); first.appendChild(s); }
+    cell(tr, m.device); cell(tr, m.fstype);
+    if (m.status !== "ok") { const td = cell(tr, m.error || "Not answering", "crit"); td.colSpan = 5; mb.appendChild(tr); continue; }
     cell(tr, fmt(m.total)); cell(tr, fmt(m.used)); cell(tr, fmt(m.free));
     const td = document.createElement("td");
     const bar = document.createElement("progress"); bar.max = 100; bar.value = m.percent; td.appendChild(bar);

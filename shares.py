@@ -39,8 +39,8 @@ def run(*args, stdin=None, timeout=70):
     kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:
         return subprocess.run([SUDO, "-n", HELPER, *args], capture_output=True, text=True, timeout=timeout, env=ENV, **kw)
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "The share helper took too long to answer")
+    except subprocess.TimeoutExpired:      # reported like a failed run, so the audit line is still written
+        return subprocess.CompletedProcess(list(args), 124, "", "The share helper took too long to answer. Check whether the share is mounted before retrying.")
 
 
 def must(r):

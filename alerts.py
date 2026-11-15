@@ -14,6 +14,7 @@ from audit import audit
 from store import PersistentDict
 import units
 import mailer
+import fsusage
 import chatalerts
 import smart
 import certs
@@ -23,7 +24,6 @@ router = APIRouter(prefix="/api/alerts")
 store = PersistentDict("alert_settings")
 
 DEFAULTS = {"disk_warn": 85, "disk_crit": 95, "mem_warn": 90, "muted": []}
-SKIP_FS = {"squashfs", "tmpfs", "devtmpfs", "overlay", "iso9660", "ramfs"}
 ORDER = {"critical": 0, "warning": 1}
 
 
@@ -35,19 +35,24 @@ def settings():
 
 def disk_alerts(cfg):
     out, seen = [], set()
-    for p in psutil.disk_partitions(all=False):
-        if p.fstype in SKIP_FS or p.device in seen or p.mountpoint.startswith(("/snap", "/boot/efi")):
+    for m in sorted(fsusage.mounts(), key=lambda m: (len(m["mount"]), m["mount"])):
+        if m["device"] in seen or m["mount"].startswith("/boot/efi"):
+            continue                            # a disk mounted in several places is reported once
+        seen.add(m["device"])
+        status, u = fsusage.stat(m["mount"])
+        if status == "stuck":
+            out.append({"id": "stuck:" + m["mount"], "severity": "critical", "kind": "disk",
+                        "title": f"{m['mount']} is not answering",
+                        "detail": f"The disk {m['device']} did not respond. It may be disconnected or failing.",
+                        "link": "/storage.html"})
             continue
-        seen.add(p.device)
-        try:
-            u = psutil.disk_usage(p.mountpoint)
-        except OSError:
+        if status != "ok":
             continue
-        sev = "critical" if u.percent >= cfg["disk_crit"] else "warning" if u.percent >= cfg["disk_warn"] else None
+        sev = "critical" if u["percent"] >= cfg["disk_crit"] else "warning" if u["percent"] >= cfg["disk_warn"] else None
         if sev:
-            out.append({"id": "disk:" + p.mountpoint, "severity": sev, "kind": "disk",
-                        "title": f"{p.mountpoint} is {u.percent:.0f}% full",
-                        "detail": f"{(u.total - u.used) / 1e9:.1f} GB free of {u.total / 1e9:.1f} GB on {p.device}.",
+            out.append({"id": "disk:" + m["mount"], "severity": sev, "kind": "disk",
+                        "title": f"{m['mount']} is {u['percent']:.0f}% full",
+                        "detail": f"{u['free'] / 1e9:.1f} GB free of {u['total'] / 1e9:.1f} GB on {m['device']}.",
                         "link": "/storage.html"})
     return out
 
