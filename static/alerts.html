@@ -27,10 +27,13 @@
   .mailgrid input[type=text], .mailgrid input[type=password], .mailgrid select { width: 100%; }
   .mailgrid input[type=number] { width: 100px; }
   .chk { display: block; margin: 8px 0; }
+  #tmsg, #wmsg { margin: 8px 0; min-height: 1.2em; }
+  .found { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .found button { font-size: 13px; }
 </style>
 
 <h1>Alerts</h1>
-<p class="muted">Problems found on this machine right now: a disk filling up, memory running out, and failed services. The list refreshes by itself, and the number also shows in the top bar on every page.</p>
+<p class="muted">Problems found on this machine right now: a disk filling up, memory running out, failed services, failing disks and expiring certificates. The list refreshes by itself, and the number also shows in the top bar on every page.</p>
 
 <div id="list"></div>
 
@@ -60,5 +63,29 @@
 </div>
 <p><button id="msave" class="primary">Save email settings</button> <button id="mtest">Send test email</button></p>
 <div id="mmsg" class="muted"></div>
+
+<h2>Telegram</h2>
+<p class="muted">Send the same messages to a Telegram chat. Create a bot by writing to <b>@BotFather</b> in Telegram and copying the token it gives you, then send your new bot any message (or add it to a group). Press <b>Find my chat ID</b> and pick the chat. The panel contacts <code>api.telegram.org</code> from this machine.</p>
+<label class="chk"><input type="checkbox" id="ten"> Send alerts to Telegram</label>
+<div class="setgrid mailgrid">
+  <label for="tt">Bot token</label><input id="tt" type="password" autocomplete="new-password" placeholder="123456789:ABC...">
+  <label for="tc">Chat ID</label><input id="tc" type="text" placeholder="123456789 or @mychannel" autocomplete="off">
+</div>
+<div id="tfound" class="found"></div>
+<p><button id="tfind">Find my chat ID</button> <button id="tsave" class="primary">Save Telegram settings</button> <button id="ttest">Send test message</button></p>
+<div id="tmsg" class="muted"></div>
+
+<h2>WhatsApp</h2>
+<p class="muted">Send the same messages by WhatsApp through Meta's WhatsApp Business Cloud API (developers.facebook.com, WhatsApp, API setup). You need the <b>access token</b> and the <b>phone number ID</b> shown there, and the number to send to, with its country code. A free-text message is delivered only to a person who has written to your business number in the last 24 hours. To reach anyone at any time, enter the name of an approved message template that has exactly one variable ({{1}}); the alert text is put into it on one line.</p>
+<label class="chk"><input type="checkbox" id="wen"> Send alerts to WhatsApp</label>
+<div class="setgrid mailgrid">
+  <label for="wt">Access token</label><input id="wt" type="password" autocomplete="new-password" placeholder="">
+  <label for="wp">Phone number ID</label><input id="wp" type="text" autocomplete="off" placeholder="106540352242922">
+  <label for="wto">Send to (number)</label><input id="wto" type="text" autocomplete="off" placeholder="233201234567">
+  <label for="wtp">Template name (optional)</label><input id="wtp" type="text" autocomplete="off" placeholder="server_alert">
+  <label for="wl">Template language</label><input id="wl" type="text" autocomplete="off" placeholder="en_US">
+</div>
+<p><button id="wsave" class="primary">Save WhatsApp settings</button> <button id="wtest">Send test message</button></p>
+<div id="wmsg" class="muted"></div>
 
 <script src="/page/alerts.js"></script>

@@ -14,6 +14,7 @@ from audit import audit
 from store import PersistentDict
 import units
 import mailer
+import chatalerts
 import smart
 import certs
 import reboot
@@ -228,34 +229,63 @@ def mail_test(request: Request, user: str = Depends(current_user)):
     return {"ok": True}
 
 
-def notify_once():
-    """One check: mail anything new (and anything that has cleared) since the last mail. Returns True if mailed."""
-    c = mailer.get()
-    if not c["enabled"]:
-        return False
-    cfg, active, _ = scan()
+def compose(new, before, gone, host, icons=False):
+    """The subject and the text of one notification."""
+    lines = []
+    if new:
+        lines.append("New problems on " + host + ":")
+        for a in new:
+            mark = ("\u26d4 " if a["severity"] == "critical" else "\u26a0\ufe0f ") if icons else ""
+            lines.append("  " + mark + "[" + a["severity"].upper() + "] " + a["title"] + (" - " + a["detail"] if a["detail"] else ""))
+    if gone:
+        lines += ["", ("\u2705 " if icons else "") + "No longer a problem:"] + ["  " + str((before[k] or {}).get("title") or k.split("|")[0]) for k in gone]
+    lines += ["", "Open the Alerts page of the AdminPanel for details."]
+    subject = f"[{host}] " + (f"{len(new)} new alert" + ("s" if len(new) != 1 else "") if new else "alerts cleared")
+    return subject, "\n".join(lines) + "\n"
+
+
+def deliver(state, active, send, host, icons=False):
+    """Tell one channel about what is new and what has cleared since it was last told. Returns True if it sent."""
     now = {a["id"] + "|" + a["severity"]: a for a in active}
-    before = dict(notified.items())
+    before = dict(state.items())
     new = [a for k, a in now.items() if k not in before]
     gone = [k for k in before if k not in now]
     if not new and not gone:
         return False
-    host = socket.gethostname()
-    lines = []
-    if new:
-        lines.append("New problems on " + host + ":")
-        lines += ["  [" + a["severity"].upper() + "] " + a["title"] + (" - " + a["detail"] if a["detail"] else "") for a in new]
-    if gone:
-        lines += ["", "No longer a problem:"] + ["  " + str((before[k] or {}).get("title") or k.split("|")[0]) for k in gone]
-    lines += ["", "Open the Alerts page of the AdminPanel for details."]
-    subject = f"[{host}] " + (f"{len(new)} new alert" + ("s" if len(new) != 1 else "") if new else "alerts cleared")
-    mailer.send(subject, "\n".join(lines) + "\n", c)
+    subject, text = compose(new, before, gone, host, icons)
+    send(subject, text)                         # if this raises nothing is recorded, so the next check tries again
     for k in gone:
-        del notified[k]
+        del state[k]
     for k in now:
         if k not in before:
-            notified[k] = {"t": int(time.time()), "title": now[k]["title"]}
+            state[k] = {"t": int(time.time()), "title": now[k]["title"]}
     return True
+
+
+def notify_once():
+    """One check: tell every switched-on channel (email, Telegram, WhatsApp) about anything new or cleared.
+    Each channel keeps its own record, so one that is down does not repeat messages on the others.
+    Returns True if anything was sent."""
+    c = mailer.get()
+    chans = []
+    if c["enabled"]:
+        chans.append(("email", notified, lambda subject, text: mailer.send(subject, text, c), False))
+    for name in chatalerts.enabled_channels():
+        if chatalerts.ready(name):
+            chans.append((name, chatalerts.states[name], lambda subject, text, n=name: chatalerts.send(n, subject + "\n\n" + text), True))
+    if not chans:
+        return False
+    cfg, active, _ = scan()
+    host = socket.gethostname()
+    sent, errors = False, []
+    for name, state, send, icons in chans:
+        try:
+            sent = deliver(state, active, send, host, icons) or sent
+        except (mailer.MailError, chatalerts.ChatError) as e:
+            errors.append(name + ": " + str(e))
+    if errors:
+        raise RuntimeError("; ".join(errors))
+    return sent
 
 
 def watcher():
@@ -267,10 +297,10 @@ def watcher():
             failing = False
         except Exception as e:                  # keep the loop alive whatever happens
             if not failing:                     # one audit line per run of failures, not one per check
-                audit("system", "-", "alert_email_failed", error=str(e)[:200])
+                audit("system", "-", "alert_notify_failed", error=str(e)[:300])
             failing = True
         time.sleep(CHECK_EVERY)
 
 
 def start_watcher():
-    threading.Thread(target=watcher, name="alert-mail", daemon=True).start()
+    threading.Thread(target=watcher, name="alert-notify", daemon=True).start()

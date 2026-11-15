@@ -5,7 +5,7 @@
                 ["Hardware", "/hardware.html", "cpu processor memory ram dimm disks pci usb temperature sensors gpu model kernel modules lsmod sysctl taint kernel settings sysctl tuning hardening ip forwarding syn cookies aslr swappiness"],
                 ["Date & time", "/clock.html", "clock timezone time zone ntp hostname name date chrony"], ["Networking", "/network.html", "vpn proxy wireguard interfaces dns hosts file etc hosts name resolution block website point domain to ip"], ["Firewall", "/firewall.html", "ufw fail2ban banned blocked ip addresses unban brute force jail listening open ports netstat ss exposed"], ["Certificates", "/certs.html", "tls ssl https expiry expire lets encrypt letsencrypt nginx renew certbot renewal dry run"], ["Accounts", "/users.html", "sudo sudoers privilege login history sign-in failed attempts ssh brute force users groups members security check audit hardening root login password ssh keys authorized_keys public key passwordless login ssh server sshd config permitrootlogin passwordauthentication"],
                 ["Logs", "/logs.html", "journal journalctl errors messages syslog log cleanup vacuum disk full big logs rotate trim"],
-                ["Alerts", "/alerts.html", "warnings disk full memory failed services problems notifications"]]],
+                ["Alerts", "/alerts.html", "warnings disk full memory failed services problems notifications email telegram whatsapp"]]],
     ["Tools", [["Software updates", "/updates.html", "apt upgrade packages automatic updates unattended upgrades security patches"], ["File manager", "/files.html"],
                ["Terminal", "/terminal.html"]]],
   ];

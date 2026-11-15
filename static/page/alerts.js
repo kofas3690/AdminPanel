@@ -98,3 +98,50 @@ $("mtest").onclick = async () => {
   msay(r.ok ? "Test email sent. Check the inbox (and the spam folder)." : await errText(r), !r.ok);
 };
 loadMail();
+
+// ---- Telegram and WhatsApp ----
+const csay = (id, t, bad) => { const m = $(id); m.textContent = t; m.className = bad ? "crit" : "muted"; };
+function chatBody() {
+  return {
+    telegram: { enabled: $("ten").checked, chat_id: $("tc").value, token: $("tt").value || null },
+    whatsapp: { enabled: $("wen").checked, phone_number_id: $("wp").value, to: $("wto").value, template: $("wtp").value,
+                language: $("wl").value || "en_US", token: $("wt").value || null },
+  };
+}
+function fillChat(c) {
+  $("ten").checked = c.telegram.enabled; $("tc").value = c.telegram.chat_id;
+  $("tt").value = ""; $("tt").placeholder = c.telegram.has_token ? "(saved; leave empty to keep it)" : "123456789:ABC...";
+  $("wen").checked = c.whatsapp.enabled; $("wp").value = c.whatsapp.phone_number_id; $("wto").value = c.whatsapp.to;
+  $("wtp").value = c.whatsapp.template; $("wl").value = c.whatsapp.language;
+  $("wt").value = ""; $("wt").placeholder = c.whatsapp.has_token ? "(saved; leave empty to keep it)" : "";
+}
+async function saveChat(msgId, okText) {
+  const r = await api("/api/chatalerts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(chatBody()) });
+  if (!r.ok) { csay(msgId, await errText(r), true); return false; }
+  fillChat(await r.json()); csay(msgId, okText);
+  return true;
+}
+async function testChat(channel, msgId, okText) {
+  csay(msgId, "Sending\u2026");
+  const r = await api("/api/chatalerts/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel }) });
+  csay(msgId, r.ok ? okText : await errText(r), !r.ok);
+}
+$("tsave").onclick = () => saveChat("tmsg", "Telegram settings saved.");
+$("wsave").onclick = () => saveChat("wmsg", "WhatsApp settings saved.");
+$("ttest").onclick = () => testChat("telegram", "tmsg", "Test message sent. Check the Telegram chat.");
+$("wtest").onclick = () => testChat("whatsapp", "wmsg", "Test message sent. Check WhatsApp.");
+$("tfind").onclick = async () => {
+  const box = $("tfound"); box.replaceChildren(); csay("tmsg", "Looking\u2026");
+  const r = await api("/api/chatalerts/telegram/chats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: $("tt").value || null }) });
+  if (!r.ok) { csay("tmsg", await errText(r), true); return; }
+  const d = await r.json();
+  if (!d.chats.length) { csay("tmsg", "No chats found yet. Send your bot a message in Telegram, then try again."); return; }
+  csay("tmsg", "Pick the chat to send alerts to:");
+  for (const c of d.chats) {
+    const b = document.createElement("button");
+    b.textContent = (c.name || "(no name)") + " \u00b7 " + c.kind + " \u00b7 " + c.id;
+    b.onclick = () => { $("tc").value = c.id; box.replaceChildren(); csay("tmsg", "Chat chosen. Press Save Telegram settings."); };
+    box.appendChild(b);
+  }
+};
+(async () => { const r = await api("/api/chatalerts"); if (r.ok) fillChat(await r.json()); })();
