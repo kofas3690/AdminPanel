@@ -1,0 +1,290 @@
+#!/usr/bin/python3 -I
+"""Root helper for the SSH server page: show the effective SSH server settings and change a short fixed list of them.
+
+Changes go only into one drop-in file of their own, /etc/ssh/sshd_config.d/00-adminpanel.conf, which is read before the
+other files in that folder (the first value found wins). Every change is checked with `sshd -t`, then the effective value
+is read back with `sshd -T`; if either check fails the old file is put back. The SSH service is reloaded, not restarted,
+so sessions that are already open stay up. A few changes that could lock everyone out are refused."""
+import json, os, pwd, re, subprocess, sys, tempfile
+
+SSHD = "/usr/sbin/sshd"
+SYSTEMCTL = "/usr/bin/systemctl"
+MAIN = "/etc/ssh/sshd_config"
+DROPIN = "/etc/ssh/sshd_config.d/00-adminpanel.conf"
+ROOT_HOME = "/root"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+HEADER = "# Written by the adminpanel package (SSH server page). Edit it there, or delete a line to stop managing it.\n"
+MIN_UID = 1000
+BAD_SHELLS = ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false")
+KEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-", "ssh-rsa", "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-")
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+YN = ("yes", "no")
+# key: (kind, allowed, recommended, description). kind "enum" lists the allowed words; "int" gives a range.
+S = {
+    "permitrootlogin": ("enum", ("no", "prohibit-password", "forced-commands-only", "yes"), "no",
+                        "May root sign in over SSH? 'prohibit-password' allows root only with a key."),
+    "passwordauthentication": ("enum", YN, "no", "Allow signing in with a password. Keys are safer, because passwords can be guessed."),
+    "pubkeyauthentication": ("enum", YN, "yes", "Allow signing in with an SSH key."),
+    "permitemptypasswords": ("enum", YN, "no", "Allow accounts that have an empty password."),
+    "x11forwarding": ("enum", YN, "no", "Allow graphical programs to be shown on the client through SSH."),
+    "allowtcpforwarding": ("enum", ("yes", "no", "local", "remote"), None, "Allow SSH tunnels. Developers and some tools need them."),
+    "permituserenvironment": ("enum", YN, "no", "Let users set environment variables for their own sign-in."),
+    "maxauthtries": ("int", (1, 10), 3, "Sign-in attempts allowed on one connection before it is cut."),
+    "logingracetime": ("int", (10, 300), 30, "Seconds a client has to finish signing in."),
+    "clientaliveinterval": ("int", (0, 3600), 300, "Seconds of silence before the server checks that the client is still there (0 is never)."),
+    "clientalivecountmax": ("int", (0, 20), 2, "Unanswered checks before an idle connection is closed."),
+    "maxsessions": ("int", (1, 100), None, "Sessions one connection may open."),
+}
+READONLY = {"port": "The port SSH listens on. Change it in /etc/ssh/sshd_config, and open the new port in the firewall first.",
+            "usepam": "Whether SSH uses the system's sign-in rules (PAM). Leave it on."}
+VAL_RE = re.compile(r"[a-z0-9-]{1,30}")
+KEY_RE = re.compile(r"[a-z0-9]{1,40}")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def run(*args, timeout=30):
+    try:
+        return subprocess.run(list(args), capture_output=True, text=True, errors="replace", env=ENV,
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def say(r, default):
+    if r is None:
+        return default
+    e = (r.stderr or r.stdout or default).strip().splitlines()
+    return CTRL.sub("", e[-1] if e else default)[:240]
+
+
+def effective():
+    """The settings the server would use now, from `sshd -T`: {keyword: [values]}."""
+    r = run(SSHD, "-T", "-f", MAIN)
+    if r is None or r.returncode != 0:
+        die("The SSH server configuration does not check out: " + say(r, "sshd -T failed"), 1)
+    out = {}
+    for line in r.stdout.splitlines():
+        k, _, v = line.partition(" ")
+        v = v.strip().lower()
+        if v == "without-password":
+            v = "prohibit-password"
+        out.setdefault(k.lower(), []).append(v)
+    return out
+
+
+def saved():
+    out = {}
+    try:
+        with open(DROPIN, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                k, _, v = line.partition(" ")
+                if k.lower() in S and VAL_RE.fullmatch(v.strip()):
+                    out[k.lower()] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def write_file(d):
+    body = HEADER + "".join(k + " " + d[k] + "\n" for k in sorted(d))
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(DROPIN), prefix=".adminpanel-sshd-")
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(body)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, DROPIN)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def restore(old):
+    """Put the drop-in back as it was (old is None when there was no file)."""
+    try:
+        if old is None:
+            if os.path.exists(DROPIN):
+                os.unlink(DROPIN)
+        else:
+            write_file(old)
+    except OSError:
+        die("The change failed AND the old file could not be put back. Check " + DROPIN + " by hand.", 1)
+
+
+def has_key_file(home):
+    p = os.path.join(home, ".ssh", "authorized_keys")
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    with os.fdopen(fd, errors="replace") as f:
+        for line in f.read(65536).splitlines():
+            if line.strip().startswith(KEY_TYPES):
+                return True
+    return False
+
+
+def key_users(root_ok):
+    """Accounts that could sign in with a key: ordinary accounts with a real shell, and root if root may sign in."""
+    out = []
+    for p in pwd.getpwall():
+        if p.pw_uid >= MIN_UID and p.pw_shell not in BAD_SHELLS and p.pw_dir.startswith("/") and has_key_file(p.pw_dir):
+            out.append(p.pw_name)
+    if root_ok and has_key_file(ROOT_HOME):
+        out.append("root")
+    return out
+
+
+def guard(key, value, eff):
+    one = lambda k: (eff.get(k) or [""])[0]
+    if key == "passwordauthentication" and value == "no":
+        if one("pubkeyauthentication") != "yes":
+            die("Refused: public key sign-in is off, so nobody could sign in. Turn pubkeyauthentication on first.", 1)
+        if not key_users(one("permitrootlogin") in ("yes", "prohibit-password", "forced-commands-only")):
+            die("Refused: no account has an SSH key yet, so turning passwords off would lock everyone out. Add a key on the SSH keys page first.", 1)
+    if key == "pubkeyauthentication" and value == "no" and one("passwordauthentication") != "yes":
+        die("Refused: passwords are off, so nobody could sign in. Turn passwordauthentication on first.", 1)
+    if key == "permitrootlogin" and value == "no":
+        if not any(p.pw_uid >= MIN_UID and p.pw_shell not in BAD_SHELLS for p in pwd.getpwall()):
+            die("Refused: there is no ordinary account to sign in with, so root login must stay on.", 1)
+
+
+def allowed(key, value):
+    if key in READONLY:
+        die("That setting is shown for information and cannot be changed here")
+    if key not in S:
+        die("That is not one of the settings this page manages")
+    kind, rng, _, _ = S[key]
+    if not VAL_RE.fullmatch(value or ""):
+        die("That value is not valid")
+    if kind == "enum" and value not in rng:
+        die("The value for " + key + " must be one of " + ", ".join(rng))
+    if kind == "int":
+        if not value.isdigit() or not rng[0] <= int(value) <= rng[1]:
+            die("The value for " + key + " must be a number from " + str(rng[0]) + " to " + str(rng[1]))
+        value = str(int(value))
+    return value
+
+
+def reload_ssh():
+    for unit in ("ssh.service", "sshd.service"):
+        r = run(SYSTEMCTL, "reload", unit, timeout=30)
+        if r is not None and r.returncode == 0:
+            return True, ""
+        last = say(r, "could not reload the SSH service")
+        if "not found" not in last.lower() and "not loaded" not in last.lower():
+            return False, last
+    return False, last
+
+
+def apply_change(mutate, key, expect):
+    """Write a new drop-in, check it, read the effective value back, reload. Roll back on any failure."""
+    old = saved()
+    had = os.path.exists(DROPIN)
+    new = dict(old)
+    mutate(new)
+    try:
+        if new:
+            write_file(new)
+        elif had:
+            os.unlink(DROPIN)
+    except OSError as e:
+        die("Could not write the settings file: " + (e.strerror or "error"), 1)
+    r = run(SSHD, "-t", "-f", MAIN)
+    if r is None or r.returncode != 0:
+        restore(old if had else None)
+        die("The SSH server rejected the change, and it was undone: " + say(r, "sshd -t failed"), 1)
+    got = effective().get(key, [""])[0]
+    if got != expect:
+        restore(old if had else None)
+        die("Another line in /etc/ssh/sshd_config is read first and keeps " + key + " at '" + got + "'. The change was undone.", 1)
+    ok, why = reload_ssh()
+    if not ok:
+        restore(old if had else None)
+        run(SSHD, "-t", "-f", MAIN)
+        die("The SSH service could not reload, and the change was undone: " + why, 1)
+
+
+def cmd_list():
+    eff = effective()
+    sv = saved()
+    one = lambda k: (eff.get(k) or [None])[0]
+    rows = []
+    for k, (kind, rng, rec, desc) in S.items():
+        rows.append({"key": k, "kind": kind, "choices": list(rng) if kind == "enum" else None,
+                     "min": rng[0] if kind == "int" else None, "max": rng[1] if kind == "int" else None,
+                     "recommended": None if rec is None else str(rec), "description": desc, "current": one(k),
+                     "saved": sv.get(k), "readonly": False})
+    for k, desc in READONLY.items():
+        vals = eff.get(k) or []
+        rows.append({"key": k, "kind": "readonly", "choices": None, "min": None, "max": None, "recommended": None,
+                     "description": desc, "current": ", ".join(vals) if vals else None, "saved": None, "readonly": True})
+    root_ok = one("permitrootlogin") in ("yes", "prohibit-password", "forced-commands-only")
+    print(json.dumps({"settings": rows, "file": DROPIN, "key_users": key_users(root_ok)}))
+
+
+def cmd_set(key, value):
+    value = allowed(key, value)
+    eff = effective()
+    guard(key, value, eff)
+    apply_change(lambda d: d.__setitem__(key, value), key, value)
+    print("ok")
+
+
+def cmd_forget(key):
+    if key not in S:
+        die("That is not one of the settings this page manages")
+    if key not in saved():
+        die("That setting is not saved by this page")
+    # Dropping a saved value falls back to the next file or the default; check that this does not lock everyone out.
+    old = saved()
+    new = dict(old)
+    del new[key]
+    probe = dict(new)
+    try:
+        if probe:
+            write_file(probe)
+        else:
+            os.unlink(DROPIN)
+    except OSError as e:
+        die("Could not update the settings file: " + (e.strerror or "error"), 1)
+    r = run(SSHD, "-t", "-f", MAIN)
+    after = effective() if r is not None and r.returncode == 0 else None
+    bad = r is None or r.returncode != 0
+    if not bad:
+        pw, pk = (after.get("passwordauthentication") or [""])[0], (after.get("pubkeyauthentication") or [""])[0]
+        bad = pw != "yes" and pk != "yes"
+    if bad:
+        restore(old)
+        die("Refused: forgetting that value would leave no way to sign in, or the server rejects it. Nothing was changed.", 1)
+    ok, why = reload_ssh()
+    if not ok:
+        restore(old)
+        die("The SSH service could not reload, and the change was undone: " + why, 1)
+    print("ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True}))
+    if len(a) == 3 and a[0] == "set" and KEY_RE.fullmatch(a[1]):
+        return cmd_set(a[1], a[2])
+    if len(a) == 2 and a[0] == "forget" and KEY_RE.fullmatch(a[1]):
+        return cmd_forget(a[1])
+    die("usage: list | set KEY VALUE | forget KEY | check")
+
+
+main()

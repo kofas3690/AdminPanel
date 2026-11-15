@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH server</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .ok { color: var(--ok); } .warn { color: var(--warn, #c69026); }
+  td.desc { width: 42%; min-width: 200px; }
+  td:first-child { min-width: 200px; }
+  code { overflow-wrap: anywhere; font-size: 12.5px; }
+  td input[type=number] { width: 90px; }
+</style>
+<p class="subtabs"><a href="/users.html">Users</a><a href="/logins.html">Login history</a><a href="/groups.html">Groups</a><a href="/sudo.html">Sudo activity</a><a href="/sshkeys.html">SSH keys</a><a href="/sshd.html" class="on">SSH server</a><a href="/aging.html">Password aging</a><a href="/seccheck.html">Security check</a></p>
+<h1>SSH server</h1>
+<p class="muted">The settings of the SSH server that matter most for security. <b>Set</b> writes the value to <code id="file">/etc/ssh/sshd_config.d/00-adminpanel.conf</code>,
+checks the whole configuration with <code>sshd -t</code> and reloads the service. If any check fails, the change is undone. Open sessions stay connected.
+Changes that could lock everybody out are refused, for example turning passwords off while no account has an SSH key.
+<b>Forget</b> removes the value saved by this page. Keep a second session open while you change sign-in settings.</p>
+<p id="keys" class="muted"></p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Setting</th><th>What it does</th><th>Now</th><th>Saved</th><th>Recommended</th><th>Change</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<script src="/page/sshd.js"></script>
