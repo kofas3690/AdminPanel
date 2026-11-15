@@ -26,9 +26,11 @@ This guide takes you from a fresh Ubuntu or Debian machine to a working, signed-
 | **Internet** | Needed during install (Python packages are downloaded from PyPI) |
 | **Architecture** | Any (the package is `all`) |
 
-Installed automatically as dependencies: `python3-venv`, `nginx`, `openssl`, `sudo`, `curl`, `iproute2`, `util-linux`, `openssh-client`.
+Installed automatically as dependencies (the programs the pages call): `python3-venv`, `nginx`, `openssl`, `sudo`, `curl`, `iproute2`, `util-linux`, `systemd`, `openssh-client`, `openssh-server`, `passwd`, `procps`, `kmod`, `apt`, `dpkg`, `tar`, `e2fsprogs`, `iputils-ping`, `iputils-tracepath`, `bind9-dnsutils`, `cron`, `ufw`, `fail2ban`, `smartmontools`, `unattended-upgrades`.
 
-Recommended (installed with the package unless you disable recommends): `openssh-server`, `ufw`, `parted`, `lvm2`, `xfsprogs`, `e2fsprogs`, `mdadm`, `cryptsetup`, `open-iscsi`, `wireguard-tools`, `multipath-tools`, `targetcli-fb`. Without one of these, only the matching page is limited.
+Recommended (installed with the package unless you disable recommends): `certbot`, `python3-certbot-nginx`, `cifs-utils`, `nfs-common`, `parted`, `lvm2`, `xfsprogs`, `mdadm`, `cryptsetup`, `open-iscsi`, `wireguard-tools`, `multipath-tools`, `targetcli-fb`, `dmidecode`. Without one of these, only the matching page is limited.
+
+Suggested (not installed automatically, because they are large or change the server): `docker.io` and `docker-compose-v2` for the Docker pages, `mariadb-client` and `postgresql-client` for the Databases page, `squid` for the proxy cache and `msmtp-mta` for e-mail alerts. `sudo adminpanel-selfcheck` lists every program that is missing and the command that installs it.
 
 > ⚠️ Install only on machines you control. The panel can repartition disks, change networking and manage accounts. Try it in a VM first.
 

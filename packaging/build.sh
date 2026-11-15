@@ -130,9 +130,9 @@ Priority: optional
 Architecture: all
 Maintainer: $MAINT
 Installed-Size: $SIZE
-Depends: python3 (>= 3.10), python3-venv, nginx, openssl, sudo, curl, iproute2, util-linux, systemd, openssh-client, adduser
-Recommends: cifs-utils, nfs-common, openssh-server, ufw, smartmontools, parted, lvm2, xfsprogs, e2fsprogs, mdadm, cryptsetup, open-iscsi, wireguard-tools, multipath-tools, targetcli-fb
-Suggests: squid, targetcli-fb
+Depends: python3 (>= 3.10), python3-venv, nginx, openssl, sudo, curl, iproute2, util-linux, systemd, openssh-client, openssh-server, adduser, passwd, procps, kmod, apt, dpkg, tar, e2fsprogs, iputils-ping, iputils-tracepath, bind9-dnsutils | dnsutils, cron | cron-daemon, ufw, fail2ban, smartmontools, unattended-upgrades
+Recommends: certbot, python3-certbot-nginx, cifs-utils, nfs-common, parted, lvm2, xfsprogs, mdadm, cryptsetup, open-iscsi, wireguard-tools, multipath-tools, targetcli-fb, dmidecode
+Suggests: docker.io, docker-compose-v2 | docker-compose-plugin, mariadb-client | mysql-client, postgresql-client, squid, msmtp-mta | mail-transport-agent
 Description: Web administration panel for Ubuntu and Debian servers
  A browser-based control panel: system overview, services, logs, software
  updates, firewall, accounts, storage (partitions, LVM, RAID, encryption,

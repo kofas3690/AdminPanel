@@ -142,8 +142,17 @@ else note "no panel administrator yet. Run: sudo adminpanel-setup user"; fi
 # ---- optional features ----
 systemctl is-active --quiet systemd-networkd || note "systemd-networkd is not the active network manager: the Network and VPN pages can look but not change settings"
 systemctl is-active --quiet ssh || systemctl is-active --quiet sshd || note "no SSH server is running (Terminal and File manager)"
-for t in "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "ufw:firewall (ufw)" "parted:partitioning (parted)"; do
-    command -v "${t%%:*}" >/dev/null 2>&1 || [ -x "/usr/sbin/${t%%:*}" ] || note "${t#*:} is not installed, so that feature is unavailable"
+# Programs the panel's pages call. The package depends on the first group, so a missing one means it was removed by hand.
+have() { command -v "$1" >/dev/null 2>&1 || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ]; }
+missing=""
+for t in nginx:nginx openssl:openssl sudo:sudo curl:curl ip:iproute2 ss:iproute2 lsblk:util-linux systemctl:systemd ssh:openssh-client sshd:openssh-server useradd:passwd chage:passwd sysctl:procps modinfo:kmod apt-get:apt dpkg-query:dpkg tar:tar tune2fs:e2fsprogs ping:iputils-ping tracepath:iputils-tracepath dig:bind9-dnsutils crontab:cron ufw:ufw fail2ban-client:fail2ban smartctl:smartmontools unattended-upgrade:unattended-upgrades; do
+    have "${t%%:*}" || missing="$missing ${t#*:}"
+done
+missing=$(printf '%s\n' $missing | sort -u | tr '\n' ' ')
+if [ -n "$missing" ]; then bad "programs the panel needs are missing. Run: sudo apt install $missing"
+else ok "the programs the panel needs are installed"; fi
+for t in "certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-common)" "dmidecode:hardware details (dmidecode)" "docker:Docker pages (docker.io, docker-compose-v2)" "mariadb:MariaDB overview (mariadb-client)" "psql:PostgreSQL overview (postgresql-client)"; do
+    have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"
 done
 
 echo
