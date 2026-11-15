@@ -1,0 +1,163 @@
+#!/usr/bin/python3 -I
+"""Root helper for the Kernel settings page: show a fixed list of kernel (sysctl) settings and change them.
+
+Only the keys in the table below can be read or set, and each has its own allowed values, so this helper cannot write
+anywhere else in /proc/sys. A change is applied at once and also saved in one file of its own,
+/etc/sysctl.d/90-adminpanel.conf, so that it survives a reboot."""
+import json, os, re, sys, tempfile
+
+PROC = "/proc/sys"
+CONF = "/etc/sysctl.d/90-adminpanel.conf"
+HEADER = "# Written by the adminpanel package (Kernel settings page). Edit it there, or delete a line to stop managing it.\n"
+
+# key: (kind, allowed, recommended, description). kind "enum" allows only the listed values; "int" allows a range.
+S = {
+    "net.ipv4.ip_forward": ("enum", (0, 1), 0, "Pass packets between network cards. Needed on routers, VPN servers and Docker hosts; off otherwise."),
+    "net.ipv6.conf.all.forwarding": ("enum", (0, 1), 0, "The same for IPv6."),
+    "net.ipv4.tcp_syncookies": ("enum", (0, 1, 2), 1, "Protects against SYN flood attacks when the connection queue is full."),
+    "net.ipv4.conf.all.rp_filter": ("enum", (0, 1, 2), 1, "Drop packets whose source address could not come from that network card (anti-spoofing)."),
+    "net.ipv4.conf.all.accept_redirects": ("enum", (0, 1), 0, "Let other machines change this machine's routes with ICMP redirects."),
+    "net.ipv6.conf.all.accept_redirects": ("enum", (0, 1), 0, "The same for IPv6."),
+    "net.ipv4.conf.all.send_redirects": ("enum", (0, 1), 0, "Send ICMP redirects to other machines. Only a router should."),
+    "net.ipv4.conf.all.accept_source_route": ("enum", (0, 1), 0, "Accept packets that choose their own route (used in attacks)."),
+    "net.ipv4.conf.all.log_martians": ("enum", (0, 1), 1, "Write impossible source addresses to the kernel log."),
+    "net.ipv4.icmp_echo_ignore_broadcasts": ("enum", (0, 1), 1, "Ignore pings sent to a whole network (smurf attacks)."),
+    "net.ipv4.icmp_ignore_bogus_error_responses": ("enum", (0, 1), 1, "Ignore badly formed ICMP error replies."),
+    "kernel.dmesg_restrict": ("enum", (0, 1), 1, "Only root may read the kernel log."),
+    "kernel.kptr_restrict": ("enum", (0, 1, 2), 2, "Hide kernel memory addresses from users."),
+    "kernel.randomize_va_space": ("enum", (0, 1, 2), 2, "Randomise where programs are placed in memory (ASLR)."),
+    "kernel.yama.ptrace_scope": ("enum", (0, 1, 2, 3), 1, "Limit which processes may inspect other processes."),
+    "kernel.sysrq": ("enum", (0, 1), 0, "The magic SysRq keys (all functions on or off). Many systems use a partial mask, which counts as different."),
+    "fs.protected_hardlinks": ("enum", (0, 1), 1, "Stop users making hard links to files they do not own."),
+    "fs.protected_symlinks": ("enum", (0, 1), 1, "Stop following symbolic links in shared folders such as /tmp unless the owner matches."),
+    "fs.suid_dumpable": ("enum", (0, 1, 2), 0, "Allow core dumps from programs that run with extra rights."),
+    "fs.file-max": ("int", (65536, 20000000), None, "The most open files for the whole system."),
+    "fs.inotify.max_user_watches": ("int", (8192, 4194304), None, "Files one user may watch for changes (editors, file sync, Node tools)."),
+    "net.core.somaxconn": ("int", (128, 65535), None, "Longest queue of waiting connections a server program may ask for."),
+    "vm.max_map_count": ("int", (65530, 1048576), None, "Memory areas one process may have (Elasticsearch and some databases need more)."),
+    "vm.overcommit_memory": ("enum", (0, 1, 2), None, "How freely the kernel promises memory: 0 guess, 1 always, 2 never over the limit."),
+}
+KEY_RE = re.compile(r"[a-z0-9_.-]{1,60}")
+VAL_RE = re.compile(r"[0-9]{1,9}")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def path(key):
+    return os.path.join(PROC, *key.split("."))
+
+
+def current(key):
+    try:
+        with open(path(key), encoding="ascii", errors="replace") as f:
+            v = f.read().strip()
+    except OSError:
+        return None
+    return v[:40]
+
+
+def saved():
+    out = {}
+    try:
+        with open(CONF, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = (x.strip() for x in line.split("=", 1))
+                if k in S and VAL_RE.fullmatch(v):
+                    out[k] = v
+    except OSError:
+        pass
+    return out
+
+
+def write_saved(d):
+    body = HEADER + "".join(k + " = " + d[k] + "\n" for k in sorted(d))
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONF), prefix=".adminpanel-sysctl-")
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(body)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, CONF)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def allowed(key, value):
+    if key not in S:
+        die("That is not one of the settings this page manages")
+    if not VAL_RE.fullmatch(value or ""):
+        die("The value must be a number")
+    kind, rng, _, _ = S[key]
+    n = int(value)
+    if kind == "enum" and n not in rng:
+        die("The value for " + key + " must be one of " + ", ".join(str(x) for x in rng))
+    if kind == "int" and not rng[0] <= n <= rng[1]:
+        die("The value for " + key + " must be between " + str(rng[0]) + " and " + str(rng[1]))
+    return n
+
+
+def cmd_list():
+    sv = saved()
+    out = []
+    for k, (kind, rng, rec, desc) in S.items():
+        out.append({"key": k, "kind": kind, "min": rng[0] if kind == "int" else None, "max": rng[1] if kind == "int" else None,
+                    "choices": list(rng) if kind == "enum" else None, "recommended": rec, "description": desc,
+                    "current": current(k), "saved": sv.get(k)})
+    print(json.dumps({"settings": out, "file": CONF}))
+
+
+def cmd_set(key, value):
+    n = allowed(key, value)
+    if current(key) is None:
+        die("This kernel does not have that setting")
+    try:
+        with open(path(key), "w", encoding="ascii") as f:
+            f.write(str(n) + "\n")
+    except OSError as e:
+        die("The kernel refused the change: " + (e.strerror or "error"), 1)
+    sv = saved()
+    sv[key] = str(n)
+    try:
+        write_saved(sv)
+    except OSError as e:
+        die("Applied now, but it could not be saved for the next boot: " + (e.strerror or "error"), 1)
+    print("ok")
+
+
+def cmd_forget(key):
+    if key not in S:
+        die("That is not one of the settings this page manages")
+    sv = saved()
+    if key not in sv:
+        die("That setting is not saved by this page")
+    del sv[key]
+    try:
+        write_saved(sv)
+    except OSError as e:
+        die("Could not update the saved settings: " + (e.strerror or "error"), 1)
+    print("ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True}))
+    if len(a) == 3 and a[0] == "set" and KEY_RE.fullmatch(a[1]):
+        return cmd_set(a[1], a[2])
+    if len(a) == 2 and a[0] == "forget" and KEY_RE.fullmatch(a[1]):
+        return cmd_forget(a[1])
+    die("usage: list | set KEY VALUE | forget KEY | check")
+
+
+main()

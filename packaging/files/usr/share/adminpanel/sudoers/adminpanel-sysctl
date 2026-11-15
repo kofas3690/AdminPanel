@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-sysctl list, /usr/local/sbin/adminpanel-sysctl set *, /usr/local/sbin/adminpanel-sysctl forget *, /usr/local/sbin/adminpanel-sysctl check

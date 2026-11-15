@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kernel settings</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .ok { color: var(--ok); } .warn { color: var(--warn, #c69026); }
+  td.desc { max-width: 380px; }
+  td input[type=number] { width: 110px; }
+  td:first-child { min-width: 250px; } code { word-break: normal; }
+</style>
+<p class="subtabs"><a href="/hardware.html">Hardware</a><a href="/kernel.html">Kernel</a><a href="/sysctl.html" class="on">Kernel settings</a></p>
+<h1>Kernel settings</h1>
+<p class="muted">A short list of kernel (sysctl) settings that matter for security and server tuning. <b>Set</b> applies a value at once and also
+saves it in <code id="file">/etc/sysctl.d/90-adminpanel.conf</code> so it survives a reboot. <b>Forget</b> removes the saved value (the running value stays until the
+next reboot). Only the settings listed here can be changed. A setting that differs from the recommended value is not always wrong: Docker, VPNs and routers need
+IP forwarding on, for example.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Setting</th><th>What it does</th><th>Now</th><th>Saved</th><th>Recommended</th><th>Change</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<script src="/page/sysctl.js"></script>
