@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-dnetworks list, /usr/local/sbin/adminpanel-dnetworks remove *, /usr/local/sbin/adminpanel-dnetworks check

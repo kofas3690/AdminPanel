@@ -1,0 +1,140 @@
+#!/usr/bin/python3 -I
+"""Root helper for the Docker networks page: list Docker networks with their address ranges and the containers attached
+to them, and remove a network that nothing uses.
+
+Access to Docker is the same as root, so this helper allows two things only. A network is named by its Docker name, which
+must be one Docker itself lists exactly once. The built-in networks (bridge, host, none) and any network that still has a
+container attached are never removed, and removal is plain `docker network rm` by network ID. It cannot prune, create,
+connect or disconnect anything, or touch containers, images or volumes."""
+import json, os, re, subprocess, sys
+
+DOCKER = "/usr/bin/docker"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+ID_RE = re.compile(r"[0-9a-f]{12,64}")
+BUILTIN = ("bridge", "host", "none")
+MAX = 200
+MAX_CONTAINERS = 30
+CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def docker(*args, timeout=60):
+    try:
+        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        die("Docker did not answer in time", 1)
+
+
+def cut(v, n=200):
+    return CTRL.sub("", str(v))[:n]
+
+
+def last_error(r, default="failed"):
+    e = (r.stderr or r.stdout or default).strip().splitlines()
+    return cut(e[-1] if e else default, 240)
+
+
+def networks():
+    """{name: [id, ...]} for the networks Docker lists, with the basic fields."""
+    r = docker("network", "ls", "--no-trunc", "--format", "{{json .}}")
+    if r.returncode != 0:
+        die(last_error(r, "docker network ls failed"), 1)
+    out = {}
+    for line in r.stdout.splitlines()[:MAX]:
+        try:
+            n = json.loads(line)
+        except ValueError:
+            continue
+        name, nid = str(n.get("Name", "")), str(n.get("ID", ""))
+        if NAME_RE.fullmatch(name) and ID_RE.fullmatch(nid):
+            out.setdefault(name, []).append({"id": nid, "name": name, "driver": cut(n.get("Driver", ""), 30),
+                                             "scope": cut(n.get("Scope", ""), 20)})
+    return out
+
+
+def inspect(ids):
+    """Details for the given network IDs: {id: {...}}."""
+    r = docker("network", "inspect", *ids, timeout=90)
+    if r.returncode != 0:
+        return {}
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        return {}
+    out = {}
+    for d in data if isinstance(data, list) else []:
+        nid = str(d.get("Id", ""))
+        cfg = ((d.get("IPAM") or {}).get("Config") or [])
+        subnets = []
+        for c in cfg[:8]:
+            s = cut(c.get("Subnet", ""), 60)
+            g = cut(c.get("Gateway", ""), 60)
+            if s:
+                subnets.append(s + (" (gateway " + g + ")" if g else ""))
+        conts = sorted(cut((v or {}).get("Name", ""), 100) for v in (d.get("Containers") or {}).values())
+        labels = d.get("Labels") or {}
+        out[nid] = {"subnets": subnets, "containers": conts[:MAX_CONTAINERS], "container_count": len(conts),
+                    "internal": bool(d.get("Internal")), "project": cut(labels.get("com.docker.compose.project", ""), 64)}
+    return out
+
+
+def cmd_list():
+    if not os.path.exists(DOCKER):
+        print(json.dumps({"installed": False, "running": False, "networks": []}))
+        return
+    v = docker("version", "--format", "{{.Server.Version}}", timeout=15)
+    if v.returncode != 0:
+        print(json.dumps({"installed": True, "running": False, "networks": [], "error": last_error(v, "the Docker service is not running")}))
+        return
+    nets = [n for lst in networks().values() for n in lst]
+    info = inspect([n["id"] for n in nets]) if nets else {}
+    out = []
+    for n in sorted(nets, key=lambda x: x["name"]):
+        d = info.get(n["id"], {})
+        out.append({"name": n["name"], "id": n["id"][:12], "driver": n["driver"], "scope": n["scope"],
+                    "subnets": d.get("subnets", []), "containers": d.get("containers", []),
+                    "container_count": d.get("container_count"), "internal": d.get("internal", False),
+                    "project": d.get("project", ""), "builtin": n["name"] in BUILTIN})
+    print(json.dumps({"installed": True, "running": True, "networks": out}))
+
+
+def cmd_remove(name):
+    if not NAME_RE.fullmatch(name or ""):
+        die("invalid network name")
+    if name in BUILTIN:
+        die("The built-in networks bridge, host and none cannot be removed")
+    found = networks().get(name)
+    if not found:
+        die("Docker has no such network")
+    if len(found) != 1:
+        die("More than one network has that name, so it cannot be removed here")
+    nid = found[0]["id"]
+    d = inspect([nid]).get(nid)
+    if d is None:
+        die("Docker could not describe that network", 1)
+    if d["container_count"]:
+        die("The network is still used by " + str(d["container_count"]) + " container" + ("" if d["container_count"] == 1 else "s") + ": " + ", ".join(d["containers"][:5]))
+    r = docker("network", "rm", nid, timeout=60)
+    if r.returncode != 0:
+        die(last_error(r), 1)
+    print("ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True}))
+    if len(a) == 2 and a[0] == "remove":
+        return cmd_remove(a[1])
+    die("usage: list | remove NAME | check")
+
+
+main()

@@ -54,6 +54,7 @@ from compose import router as compose_router
 from databases import router as databases_router
 from images import router as images_router
 from volumes import router as volumes_router
+from dnetworks import router as dnetworks_router
 from aging import router as aging_router
 from sysctl import router as sysctl_router
 from sshdconf import router as sshd_router
@@ -121,6 +122,7 @@ app.include_router(compose_router)
 app.include_router(databases_router)
 app.include_router(images_router)
 app.include_router(volumes_router)
+app.include_router(dnetworks_router)
 app.include_router(aging_router)
 app.include_router(sysctl_router)
 app.include_router(sshd_router)

@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker networks</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .ok { color: var(--ok); }
+  td.m { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; white-space: pre-line; }
+</style>
+<p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html" class="on">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
+<h1>Docker networks</h1>
+<p class="muted">The virtual networks Docker makes so that containers can reach each other. Each one has an address range, and the containers
+attached to it are listed. A network that no container uses can be removed. The built-in networks (<code>bridge</code>, <code>host</code>,
+<code>none</code>) and any network that still has a container attached are protected, and nothing is forced. A network made by Compose is
+recreated the next time you start that project.</p>
+<p id="err" class="crit"></p>
+<p id="banner" class="muted"></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Network</th><th>Driver</th><th>Address range</th><th>Containers</th><th></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<script src="/page/dnetworks.js"></script>
