@@ -15,8 +15,13 @@ def die(msg):
 
 
 def ufw(*args):
-    return subprocess.run([UFW, *args], capture_output=True, text=True,
-                          env=ENV, timeout=60)
+    try:
+        return subprocess.run([UFW, *args], capture_output=True, text=True,
+                              env=ENV, timeout=60)
+    except FileNotFoundError:
+        die("The firewall program (ufw) is not installed. Install it with: sudo apt install ufw")
+    except subprocess.TimeoutExpired:
+        die("ufw did not answer in time")
 
 
 def show(r):

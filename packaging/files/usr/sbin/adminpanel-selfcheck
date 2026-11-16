@@ -150,7 +150,8 @@ missing=""
 for t in nginx:nginx openssl:openssl sudo:sudo curl:curl ip:iproute2 ss:iproute2 lsblk:util-linux systemctl:systemd shutdown:systemd-sysv ssh:openssh-client sshd:openssh-server useradd:passwd chage:passwd sysctl:procps modinfo:kmod apt-get:apt dpkg-query:dpkg tar:tar tune2fs:e2fsprogs ping:iputils-ping tracepath:iputils-tracepath dig:bind9-dnsutils crontab:cron ufw:ufw fail2ban-client:fail2ban smartctl:smartmontools unattended-upgrade:unattended-upgrades; do
     have "${t%%:*}" || missing="$missing ${t#*:}"
 done
-missing=$(printf '%s\n' $missing | sort -u | tr '\n' ' ')
+missing=$(for m in $missing; do echo "$m"; done | sort -u | tr '\n' ' ')
+missing="${missing% }"
 if [ -n "$missing" ]; then bad "programs the panel needs are missing. Run: sudo apt install $missing"
 else ok "the programs the panel needs are installed"; fi
 for t in "certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-common)" "dmidecode:hardware details (dmidecode)" "docker:Docker pages (docker.io, docker-compose-v2)" "mariadb:MariaDB overview (mariadb-client)" "psql:PostgreSQL overview (postgresql-client)"; do
