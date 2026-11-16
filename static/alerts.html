@@ -27,7 +27,7 @@
   .mailgrid input[type=text], .mailgrid input[type=password], .mailgrid select { width: 100%; }
   .mailgrid input[type=number] { width: 100px; }
   .chk { display: block; margin: 8px 0; }
-  #tmsg, #wmsg { margin: 8px 0; min-height: 1.2em; }
+  #tmsg, #wmsg, #smsg { margin: 8px 0; min-height: 1.2em; }
   .found { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
   .found button { font-size: 13px; }
 </style>
@@ -87,5 +87,16 @@
 </div>
 <p><button id="wsave" class="primary">Save WhatsApp settings</button> <button id="wtest">Send test message</button></p>
 <div id="wmsg" class="muted"></div>
+
+<h2>Sign-in notices</h2>
+<p class="muted">Get a message on the channels above (email, Telegram, WhatsApp) when someone signs in to this panel from an address that account has not used before, when a recovery code is used, and when sign-in is locked after too many wrong attempts. The first address an account ever uses is learned without a message. This needs at least one channel switched on.</p>
+<label class="chk"><input type="checkbox" id="sen"> Send sign-in notices</label>
+<div class="setgrid mailgrid">
+  <label for="smode">Tell me about</label><select id="smode"><option value="new">New addresses only (and recovery codes)</option><option value="all">Every sign-in</option></select>
+</div>
+<label class="chk"><input type="checkbox" id="slock"> Also tell me when sign-in is locked</label>
+<p class="muted" id="sinfo"></p>
+<p><button id="ssave" class="primary">Save</button> <button id="stest">Send test message</button> <button id="sforget">Forget my known addresses</button></p>
+<div id="smsg" class="muted"></div>
 
 <script src="/page/alerts.js"></script>

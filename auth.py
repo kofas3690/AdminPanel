@@ -6,6 +6,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from audit import audit
+import signin_hooks
 from store import PersistentDict
 
 router = APIRouter(prefix="/api")
@@ -162,6 +163,10 @@ def login(body: LoginBody, request: Request, response: Response):
         record_failure(key)
         record_failure(akey)
         audit(body.username[:64], ip, "login_failed")
+        if failures.get(key, (0,))[0] == MAX_FAILS:                 # this failure started a lock-out
+            signin_hooks.on_lockout(body.username, ip, "address")
+        elif failures.get(akey, (0,))[0] == ACCOUNT_MAX_FAILS:
+            signin_hooks.on_lockout(body.username, ip, "account")
         raise HTTPException(401, "Invalid username, password or code")
 
     failures.pop(key, None)       # the account-wide count is left to expire on its own
@@ -172,6 +177,7 @@ def login(body: LoginBody, request: Request, response: Response):
     audit(body.username, ip, "login_ok", recovery=used_recovery)
     if used_recovery:
         audit(body.username, ip, "recovery_used")
+    signin_hooks.on_login(body.username, ip, used_recovery, request.headers.get("user-agent", ""))
     response.set_cookie(
         "session", token,
         httponly=True, samesite="strict",

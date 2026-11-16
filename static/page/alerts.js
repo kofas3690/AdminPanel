@@ -145,3 +145,23 @@ $("tfind").onclick = async () => {
   }
 };
 (async () => { const r = await api("/api/chatalerts"); if (r.ok) fillChat(await r.json()); })();
+
+// ---- sign-in notices ----
+function fillSignin(c) {
+  $("sen").checked = c.enabled; $("smode").value = c.mode; $("slock").checked = c.lockout;
+  $("sinfo").textContent = (c.channels.length ? "Channels that will be used: " + c.channels.join(", ") + "." : "No channel is switched on yet, so no message can be sent.") +
+    " This account has " + c.known_addresses + " known address" + (c.known_addresses === 1 ? "" : "es") + ".";
+}
+async function signinCall(path, method, body, okText) {
+  csay("smsg", method === "POST" && path.endsWith("/test") ? "Sending\u2026" : "");
+  const r = await api("/api/signinnotice" + path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) { csay("smsg", await errText(r), true); return; }
+  const d = await r.json();
+  if (d.channels) fillSignin(d); else loadSignin();
+  csay("smsg", okText(d));
+}
+async function loadSignin() { const r = await api("/api/signinnotice"); if (r.ok) fillSignin(await r.json()); }
+$("ssave").onclick = () => signinCall("", "PUT", { enabled: $("sen").checked, mode: $("smode").value, lockout: $("slock").checked }, () => "Saved.");
+$("stest").onclick = () => signinCall("/test", "POST", null, (d) => "Test message sent to " + d.sent_to.join(", ") + ".");
+$("sforget").onclick = () => { if (confirm("Forget the addresses this account has signed in from? The next sign-in is learned again without a message.")) signinCall("/forget", "POST", null, () => "Known addresses forgotten."); };
+loadSignin();
