@@ -19,6 +19,7 @@ import chatalerts
 import smart
 import certs
 import reboot
+import backupcheck
 
 router = APIRouter(prefix="/api/alerts")
 store = PersistentDict("alert_settings")
@@ -48,6 +49,14 @@ def disk_alerts(cfg):
             continue
         if status != "ok":
             continue
+        if u["inodes_total"]:                   # a disk can be full of tiny files long before its space is used
+            ip = (u["inodes_total"] - u["inodes_free"]) / u["inodes_total"] * 100
+            isev = "critical" if ip >= INODE_CRIT else "warning" if ip >= INODE_WARN else None
+            if isev:
+                out.append({"id": "inodes:" + m["mount"], "severity": isev, "kind": "disk",
+                            "title": f"{m['mount']} is out of file slots ({ip:.0f}% of inodes used)",
+                            "detail": f"Only {u['inodes_free']:,} more files can be created on {m['device']}, even though space may remain. Look for a folder with millions of small files (sessions, mail queue, caches).",
+                            "link": "/usage.html"})
         sev = "critical" if u["percent"] >= cfg["disk_crit"] else "warning" if u["percent"] >= cfg["disk_warn"] else None
         if sev:
             out.append({"id": "disk:" + m["mount"], "severity": sev, "kind": "disk",
@@ -123,6 +132,14 @@ def cert_alerts(cfg):
     return out
 
 
+def backup_alerts(cfg):
+    """A backup that failed, or that has stopped running (see backupcheck.py)."""
+    return backupcheck.evaluate(backupcheck.brief())
+
+
+INODE_WARN, INODE_CRIT = 90, 97
+
+
 def reboot_alerts(cfg):
     """A reboot that has been waiting for more than a week (the pending update is not fully in effect until then)."""
     d = reboot.info()
@@ -137,7 +154,7 @@ def reboot_alerts(cfg):
 
 def scan():
     cfg = settings()
-    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg)
+    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg)
     active = [a for a in found if not a.get("muted")]
     active.sort(key=lambda a: (ORDER[a["severity"]], a["title"]))
     return cfg, active, [a for a in found if a.get("muted")]

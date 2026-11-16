@@ -227,6 +227,20 @@ def last():
         return None
 
 
+def cmd_brief():
+    """The few facts the Alerts page needs to judge whether backups are healthy. Cheap: it never connects a share or lists copies."""
+    fd, busy = running()
+    if fd is not None:
+        os.close(fd)
+    c = load()
+    try:
+        ct = int(os.stat(CONF).st_mtime)
+    except OSError:
+        ct = None
+    print(json.dumps({"schedule": c["schedule"], "hour": c["hour"], "last": last(), "running": busy,
+                      "config_t": ct, "now": int(time.time())}))
+
+
 def cmd_status():
     fd, busy = running()
     if fd is not None:
@@ -511,14 +525,14 @@ def cmd_restore_delete(name):
 
 def main():
     a = sys.argv[1:]
-    one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start}
+    one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start, "brief": cmd_brief}
     one["restores"] = cmd_restores
     two = {"verify": cmd_verify, "delete": cmd_delete, "contents": cmd_contents, "restore": cmd_restore, "restore-delete": cmd_restore_delete}
     if len(a) == 1 and a[0] in one:
         return one[a[0]]()
     if len(a) == 2 and a[0] in two:
         return two[a[0]](a[1])
-    die("usage: status | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
+    die("usage: status | brief | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
 
 
 main()
