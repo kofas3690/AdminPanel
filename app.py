@@ -55,6 +55,7 @@ from databases import router as databases_router
 from images import router as images_router
 from volumes import router as volumes_router
 from dnetworks import router as dnetworks_router
+from schedule import router as schedule_router
 from chatalerts import router as chatalerts_router
 from aging import router as aging_router
 from sysctl import router as sysctl_router
@@ -124,6 +125,7 @@ app.include_router(databases_router)
 app.include_router(images_router)
 app.include_router(volumes_router)
 app.include_router(dnetworks_router)
+app.include_router(schedule_router)
 app.include_router(chatalerts_router)
 app.include_router(aging_router)
 app.include_router(sysctl_router)

@@ -1,0 +1,90 @@
+#!/usr/bin/python3 -I
+"""Root helper for the Scheduled reboot page: show, set or cancel a reboot that is booked for later.
+
+It only ever asks the system to reboot (never to power off) after a number of minutes between MIN and MAX. The message that
+logged-in users see is fixed in the code. It will not replace or cancel a shutdown that someone else booked for a
+different purpose (a power-off), and it never reboots right now: for that the Overview page has its own, stricter path."""
+import json, os, re, subprocess, sys, time
+
+SHUTDOWN = next((p for p in ("/usr/sbin/shutdown", "/sbin/shutdown") if os.path.exists(p)), "/usr/sbin/shutdown")
+SCHEDULED = "/run/systemd/shutdown/scheduled"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+MIN_MIN, MAX_MIN = 2, 43200                      # two minutes to thirty days
+MESSAGE = "Scheduled reboot, set from the AdminPanel"
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def current():
+    """{epoch, mode} of the booked shutdown, or None."""
+    try:
+        text = open(SCHEDULED).read(4096)
+    except OSError:
+        return None
+    kv = dict(l.split("=", 1) for l in text.splitlines() if "=" in l)
+    try:
+        epoch = int(kv.get("USEC", "")) // 1_000_000
+    except ValueError:
+        return None
+    mode = kv.get("MODE", "")
+    return {"epoch": epoch, "mode": mode if mode in ("reboot", "poweroff", "halt", "kexec") else "other"}
+
+
+def run(*args):
+    try:
+        r = subprocess.run([SHUTDOWN, *args], capture_output=True, text=True, errors="replace", env=ENV,
+                           stdin=subprocess.DEVNULL, timeout=30)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        die("shutdown did not run: " + CTRL.sub("", str(e))[:100], 1)
+    if r.returncode != 0:
+        e = (r.stderr or r.stdout or "failed").strip().splitlines()
+        die("shutdown failed: " + CTRL.sub("", e[-1] if e else "failed")[:200], 1)
+
+
+def cmd_status():
+    c = current()
+    print(json.dumps({"scheduled": c is not None, "epoch": c["epoch"] if c else None, "mode": c["mode"] if c else None,
+                      "now": int(time.time()), "min_minutes": MIN_MIN, "max_minutes": MAX_MIN}))
+
+
+def cmd_set(arg):
+    if not re.fullmatch(r"[0-9]{1,6}", arg or ""):
+        die("invalid number of minutes")
+    n = int(arg)
+    if not MIN_MIN <= n <= MAX_MIN:
+        die("The reboot must be between %d minutes and %d days from now" % (MIN_MIN, MAX_MIN // 1440))
+    c = current()
+    if c and c["mode"] != "reboot":
+        die("A %s is already booked. This page only handles reboots, so it will not change that." % c["mode"], 1)
+    run("-r", "+%d" % n, MESSAGE)
+    print("ok")
+
+
+def cmd_cancel():
+    c = current()
+    if not c:
+        die("No reboot is booked", 1)
+    if c["mode"] != "reboot":
+        die("The booked shutdown is a %s, not a reboot, so it will not be cancelled here." % c["mode"], 1)
+    run("-c")
+    print("ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["status"]:
+        return cmd_status()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True}))
+    if a == ["cancel"]:
+        return cmd_cancel()
+    if len(a) == 2 and a[0] == "set":
+        return cmd_set(a[1])
+    die("usage: status | set MINUTES | cancel | check")
+
+
+main()

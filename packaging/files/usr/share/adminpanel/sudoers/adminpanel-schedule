@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-schedule status, /usr/local/sbin/adminpanel-schedule set *, /usr/local/sbin/adminpanel-schedule cancel, /usr/local/sbin/adminpanel-schedule check

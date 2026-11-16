@@ -17,8 +17,8 @@ say() { echo "==> $*"; }
 [[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]] || die "invalid version: $VERSION"
 command -v dpkg-deb >/dev/null || die "dpkg-deb is required. Build this on Ubuntu or Debian."
 
-MODULES=(paths power mailer chatalerts fsusage alerts metrics hardware logins backup processes smart cron clock certs reboot kernel sudolog packages diskusage shares containers blocked listening startup autoupdates swap seccheck authkeys logclean websites certrenew weblogs hosts compose databases images volumes dnetworks nettools aging sysctl sshdconf app auth audit store system services logs updates firewall users terminal storage storage_admin fs network security journal units userunits create_user enroll_2fa sshkeys loginlock fleet actions bridge remote)
-HELPERS=(apt ufw users net disk userunits units backup proc smart cron time certs du share docker f2b ports autoupd swap audit sshkeys logclean nginx certbot weblogs hosts compose databases images volumes dnetworks aging sysctl sshd)
+MODULES=(paths power schedule mailer chatalerts fsusage alerts metrics hardware logins backup processes smart cron clock certs reboot kernel sudolog packages diskusage shares containers blocked listening startup autoupdates swap seccheck authkeys logclean websites certrenew weblogs hosts compose databases images volumes dnetworks nettools aging sysctl sshdconf app auth audit store system services logs updates firewall users terminal storage storage_admin fs network security journal units userunits create_user enroll_2fa sshkeys loginlock fleet actions bridge remote)
+HELPERS=(apt ufw users net disk userunits units backup proc smart cron time certs du share docker f2b ports autoupd swap audit sshkeys logclean nginx certbot weblogs hosts compose databases images volumes dnetworks schedule aging sysctl sshd)
 
 say "Checking the source files"
 for m in "${MODULES[@]}"; do [ -f "$ROOT/$m.py" ] || die "missing $m.py in $ROOT"; done
@@ -130,7 +130,7 @@ Priority: optional
 Architecture: all
 Maintainer: $MAINT
 Installed-Size: $SIZE
-Depends: python3 (>= 3.10), python3-venv, nginx, openssl, sudo, curl, iproute2, util-linux, systemd, openssh-client, openssh-server, adduser, passwd, procps, kmod, apt, dpkg, tar, e2fsprogs, iputils-ping, iputils-tracepath, bind9-dnsutils | dnsutils, cron | cron-daemon, ufw, fail2ban, smartmontools, unattended-upgrades
+Depends: python3 (>= 3.10), python3-venv, nginx, openssl, sudo, curl, iproute2, util-linux, systemd, openssh-client, openssh-server, systemd-sysv, adduser, passwd, procps, kmod, apt, dpkg, tar, e2fsprogs, iputils-ping, iputils-tracepath, bind9-dnsutils | dnsutils, cron | cron-daemon, ufw, fail2ban, smartmontools, unattended-upgrades
 Recommends: certbot, python3-certbot-nginx, cifs-utils, nfs-common, parted, lvm2, xfsprogs, mdadm, cryptsetup, open-iscsi, wireguard-tools, multipath-tools, targetcli-fb, dmidecode
 Suggests: docker.io, docker-compose-v2 | docker-compose-plugin, mariadb-client | mysql-client, postgresql-client, squid, msmtp-mta | mail-transport-agent
 Description: Web administration panel for Ubuntu and Debian servers

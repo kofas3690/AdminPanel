@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scheduled reboot</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .box { border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin: 12px 0; }
+  .box b { font-size: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+  .ok { color: var(--ok); }
+  #err, #msg { min-height: 1.2em; }
+</style>
+<p class="subtabs"><a href="/updates.html">Updates</a><a href="/packages.html">Packages</a><a href="/autoupdates.html">Automatic updates</a><a href="/schedule.html" class="on">Scheduled reboot</a></p>
+<h1>Scheduled reboot</h1>
+<p class="muted">Book a reboot for a time that suits you, such as the middle of the night, instead of restarting at once. The system keeps the booking, so it still happens if the panel is restarted. Users who are logged in are warned. The time is rounded up to the next whole minute and is shown in this browser's time zone.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+<div class="box" id="state"></div>
+<div id="form">
+  <h2>Choose a time</h2>
+  <div class="row">
+    <input type="datetime-local" id="when" aria-label="Reboot time">
+    <button id="set" class="primary">Schedule reboot</button>
+  </div>
+  <div class="row"><span class="muted">Quick choices:</span>
+    <button id="q1">In 1 hour</button><button id="q3">Tonight or tomorrow at 03:00</button>
+  </div>
+  <p class="muted">Software updates are not checked when the time comes. If an update is running then, the reboot still happens, so avoid booking it at the time your automatic updates run.</p>
+</div>
+<script src="/page/schedule.js"></script>
