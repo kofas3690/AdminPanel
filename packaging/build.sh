@@ -17,7 +17,7 @@ say() { echo "==> $*"; }
 [[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]] || die "invalid version: $VERSION"
 command -v dpkg-deb >/dev/null || die "dpkg-deb is required. Build this on Ubuntu or Debian."
 
-MODULES=(paths paneladmin roles power schedule backupcheck signin_hooks signinnotice mailer chatalerts fsusage alerts metrics hardware logins backup processes smart cron clock certs reboot kernel sudolog packages diskusage shares containers blocked listening startup autoupdates swap seccheck authkeys logclean websites certrenew weblogs hosts compose databases images volumes dnetworks nettools aging sysctl sshdconf app auth audit store system services logs updates firewall users terminal storage storage_admin fs network security journal units userunits create_user enroll_2fa sshkeys loginlock fleet actions bridge remote)
+MODULES=(paths paneladmin roles auditview power schedule backupcheck signin_hooks signinnotice mailer chatalerts fsusage alerts metrics hardware logins backup processes smart cron clock certs reboot kernel sudolog packages diskusage shares containers blocked listening startup autoupdates swap seccheck authkeys logclean websites certrenew weblogs hosts compose databases images volumes dnetworks nettools aging sysctl sshdconf app auth audit store system services logs updates firewall users terminal storage storage_admin fs network security journal units userunits create_user enroll_2fa sshkeys loginlock fleet actions bridge remote)
 HELPERS=(apt ufw users net disk userunits units backup proc smart cron time certs du share docker f2b ports autoupd swap audit sshkeys logclean nginx certbot weblogs hosts compose databases images volumes dnetworks schedule aging sysctl sshd)
 
 say "Checking the source files"

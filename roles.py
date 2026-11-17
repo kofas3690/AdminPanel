@@ -16,7 +16,7 @@ ROLES = ("admin", "operator", "viewer")
 DEFAULT_ROLE = "admin"
 
 # Never for operators or viewers, whatever the method (they open shells or read other accounts' files).
-ADMIN_ONLY = ("/api/terminal", "/api/fs")
+ADMIN_ONLY = ("/api/terminal", "/api/fs", "/api/auditlog")
 # Administrators only may change these; operators and viewers can still look.
 ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
                "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",

@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audit log</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  td.det { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; max-width: 420px; }
+  td.when { white-space: nowrap; }
+  tr.bad td.ev { color: var(--crit, #e5534b); }
+</style>
+<p class="subtabs"><a href="/users.html">Users</a><a href="/logins.html">Login history</a><a href="/groups.html">Groups</a><a href="/sudo.html">Sudo activity</a><a href="/sshkeys.html">SSH keys</a><a href="/sshd.html">SSH server</a><a href="/aging.html">Password aging</a><a href="/seccheck.html">Security check</a><a href="/panel.html">Panel access</a><a href="/audit.html" class="on">Audit log</a></p>
+<h1>Audit log</h1>
+<p class="muted">A record of what was done through this panel: sign-ins, changes, refusals. It is read only, and only administrators can open it.
+Passwords, codes and keys are never written to it. A copy of every line also goes to the system journal.</p>
+<p id="err" class="crit"></p>
+<div class="toolbar">
+  <label>Time <select id="range"><option value="1h">Last hour</option><option value="24h" selected>Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">Everything kept</option></select></label>
+  <label>Person <select id="user"><option value="">Everyone</option></select></label>
+  <label>Event <select id="event"><option value="">All events</option></select></label>
+  <input id="q" placeholder="Search address, path, name…" maxlength="80" aria-label="Search the audit log">
+  <label><input type="checkbox" id="older"> Include older weeks</label>
+  <button id="export">Download CSV</button>
+  <span id="count" class="muted"></span>
+</div>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Time (UTC)</th><th>Person</th><th>Address</th><th>Event</th><th>Details</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<p id="more" class="muted"></p>
+<script src="/page/audit.js"></script>
