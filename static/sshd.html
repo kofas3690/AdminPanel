@@ -13,7 +13,7 @@
   code { overflow-wrap: anywhere; font-size: 12.5px; }
   td input[type=number] { width: 90px; }
 </style>
-<p class="subtabs"><a href="/users.html">Users</a><a href="/logins.html">Login history</a><a href="/groups.html">Groups</a><a href="/sudo.html">Sudo activity</a><a href="/sshkeys.html">SSH keys</a><a href="/sshd.html" class="on">SSH server</a><a href="/aging.html">Password aging</a><a href="/seccheck.html">Security check</a></p>
+<p class="subtabs"><a href="/users.html">Users</a><a href="/logins.html">Login history</a><a href="/groups.html">Groups</a><a href="/sudo.html">Sudo activity</a><a href="/sshkeys.html">SSH keys</a><a href="/sshd.html" class="on">SSH server</a><a href="/aging.html">Password aging</a><a href="/seccheck.html">Security check</a><a href="/panel.html">Panel access</a></p>
 <h1>SSH server</h1>
 <p class="muted">The settings of the SSH server that matter most for security. <b>Set</b> writes the value to <code id="file">/etc/ssh/sshd_config.d/00-adminpanel.conf</code>,
 checks the whole configuration with <code>sshd -t</code> and reloads the service. If any check fails, the change is undone. Open sessions stay connected.

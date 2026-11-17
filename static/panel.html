@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel access</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  form.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .box { border: 1px solid var(--line, #8884); border-radius: 8px; padding: 12px 14px; margin: 14px 0; max-width: 760px; }
+  #qr { image-rendering: pixelated; background: #fff; border-radius: 4px; }
+  .codes { font-family: monospace; font-size: 15px; columns: 2; max-width: 360px; margin: 8px 0; }
+  code.secret { overflow-wrap: anywhere; }
+</style>
+<p class="subtabs"><a href="/users.html">Users</a><a href="/logins.html">Login history</a><a href="/groups.html">Groups</a><a href="/sudo.html">Sudo activity</a><a href="/sshkeys.html">SSH keys</a><a href="/sshd.html">SSH server</a><a href="/aging.html">Password aging</a><a href="/seccheck.html">Security check</a><a href="/panel.html" class="on">Panel access</a></p>
+<h1>Panel access</h1>
+<p class="muted">Who can sign in to <b>this panel</b>, and how. These are the panel's own administrators, not the Linux accounts on the Users page.
+Every change needs your password and a current six-digit code from your authenticator app. A code works once, so wait for the next one between changes.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+
+<div class="box">
+  <b>Confirm it is you</b>
+  <form class="row" id="stepform" onsubmit="return false">
+    <label>Your password <input type="password" id="spw" autocomplete="current-password"></label>
+    <label>Code <input id="scode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" size="9" placeholder="123456"></label>
+  </form>
+  <span class="muted">Used by the buttons below. It is sent only with the change you ask for and is never stored.</span>
+</div>
+
+<h2>Administrators</h2>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Name</th><th>Two-step</th><th>Recovery codes</th><th>Signed in</th><th></th></tr></thead>
+  <tbody id="admins"></tbody>
+</table></div>
+
+<div class="box" id="enrol" hidden>
+  <b id="enroltitle">Set up two-step verification</b>
+  <p class="muted">Scan the square with an authenticator app (Google Authenticator, Aegis, Authy, 1Password, Bitwarden). Cannot scan? Type this key into the app instead:</p>
+  <canvas id="qr" width="200" height="200"></canvas>
+  <p><code class="secret" id="secret"></code></p>
+  <form class="row" id="enrolform">
+    <label>First code from the app <input id="ecode" inputmode="numeric" maxlength="8" size="9" autocomplete="off" required></label>
+    <button class="primary">Turn on</button> <button type="button" id="ecancel">Cancel</button>
+  </form>
+</div>
+
+<div class="box" id="codesbox" hidden>
+  <b>Recovery codes for <span id="codesfor"></span></b>
+  <p class="crit">Save these now. They are shown only once. Each works once in place of the six-digit code, and any older codes stop working.</p>
+  <div class="codes" id="codes"></div>
+  <button id="copycodes">Copy</button> <button id="hidecodes">I saved them</button>
+</div>
+
+<h2>Add an administrator</h2>
+<form class="row" id="addform">
+  <label>Name <input id="nname" pattern="[a-z][a-z0-9_.\-]{0,31}" required placeholder="ama" autocomplete="off"></label>
+  <label>Password <input type="password" id="npw" autocomplete="new-password" required></label>
+  <button class="primary">Add</button>
+</form>
+<p class="muted">Lower-case letters, digits and <code>_ . -</code>. The password needs at least <span id="minpw">8</span> characters and one symbol.
+The new administrator cannot sign in until you press <b>Set up</b> beside their name and they have scanned the code.</p>
+
+<h2>Change my password</h2>
+<form class="row" id="pwform">
+  <label>New password <input type="password" id="pw1" autocomplete="new-password" required></label>
+  <label>Repeat <input type="password" id="pw2" autocomplete="new-password" required></label>
+  <button class="primary">Change password</button>
+</form>
+<p class="muted">Your other sessions are signed out afterwards.</p>
+
+<h2>My recovery codes</h2>
+<p class="muted">If you lose your phone, a recovery code gets you in. Making a new set cancels the old one.</p>
+<p><button id="newcodes">Make new recovery codes</button> <span id="left" class="muted"></span></p>
+
+<h2>My sessions</h2>
+<p><button id="others">Sign out everywhere else</button></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Where</th><th>Browser</th><th>Started</th><th>Last active</th><th></th></tr></thead>
+  <tbody id="sess"></tbody>
+</table></div>
+<script src="/page/panel.js"></script>
