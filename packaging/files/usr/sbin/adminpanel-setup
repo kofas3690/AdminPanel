@@ -13,6 +13,7 @@
 #   sudo adminpanel-setup add-host NAME ADDRESS [PORT] [--fingerprint SHA256:...]   list another machine
 #   sudo adminpanel-setup remove-host NAME         remove a machine from the list
 #   sudo adminpanel-setup list-hosts               show the listed machines
+#   sudo adminpanel-setup ipallow [show|off]       show, or switch off, the list of addresses allowed to reach the panel
 set -euo pipefail
 
 APP=/opt/adminpanel
@@ -393,6 +394,22 @@ if not rows: print('no machines listed')
 for hid, name, addr, port in rows: print(f'{hid}  {name:<20} {addr}:{port}')"
 }
 
+step_ipallow() {
+    local f="$APP/data/ipallow.json"
+    case "${1:-show}" in
+        off) if [ -f "$f" ]; then rm -f "$f"; echo "The sign-in address list is off. Anyone who can reach the port may now try to sign in."
+             else echo "The sign-in address list was not on."; fi ;;
+        show) if [ -f "$f" ]; then "$PY" -c "
+import json, sys
+d = json.load(open(sys.argv[1]))
+print('Sign-in address list:', 'ON' if d.get('enabled') else 'off')
+for e in d.get('entries', []): print('  ', e)
+print('This machine itself (127.0.0.1) is always allowed. Switch off with: sudo adminpanel-setup ipallow off')" "$f"
+              else echo "The sign-in address list is off (everyone who can reach the port may try to sign in)."; fi ;;
+        *) die "usage: adminpanel-setup ipallow [show|off]" ;;
+    esac
+}
+
 cmd="${1:-all}"; [ $# -gt 0 ] && shift || true
 case "$cmd" in
     all)
@@ -415,5 +432,6 @@ case "$cmd" in
     add-host)       step_add_host "$@" ;;
     remove-host)    step_remove_host "$@" ;;
     list-hosts)     step_list_hosts ;;
-    *)          sed -n '2,16p' "$0"; exit 2 ;;
+    ipallow)        step_ipallow "$@" ;;
+    *)          sed -n '2,17p' "$0"; exit 2 ;;
 esac

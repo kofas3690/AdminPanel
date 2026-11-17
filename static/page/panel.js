@@ -59,6 +59,8 @@ async function loadAdmins() {
   const d = await r.json();
   me = d.user; myRole = d.role; $("minpw").textContent = d.min_password;
   $("addbox").hidden = myRole !== "admin";
+  $("ipbox").hidden = myRole !== "admin";
+  if (myRole === "admin") loadIp();
   $("adminshead").textContent = myRole === "admin" ? "Panel users" : "Your account";
   const tb = $("admins"); tb.replaceChildren();
   for (const a of d.admins) {
@@ -143,3 +145,29 @@ $("others").onclick = async () => { const d = await post("/api/security/sessions
 $("copycodes").onclick = () => navigator.clipboard && navigator.clipboard.writeText([...$("codes").children].map((x) => x.textContent).join("\n"));
 $("hidecodes").onclick = () => { $("codesbox").hidden = true; $("codes").replaceChildren(); };
 loadAdmins(); loadSessions();
+
+async function loadIp() {
+  const r = await api("/api/ipallow");
+  if (!r.ok) return;
+  const d = await r.json();
+  $("ipon").checked = d.enabled; $("iplist").value = d.entries.join("\n");
+  $("myip").textContent = d.your_ip;
+  $("localnote").textContent = d.on_this_machine ? "(this machine: always allowed)" : "";
+  $("ipadd").hidden = d.on_this_machine;
+}
+$("ipadd").onclick = () => {
+  const me = $("myip").textContent, lines = $("iplist").value.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (!lines.includes(me)) lines.push(me);
+  $("iplist").value = lines.join("\n");
+};
+$("ipsave").onclick = async () => {
+  $("err").textContent = ""; $("msg").textContent = "";
+  if (!needStep()) return;
+  const r = await api("/api/ipallow", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({}, step(), { enabled: $("ipon").checked, entries: $("iplist").value.split("\n") })) });
+  $("scode").value = "";
+  if (!r.ok) { $("err").textContent = await errText(r); return; }
+  const d = await r.json();
+  $("msg").textContent = d.enabled ? "Saved. Only " + d.entries.length + " listed address(es) can reach the panel now." : "Saved. The list is off: any address may try to sign in.";
+  loadIp();
+};
