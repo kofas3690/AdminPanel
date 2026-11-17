@@ -1,0 +1,111 @@
+"""Roles: what each kind of panel administrator may do.
+
+  admin     everything (this is what every account was before 6.0.0, so nothing changes for them)
+  operator  runs the machine: services, storage, backups, updates, logs, certificates, containers.
+            Can read every page, but cannot change accounts, SSH, sudo, the firewall, the network, kernel
+            settings, alert channels or other servers, and cannot use the Terminal or the File manager.
+  viewer    read-only: can look at every page but change nothing, and cannot use the Terminal or File manager.
+
+One check sits in front of every request (an ASGI middleware), so a page that forgets to ask cannot leak a
+permission: anything not listed here as allowed for a role is refused. The role is read from users.json on every
+request, so changing or removing a person takes effect at once."""
+import json, time
+from audit import audit
+
+ROLES = ("admin", "operator", "viewer")
+DEFAULT_ROLE = "admin"
+
+# Never for operators or viewers, whatever the method (they open shells or read other accounts' files).
+ADMIN_ONLY = ("/api/terminal", "/api/fs")
+# Administrators only may change these; operators and viewers can still look.
+ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
+               "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",
+               "/api/fleet", "/api/remote", "/api/hosts")
+# Every role may do these (sign out, change their own password and two-step, manage their own sessions).
+ANY_ROLE = ("/api/logout", "/api/login", "/api/me", "/api/panel/password", "/api/panel/2fa/",
+            "/api/security/")
+# POSTs that only read, so viewers may use them.
+VIEWER_POST = ("/api/backup/contents", "/api/nettools", "/api/weblogs/tail")
+
+
+def _under(path, prefixes):
+    return any(path == p or path.startswith(p + "/") or (p.endswith("/") and path.startswith(p)) for p in prefixes)
+
+
+def decide(role, method, path):
+    """None when allowed, otherwise the sentence to show the person."""
+    if role == "admin":
+        return None
+    method = method.upper()
+    if _under(path, ANY_ROLE):
+        return None
+    if role not in ("operator", "viewer"):
+        return "Your account has no valid role."
+    read = method in ("GET", "HEAD", "WS")
+    if path == "/api/panel/admins" and read:
+        return None                  # everyone sees their own row; the list itself is filtered for non-administrators
+    if _under(path, ADMIN_ONLY) or path.startswith("/api/panel"):
+        return f"Only administrators can do this (you are signed in as {role})."
+    if role == "viewer":
+        if read or _under(path, VIEWER_POST):
+            return None
+        return "You have read-only access (viewer). Ask an administrator for the operator role."
+    # operator
+    if _under(path, ADMIN_WRITE) and not read:
+        return "Only administrators can change this (you are signed in as operator)."
+    return None
+
+
+def role_of(rec):
+    if isinstance(rec, str):
+        return "admin"
+    if not isinstance(rec, dict):
+        return None
+    r = rec.get("role", DEFAULT_ROLE)
+    return r if r in ROLES else "viewer"          # an unknown value gets the least power, never the most
+
+
+class RolesMiddleware:
+    """Pure ASGI, so WebSocket connections (the Terminal, live logs) are covered too."""
+
+    def __init__(self, app):
+        self.app = app
+        self._cache = (0.0, None, {})
+
+    def users(self):
+        import auth
+        try:
+            m = auth.USERS_FILE.stat().st_mtime_ns
+        except OSError:
+            return {}
+        if self._cache[1] != m or time.time() - self._cache[0] > 5:
+            self._cache = (time.time(), m, auth.load_users())
+        return self._cache[2]
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket") or not scope["path"].startswith("/api/"):
+            return await self.app(scope, receive, send)
+        import auth
+        token = None
+        for k, v in scope.get("headers", []):
+            if k == b"cookie":
+                for part in v.decode("latin-1").split(";"):
+                    n, _, val = part.strip().partition("=")
+                    if n == "session":
+                        token = val
+        rec = auth.sessions.get(token) if token else None
+        if not rec or rec[1] < time.time():
+            return await self.app(scope, receive, send)       # not signed in: the normal 401 follows
+        role = role_of(self.users().get(rec[0]))
+        why = decide(role, "WS" if scope["type"] == "websocket" else scope["method"], scope["path"])
+        if why is None:
+            return await self.app(scope, receive, send)
+        client = scope.get("client") or ("", 0)
+        audit(rec[0], client[0], "role_denied", role=role, method=scope.get("method", "WS"), path=scope["path"][:120])
+        if scope["type"] == "websocket":
+            await receive()
+            return await send({"type": "websocket.close", "code": 1008})
+        body = json.dumps({"detail": why}).encode()
+        await send({"type": "http.response.start", "status": 403,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})

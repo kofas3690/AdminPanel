@@ -9,6 +9,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 import auth
+import roles
 from audit import audit
 from auth import (current_user, sessions, load_users, save_users, users_lock, ph,
                   check_totp, new_recovery_codes, pretty)
@@ -32,6 +33,7 @@ class Step(BaseModel):
 class NewAdmin(Step):
     name: str = Field(pattern=NAME_RE)
     new_password: str = Field(min_length=1, max_length=256)
+    role: str = Field("viewer", pattern="^(admin|operator|viewer)$")
 
 
 class NewPassword(Step):
@@ -40,6 +42,10 @@ class NewPassword(Step):
 
 class Named(Step):
     name: str = Field(pattern=NAME_RE)
+
+
+class RoleBody(Named):
+    role: str = Field(pattern="^(admin|operator|viewer)$")
 
 
 class Confirm(BaseModel):
@@ -85,6 +91,19 @@ def step_up(request, user, body):
     auth.failures.pop(key, None)
 
 
+def my_role(user):
+    return roles.role_of(load_users().get(user))
+
+
+def need_admin(user):
+    if my_role(user) != "admin":
+        raise HTTPException(403, "Only administrators can do this.")
+
+
+def other_admins_who_can_sign_in(users, skip):
+    return [n for n in users if n != skip and roles.role_of(users[n]) == "admin" and (record(users, n) or {}).get("totp")]
+
+
 def drop_sessions(name, keep=None):
     n = 0
     for k, v in list(sessions.items()):
@@ -98,14 +117,15 @@ def drop_sessions(name, keep=None):
 def admins(user: str = Depends(current_user)):
     users = load_users()
     rows = []
+    mine = roles.role_of(users.get(user))
     for name in sorted(users):
         rec = record(users, name)
-        if rec is None:
+        if rec is None or (mine != "admin" and name != user):
             continue
-        rows.append({"name": name, "totp": bool(rec.get("totp")),
+        rows.append({"name": name, "totp": bool(rec.get("totp")), "role": roles.role_of(users[name]),
                      "recovery_left": len(rec.get("recovery", [])), "me": name == user,
                      "sessions": sum(1 for _, v in sessions.items() if v[0] == name)})
-    return {"user": user, "admins": rows, "min_password": MIN_PASSWORD}
+    return {"user": user, "role": mine, "admins": rows, "min_password": MIN_PASSWORD}
 
 
 @router.post("/password")
@@ -129,6 +149,7 @@ def change_password(body: NewPassword, request: Request, user: str = Depends(cur
 
 @router.post("/admins/add")
 def add_admin(body: NewAdmin, request: Request, user: str = Depends(current_user)):
+    need_admin(user)
     problem = password_problem(body.new_password)
     if problem:
         raise HTTPException(400, problem)
@@ -139,14 +160,15 @@ def add_admin(body: NewAdmin, request: Request, user: str = Depends(current_user
             raise HTTPException(400, "That administrator already exists")
         if len(users) >= MAX_ADMINS:
             raise HTTPException(400, f"No more than {MAX_ADMINS} administrators")
-        users[body.name] = {"hash": ph.hash(body.new_password)}
+        users[body.name] = {"hash": ph.hash(body.new_password), "role": body.role}
         save_users(users)
-    audit(user, request.client.host, "panel_admin_added", target=body.name)
+    audit(user, request.client.host, "panel_admin_added", target=body.name, role=body.role)
     return {"ok": True}
 
 
 @router.post("/admins/remove")
 def remove_admin(body: Named, request: Request, user: str = Depends(current_user)):
+    need_admin(user)
     if body.name == user:
         raise HTTPException(400, "You cannot remove the account you are signed in with")
     step_up(request, user, body)
@@ -154,8 +176,7 @@ def remove_admin(body: Named, request: Request, user: str = Depends(current_user
         users = load_users()
         if record(users, body.name) is None:
             raise HTTPException(404, "No such administrator")
-        usable = [n for n in users if n != body.name and (record(users, n) or {}).get("totp")]
-        if not usable:
+        if roles.role_of(users[body.name]) == "admin" and not other_admins_who_can_sign_in(users, body.name):
             raise HTTPException(400, "That would leave no administrator who can sign in")
         del users[body.name]
         save_users(users)
@@ -168,7 +189,9 @@ def remove_admin(body: Named, request: Request, user: str = Depends(current_user
 
 @router.post("/2fa/start")
 def start_2fa(body: Named, request: Request, user: str = Depends(current_user)):
-    """Begin (or redo) two-step verification for an administrator. Nothing is saved until the first code works."""
+    """Begin (or redo) two-step verification. Nothing is saved until the first code works."""
+    if body.name != user:
+        need_admin(user)
     step_up(request, user, body)
     with users_lock:
         if record(load_users(), body.name) is None:
@@ -216,3 +239,24 @@ def confirm_2fa(body: Confirm, request: Request, user: str = Depends(current_use
         ended = drop_sessions(body.name)
     audit(user, request.client.host, "panel_2fa_enrolled", target=body.name, sessions_ended=ended)
     return {"codes": [pretty(c) for c in codes]}
+
+
+@router.post("/admins/role")
+def set_role(body: RoleBody, request: Request, user: str = Depends(current_user)):
+    need_admin(user)
+    if body.name == user:
+        raise HTTPException(400, "You cannot change your own role. Ask another administrator.")
+    step_up(request, user, body)
+    with users_lock:
+        users = load_users()
+        rec = record(users, body.name)
+        if rec is None:
+            raise HTTPException(404, "No such administrator")
+        old = roles.role_of(users[body.name])
+        if old == "admin" and body.role != "admin" and not other_admins_who_can_sign_in(users, body.name):
+            raise HTTPException(400, "That would leave no administrator who can sign in")
+        rec["role"] = body.role
+        users[body.name] = rec
+        save_users(users)
+    audit(user, request.client.host, "panel_role_changed", target=body.name, old=old, role=body.role)
+    return {"ok": True}

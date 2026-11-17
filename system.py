@@ -60,4 +60,5 @@ def system(user: str = Depends(current_user)):
         "users": len(psutil.users()),
         "reboot_required": Path("/run/reboot-required").exists(),
         "panel_user": user,
+        "panel_role": __import__("roles").role_of(__import__("auth").load_users().get(user)),
     }

@@ -7,6 +7,7 @@ from userunits import router as userunits_router
 from storage_admin import router as storage_admin_router
 from security import router as security_router
 from paneladmin import router as paneladmin_router
+from roles import RolesMiddleware
 from journal import router as journal_router
 from fs import router as fs_router
 from system import router as system_router
@@ -74,6 +75,7 @@ class NoCacheStatic(StaticFiles):
         r.headers["Cache-Control"] = "no-cache"
         return r
 
+app.add_middleware(RolesMiddleware)
 app.include_router(auth_router)
 app.include_router(sshkeys_router)
 app.include_router(userunits_router)

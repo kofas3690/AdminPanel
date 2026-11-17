@@ -29,9 +29,9 @@ Every change needs your password and a current six-digit code from your authenti
   <span class="muted">Used by the buttons below. It is sent only with the change you ask for and is never stored.</span>
 </div>
 
-<h2>Administrators</h2>
+<h2 id="adminshead">Panel users</h2>
 <div class="tbl-wrap"><table>
-  <thead><tr><th>Name</th><th>Two-step</th><th>Recovery codes</th><th>Signed in</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Role</th><th>Two-step</th><th>Recovery codes</th><th>Signed in</th><th></th></tr></thead>
   <tbody id="admins"></tbody>
 </table></div>
 
@@ -53,14 +53,22 @@ Every change needs your password and a current six-digit code from your authenti
   <button id="copycodes">Copy</button> <button id="hidecodes">I saved them</button>
 </div>
 
-<h2>Add an administrator</h2>
+<div id="addbox">
+<h2>Add a person</h2>
 <form class="row" id="addform">
   <label>Name <input id="nname" pattern="[a-z][a-z0-9_.\-]{0,31}" required placeholder="ama" autocomplete="off"></label>
   <label>Password <input type="password" id="npw" autocomplete="new-password" required></label>
+  <label>Role <select id="nrole"><option value="viewer">Viewer (read only)</option><option value="operator">Operator</option><option value="admin">Administrator</option></select></label>
   <button class="primary">Add</button>
 </form>
 <p class="muted">Lower-case letters, digits and <code>_ . -</code>. The password needs at least <span id="minpw">8</span> characters and one symbol.
-The new administrator cannot sign in until you press <b>Set up</b> beside their name and they have scanned the code.</p>
+The new person cannot sign in until you press <b>Set up</b> beside their name and they have scanned the code.</p>
+<table class="roles"><thead><tr><th>Role</th><th>Can do</th></tr></thead><tbody>
+<tr><td><b>Administrator</b></td><td>Everything, including accounts, SSH, sudo, the firewall, the network, the Terminal and the File manager.</td></tr>
+<tr><td><b>Operator</b></td><td>Runs the machine: services, storage, backups, updates, containers, certificates, logs. Can look at every page but cannot change accounts, SSH, the firewall, the network or alert channels, and cannot use the Terminal or File manager.</td></tr>
+<tr><td><b>Viewer</b></td><td>Read only. Can look at every page and change nothing.</td></tr>
+</tbody></table>
+</div>
 
 <h2>Change my password</h2>
 <form class="row" id="pwform">

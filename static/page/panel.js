@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-let me = "", enrolFor = "";
+let me = "", myRole = "", enrolFor = "";
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -57,11 +57,13 @@ async function loadAdmins() {
   const r = await api("/api/panel/admins");
   if (!r.ok) { $("err").textContent = await errText(r); return; }
   const d = await r.json();
-  me = d.user; $("minpw").textContent = d.min_password;
+  me = d.user; myRole = d.role; $("minpw").textContent = d.min_password;
+  $("addbox").hidden = myRole !== "admin";
+  $("adminshead").textContent = myRole === "admin" ? "Panel users" : "Your account";
   const tb = $("admins"); tb.replaceChildren();
   for (const a of d.admins) {
     const tr = el("tr");
-    tr.append(el("td", a.name + (a.me ? " (you)" : "")),
+    tr.append(el("td", a.name + (a.me ? " (you)" : "")), el("td", a.role),
       el("td", a.totp ? "On" : "Not set up: cannot sign in", a.totp ? "" : "crit"),
       el("td", a.totp ? String(a.recovery_left) : ""),
       el("td", a.sessions ? String(a.sessions) : ""));
@@ -69,7 +71,17 @@ async function loadAdmins() {
     const b1 = el("button", a.totp ? "Reset two-step" : "Set up");
     b1.onclick = () => startEnrol(a.name);
     td.append(b1);
-    if (!a.me) {
+    if (!a.me && myRole === "admin") {
+      const bs = el("select");
+      for (const [v, t] of [["viewer", "Viewer"], ["operator", "Operator"], ["admin", "Administrator"]]) { const o = el("option", t); o.value = v; bs.append(o); }
+      bs.value = a.role;
+      const br = el("button", "Change role");
+      br.onclick = async () => {
+        if (bs.value === a.role) return;
+        if (await post("/api/panel/admins/role", { name: a.name, role: bs.value })) $("msg").textContent = a.name + " is now " + bs.value + ".";
+        loadAdmins();
+      };
+      td.append(" ", bs, " ", br);
       const b2 = el("button", "Remove");
       b2.onclick = async () => {
         if (!confirm("Remove administrator " + a.name + "? They are signed out and can no longer use this panel.")) return;
@@ -109,7 +121,7 @@ $("ecancel").onclick = () => { $("enrol").hidden = true; enrolFor = ""; };
 $("addform").onsubmit = async (e) => {
   e.preventDefault();
   const name = $("nname").value.trim();
-  if (await post("/api/panel/admins/add", { name, new_password: $("npw").value })) {
+  if (await post("/api/panel/admins/add", { name, new_password: $("npw").value, role: $("nrole").value })) {
     $("npw").value = ""; $("nname").value = "";
     $("msg").textContent = name + " was added. Press Set up beside the name to give them two-step verification; until then they cannot sign in.";
     loadAdmins();

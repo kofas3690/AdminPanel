@@ -209,4 +209,5 @@ def logout(request: Request, response: Response, user: str = Depends(current_use
 
 @router.get("/me")
 def me(user: str = Depends(current_user)):
-    return {"user": user}
+    import roles
+    return {"user": user, "role": roles.role_of(load_users().get(user))}

@@ -103,7 +103,7 @@
       for (const g of groups) {
         let shown = 0;
         for (const a of g.links) {
-          a.hidden = q !== "" && !(a.textContent + " " + a.dataset.words).toLowerCase().includes(q);
+          a.hidden = a.dataset.denied === "1" || q !== "" && !(a.textContent + " " + a.dataset.words).toLowerCase().includes(q);
           if (!a.hidden) shown++;
         }
         g.h.hidden = shown === 0;
@@ -142,7 +142,12 @@
       const d = await r.json();
       bu.textContent = d.panel_user + "@";
       bh.textContent = d.hostname;
-      who.textContent = "Signed in as " + d.panel_user;
+      who.textContent = "Signed in as " + d.panel_user + (d.panel_role && d.panel_role !== "admin" ? " (" + d.panel_role + ")" : "");
+      if (d.panel_role && d.panel_role !== "admin") {
+        bu.textContent = d.panel_user + " (" + d.panel_role + ")@";
+        for (const g of groups) for (const a of g.links) if (["/terminal.html", "/files.html"].includes(a.getAttribute("href"))) { a.hidden = true; a.dataset.denied = "1"; }
+        document.body.dataset.role = d.panel_role;
+      }
       chip.hidden = !d.reboot_required;
     }).catch(() => {});
 
