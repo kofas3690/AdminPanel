@@ -10,6 +10,7 @@ from paneladmin import router as paneladmin_router
 from roles import RolesMiddleware
 from ipallow import router as ipallow_router, IpAllowMiddleware
 from auditview import router as auditview_router
+from mobile import router as mobile_router
 from journal import router as journal_router
 from fs import router as fs_router
 from system import router as system_router
@@ -86,6 +87,7 @@ app.include_router(storage_admin_router)
 app.include_router(security_router)
 app.include_router(paneladmin_router)
 app.include_router(auditview_router)
+app.include_router(mobile_router)
 app.include_router(ipallow_router)
 app.include_router(journal_router)
 app.include_router(fs_router)

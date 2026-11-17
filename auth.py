@@ -193,6 +193,12 @@ def current_user(request: Request):
     if not rec or rec[1] < now:
         if token:
             sessions.pop(token, None)
+        # No valid browser session: a paired phone may identify itself with its token instead.
+        import mobile
+        ph = mobile.lookup(mobile.bearer(request.headers), request.client.host if request.client else "")
+        if ph and load_users().get(ph["user"]) is not None:
+            request.state.phone = ph
+            return ph["user"]
         raise HTTPException(401, "Not logged in")
     if len(rec) >= 6 and now - rec[5] > TOUCH_EVERY:
         sessions[token] = [rec[0], rec[1], rec[2], rec[3], rec[4], now]

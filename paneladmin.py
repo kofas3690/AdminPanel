@@ -104,6 +104,13 @@ def other_admins_who_can_sign_in(users, skip):
     return [n for n in users if n != skip and roles.role_of(users[n]) == "admin" and (record(users, n) or {}).get("totp")]
 
 
+def qr_matrix(text):
+    qr = qrcode.QRCode(border=2)
+    qr.add_data(text)
+    qr.make(fit=True)
+    return [[bool(c) for c in row] for row in qr.get_matrix()]
+
+
 def drop_sessions(name, keep=None):
     n = 0
     for k, v in list(sessions.items()):
@@ -181,9 +188,11 @@ def remove_admin(body: Named, request: Request, user: str = Depends(current_user
         del users[body.name]
         save_users(users)
     ended = drop_sessions(body.name)
+    import mobile
+    phones = mobile.drop_user(body.name)
     with pending_lock:
         pending.pop(body.name, None)
-    audit(user, request.client.host, "panel_admin_removed", target=body.name, sessions_ended=ended)
+    audit(user, request.client.host, "panel_admin_removed", target=body.name, sessions_ended=ended, phones_removed=phones)
     return {"ok": True}
 
 
@@ -198,10 +207,7 @@ def start_2fa(body: Named, request: Request, user: str = Depends(current_user)):
             raise HTTPException(404, "No such administrator")
     secret = pyotp.random_base32()
     uri = pyotp.TOTP(secret).provisioning_uri(name=body.name, issuer_name="AdminPanel")
-    qr = qrcode.QRCode(border=2)
-    qr.add_data(uri)
-    qr.make(fit=True)
-    matrix = [[bool(c) for c in row] for row in qr.get_matrix()]
+    matrix = qr_matrix(uri)
     with pending_lock:
         pending[body.name] = (secret, user, time.time() + PENDING_TTL)
     audit(user, request.client.host, "panel_2fa_started", target=body.name)

@@ -23,7 +23,11 @@ ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/ap
                "/api/fleet", "/api/remote", "/api/hosts")
 # Every role may do these (sign out, change their own password and two-step, manage their own sessions).
 ANY_ROLE = ("/api/logout", "/api/login", "/api/me", "/api/panel/password", "/api/panel/2fa/",
-            "/api/security/")
+            "/api/security/", "/api/mobile/")
+# A phone token is narrower than the person's own sign-in: never these, whatever the person's role...
+PHONE_DENY = ADMIN_ONLY + ("/api/panel", "/api/security", "/api/mobile/pair/start")
+# ...and besides reading, only these actions.
+PHONE_POST = ("/api/units/action", "/api/backup/start", "/api/updates/run/", "/api/schedule/set", "/api/schedule/cancel", "/api/mobile/")
 # POSTs that only read, so viewers may use them.
 VIEWER_POST = ("/api/backup/contents", "/api/nettools", "/api/weblogs/tail")
 
@@ -32,11 +36,17 @@ def _under(path, prefixes):
     return any(path == p or path.startswith(p + "/") or (p.endswith("/") and path.startswith(p)) for p in prefixes)
 
 
-def decide(role, method, path):
-    """None when allowed, otherwise the sentence to show the person."""
+def decide(role, method, path, phone=False):
+    """None when allowed, otherwise the sentence to show the person. `phone` is True for a paired phone's token;
+    a read-only phone passes role="viewer"."""
+    method = method.upper()
+    if phone:
+        if _under(path, PHONE_DENY):
+            return "This is not available from the phone app. Use the web panel."
+        if method not in ("GET", "HEAD", "WS") and not _under(path, PHONE_POST):
+            return "This action is not available from the phone app. Use the web panel."
     if role == "admin":
         return None
-    method = method.upper()
     if _under(path, ANY_ROLE):
         return None
     if role not in ("operator", "viewer"):
@@ -94,14 +104,23 @@ class RolesMiddleware:
                     if n == "session":
                         token = val
         rec = auth.sessions.get(token) if token else None
-        if not rec or rec[1] < time.time():
-            return await self.app(scope, receive, send)       # not signed in: the normal 401 follows
-        role = role_of(self.users().get(rec[0]))
-        why = decide(role, "WS" if scope["type"] == "websocket" else scope["method"], scope["path"])
+        phone = None
+        if rec and rec[1] >= time.time():
+            who = rec[0]
+        else:
+            import mobile
+            phone = mobile.lookup(mobile.bearer(scope.get("headers", [])), (scope.get("client") or ("",))[0])
+            if not phone:
+                return await self.app(scope, receive, send)   # not signed in: the normal 401 follows
+            who = phone["user"]
+        role = role_of(self.users().get(who))
+        if phone and phone["ro"] and role is not None:
+            role = "viewer"
+        why = decide(role, "WS" if scope["type"] == "websocket" else scope["method"], scope["path"], phone=bool(phone))
         if why is None:
             return await self.app(scope, receive, send)
         client = scope.get("client") or ("", 0)
-        audit(rec[0], client[0], "role_denied", role=role, method=scope.get("method", "WS"), path=scope["path"][:120])
+        audit(who, client[0], "role_denied", role=role, method=scope.get("method", "WS"), path=scope["path"][:120])
         if scope["type"] == "websocket":
             await receive()
             return await send({"type": "websocket.close", "code": 1008})

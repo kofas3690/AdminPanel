@@ -33,8 +33,8 @@ function showCodes(name, codes) {
   $("codesbox").scrollIntoView({ block: "nearest" });
 }
 
-function drawQr(m) {
-  const c = $("qr"), ctx = c.getContext("2d"), n = m.length, px = Math.floor(200 / n) || 1;
+function drawQr(m, id = "qr") {
+  const c = $(id), ctx = c.getContext("2d"), n = m.length, px = Math.floor(200 / n) || 1;
   c.width = c.height = n * px;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
   ctx.fillStyle = "#000";
@@ -171,3 +171,46 @@ $("ipsave").onclick = async () => {
   $("msg").textContent = d.enabled ? "Saved. Only " + d.entries.length + " listed address(es) can reach the panel now." : "Saved. The list is off: any address may try to sign in.";
   loadIp();
 };
+
+let pairTimer = null;
+function stopPair() { clearInterval(pairTimer); pairTimer = null; $("pairbox").hidden = true; $("pcode").textContent = ""; }
+async function loadPhones() {
+  const r = await api("/api/mobile/phones");
+  if (!r.ok) return null;
+  const d = await r.json();
+  $("pnone").hidden = d.phones.length > 0;
+  $("phones").replaceChildren(...d.phones.map((p) => {
+    const tr = el("tr");
+    tr.append(el("td", p.name + (p.current ? " (this phone)" : "")), el("td", p.user), el("td", p.read_only ? "Look only" : "Everyday actions"),
+      el("td", when(p.created)), el("td", p.last_seen ? when(p.last_seen) + (p.last_ip ? " from " + p.last_ip : "") : "never"));
+    const b = el("button", "Revoke");
+    b.onclick = async () => {
+      if (!confirm("Sign out " + p.name + "? It will have to be paired again.")) return;
+      const x = await api("/api/mobile/phones/" + encodeURIComponent(p.id), { method: "DELETE" });
+      if (!x.ok) $("err").textContent = await errText(x); else loadPhones();
+    };
+    const td = el("td"); td.append(b); tr.append(td);
+    return tr;
+  }));
+  return d;
+}
+$("padd").onclick = async () => {
+  const name = $("pname").value.trim();
+  if (!name) { $("err").textContent = "Give the phone a name first."; return; }
+  const d = await post("/api/mobile/pair/start", { name, read_only: $("pro").checked });
+  if (!d) return;
+  drawQr(d.qr, "pqr");
+  $("pcode").textContent = d.code; $("phost").textContent = d.host; $("pfp").textContent = (d.fingerprint || "").match(/.{2}/g)?.join(":") || "unknown (no certificate found)";
+  $("pairbox").hidden = false;
+  const before = (await (await api("/api/mobile/phones")).json()).phones.length, end = Date.now() + d.expires_in * 1000;
+  clearInterval(pairTimer);
+  pairTimer = setInterval(async () => {
+    const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+    $("pleft").textContent = "(expires in " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") + ")";
+    const x = await loadPhones();
+    if (left === 0) { stopPair(); }
+    else if (x && x.phones.length > before) { stopPair(); $("msg").textContent = "Phone paired."; $("pname").value = ""; }
+  }, 3000);
+};
+$("pcancel").onclick = stopPair;
+loadPhones();

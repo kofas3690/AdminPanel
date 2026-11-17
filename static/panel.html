@@ -83,6 +83,27 @@ Connections from this machine itself (an SSH tunnel, or the console) are always 
 <p class="muted">Locked out anyway? On the server run <code>sudo adminpanel-setup ipallow off</code>.</p>
 </div>
 
+<div id="phonebox">
+<h2>Phones</h2>
+<p class="muted">Pair the Admin Panel phone app. Type your password and a code in the box at the top, name the phone, press <b>Add phone</b>, then scan the square with the app. The code works once and expires after 10 minutes. A phone can look and do the everyday things (restart a service, start a backup, run updates) but can never open the terminal, the file manager, or change people and settings.</p>
+<form class="row" id="phoneform" onsubmit="return false">
+  <label>Phone name <input id="pname" maxlength="40" placeholder="My Pixel" autocomplete="off"></label>
+  <label><input type="checkbox" id="pro"> Look only (cannot change anything)</label>
+  <button class="primary" id="padd">Add phone</button>
+</form>
+<div id="pairbox" hidden>
+  <canvas id="pqr" width="200" height="200"></canvas>
+  <p>Or type this code in the app: <b id="pcode" style="font-family:monospace;font-size:1.2em"></b> <span class="muted" id="pleft"></span></p>
+  <p class="muted">Panel address: <span id="phost"></span><br>Certificate fingerprint (the app checks it): <code id="pfp" style="word-break:break-all"></code></p>
+  <p><button id="pcancel">Hide</button></p>
+</div>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Phone</th><th>Person</th><th>Access</th><th>Added</th><th>Last seen</th><th></th></tr></thead>
+  <tbody id="phones"></tbody>
+</table></div>
+<p id="pnone" class="muted" hidden>No phones paired yet.</p>
+</div>
+
 <h2>Change my password</h2>
 <form class="row" id="pwform">
   <label>New password <input type="password" id="pw1" autocomplete="new-password" required></label>
