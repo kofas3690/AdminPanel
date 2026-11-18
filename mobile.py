@@ -96,6 +96,10 @@ def fingerprint():
 class Start(Step):
     name: str = Field(min_length=1, max_length=40, pattern=r"^[\w .,'()-]+$")
     read_only: bool = False
+    address: str = Field("", max_length=100)       # optional: the address the PHONE should use, if not the one this browser used
+
+
+HOST_RE = r"[A-Za-z0-9.\-\[\]:]{1,100}"
 
 
 class Pair(BaseModel):
@@ -111,9 +115,17 @@ def info(p, pid, me=None):
 
 @router.post("/pair/start")
 def pair_start(body: Start, request: Request, user: str = Depends(current_user)):
-    host = request.headers.get("host", "")
-    if not re.fullmatch(r"[A-Za-z0-9.\-\[\]:]{1,100}", host):
-        raise HTTPException(400, "Cannot tell which address the phone should use")
+    host = body.address.strip()
+    if host:
+        if not re.fullmatch(HOST_RE, host):
+            raise HTTPException(400, "The phone address should look like 192.168.1.5:8443 or panel.example.com, with no https:// and no path")
+    else:
+        host = request.headers.get("host", "")
+        if not re.fullmatch(HOST_RE, host):
+            raise HTTPException(400, "Cannot tell which address the phone should use. Type it in the Phone address box.")
+        if request.url.scheme != "https":
+            # the phone only talks TLS and pins the certificate, so a QR made from a plain-http page can never work
+            raise HTTPException(400, "You opened the panel over plain http. Open its https:// address (port 8443) and try again, or type the address the phone should use in the Phone address box.")
     step_up(request, user, body)
     with lock:
         d = load()

@@ -1,4 +1,6 @@
 const $ = (id) => document.getElementById(id);
+// No inline onsubmit="..." attributes: the panel's Content-Security-Policy blocks them, and the form would then reload the page.
+document.querySelectorAll("form").forEach((f) => f.addEventListener("submit", (e) => e.preventDefault()));
 let me = "", myRole = "", enrolFor = "";
 
 async function api(path, opts) {
@@ -197,7 +199,7 @@ async function loadPhones() {
 $("padd").onclick = async () => {
   const name = $("pname").value.trim();
   if (!name) { $("err").textContent = "Give the phone a name first."; return; }
-  const d = await post("/api/mobile/pair/start", { name, read_only: $("pro").checked });
+  const d = await post("/api/mobile/pair/start", { name, read_only: $("pro").checked, address: $("paddr").value.trim() });
   if (!d) return;
   drawQr(d.qr, "pqr");
   $("pcode").textContent = d.code; $("phost").textContent = d.host; $("pfp").textContent = (d.fingerprint || "").match(/.{2}/g)?.join(":") || "unknown (no certificate found)";

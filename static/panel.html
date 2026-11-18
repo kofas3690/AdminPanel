@@ -22,7 +22,7 @@ Every change needs your password and a current six-digit code from your authenti
 
 <div class="box">
   <b>Confirm it is you</b>
-  <form class="row" id="stepform" onsubmit="return false">
+  <form class="row" id="stepform">
     <label>Your password <input type="password" id="spw" autocomplete="current-password"></label>
     <label>Code <input id="scode" inputmode="numeric" autocomplete="one-time-code" maxlength="8" size="9" placeholder="123456"></label>
   </form>
@@ -74,7 +74,7 @@ The new person cannot sign in until you press <b>Set up</b> beside their name an
 <h2>Where people may sign in from</h2>
 <p class="muted">Limit this panel to chosen addresses or networks, for example only the school network or your VPN. Anyone else gets a plain "403" before they even see the sign-in page, so a stolen password used elsewhere is useless.
 Connections from this machine itself (an SSH tunnel, or the console) are always allowed.</p>
-<form id="ipform" onsubmit="return false">
+<form id="ipform">
   <p><label><input type="checkbox" id="ipon"> Only allow the addresses below</label></p>
   <p><textarea id="iplist" rows="5" spellcheck="false" placeholder="203.0.113.7&#10;198.51.100.0/24&#10;2001:db8::/32" style="width:100%;max-width:420px;font-family:monospace"></textarea></p>
   <p class="muted">One address or network (CIDR) per line. Your address now: <b id="myip"></b> <span id="localnote"></span></p>
@@ -85,9 +85,10 @@ Connections from this machine itself (an SSH tunnel, or the console) are always 
 
 <div id="phonebox">
 <h2>Phones</h2>
-<p class="muted">Pair the Admin Panel phone app. Type your password and a code in the box at the top, name the phone, press <b>Add phone</b>, then scan the square with the app. The code works once and expires after 10 minutes. A phone can look and do the everyday things (restart a service, start a backup, run updates) but can never open the terminal, the file manager, or change people and settings.</p>
-<form class="row" id="phoneform" onsubmit="return false">
+<p class="muted">Pair the Admin Panel phone app. Type your password and a code in the box at the top, name the phone, press <b>Add phone</b>, then scan the square with the app. The code works once and expires after 10 minutes. If the phone cannot reach the address you are using in this browser (an SSH tunnel, for example), type the address it can reach in <b>Phone address</b>. A phone can look and do the everyday things (restart a service, start a backup, run updates) but can never open the terminal, the file manager, or change people and settings.</p>
+<form class="row" id="phoneform">
   <label>Phone name <input id="pname" maxlength="40" placeholder="My Pixel" autocomplete="off"></label>
+  <label>Phone address (optional) <input id="paddr" maxlength="100" placeholder="192.168.1.5:8443" autocomplete="off"></label>
   <label><input type="checkbox" id="pro"> Look only (cannot change anything)</label>
   <button class="primary" id="padd">Add phone</button>
 </form>
