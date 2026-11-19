@@ -11,6 +11,7 @@ from roles import RolesMiddleware
 from ipallow import router as ipallow_router, IpAllowMiddleware
 from auditview import router as auditview_router
 from mobile import router as mobile_router
+import mobilemetrics                     # registers the performance-history route on the v1 router (must come before include_router)
 import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)
 from mobileapi import router as mobileapi_router
 from journal import router as journal_router

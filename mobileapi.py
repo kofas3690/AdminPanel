@@ -85,7 +85,7 @@ PROBES = {
     "audit_view": ("GET", "/api/auditlog"),
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": False, "backups": False, "audit": False, "maintenance": False, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": False, "audit": False, "maintenance": False, "server_status": False}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 

@@ -55,7 +55,7 @@ List endpoints return `{"items": [...], "next_cursor": "..." or null}`. `limit` 
 
 - `role` is the person's role; `effective_role` is what this phone may do (a read-only phone is a viewer, even for an admin).
 - A capability is decided by asking the panel's own permission function about a fixed request, so it cannot disagree with what the panel enforces. The app shows a button only when its capability is true, **and the server checks again on every request**; hiding buttons is never the security.
-- `features` say whether the server has the endpoints of a feature yet. The app shows a feature only when its flag is true **and** the capability it needs allows it. `notifications` is true from 6.5.0; the others stay false until their release.
+- `features` say whether the server has the endpoints of a feature yet. The app shows a feature only when its flag is true **and** the capability it needs allows it. `notifications` is true from 6.5.0 and `metrics_history` from 6.6.0; the others stay false until their release.
 - Current meaning: `service_actions` start, stop or restart a service; `updates_run` run apt update or upgrade; `restart_schedule` schedule or cancel a restart; `backup_run` start a backup; `reboot_now` reboot immediately (never true for phones today); `audit_view` read the audit log (never true for phones today); `notifications` read the alert center and manage this phone's own read marks and registration (true for every valid role, read-only phones included, because it only changes that phone's own state).
 
 ## 7. One event model
@@ -108,6 +108,39 @@ The panel keeps a log of events (section 7). It watches its own alert engine and
 - `poll_interval_seconds` (900) is the server's suggested background check interval.
 - Events never carry tokens, passwords, certificate fingerprints or file contents.
 - A read-only phone and a viewer can read events and mark them read: it changes only their own state. Acting on what an event points to still needs the capability for that action, checked by the server.
+
+## 11. Performance history (since 6.6.0)
+The panel's sampler records one reading a minute for seven days (CPU, memory, disk, network, and since 6.6.0 the one-minute load average and the hottest temperature sensor). `GET /metrics/history?range=1h|6h|24h|7d` (default `24h`) returns it ready to draw. Any other `range` is a 422 in the usual error envelope. Every role and a read-only phone may read it (it shows what the web Overview already shows); nothing can be written.
+
+```json
+{"ok": true, "data": {
+  "range": "24h", "from": 1789000000, "to": 1789086400, "step_seconds": 360,
+  "points": [{"t": 1789000200, "cpu": 31.2, "cpu_peak": 74.0, "mem": 62.1, "disk": 58.2, "load": 0.62, "temp": null, "errors": ["disk"]}],
+  "summary": {"cpu": {"min": 3.1, "avg": 31.8, "max": 96.4, "samples": 1380}, "temp": null, "...": "mem, disk, load the same way"},
+  "available": {"cpu": true, "mem": true, "disk": true, "load": true, "temp": false},
+  "current": {"sample_at": 1789086380, "age_seconds": 20, "cpu": 29.0, "mem": 62.0, "disk": 58.2, "load": 0.5, "temp": null},
+  "host": {"cores": 4, "uptime_seconds": 864000, "load_average": [0.5, 0.6, 0.7]},
+  "thresholds": {"cpu": null, "load": null, "temp": null, "mem": {"warning": 90, "critical": null}, "disk": {"warning": 85, "critical": 95}},
+  "coverage": {"samples": 1380, "expected": 1440, "ratio": 0.958},
+  "collector": {"interval_seconds": 60, "last_sample_at": 1789086380, "stale": false, "samples_with_errors": 1, "failures_since_start": 0, "last_error": null},
+  "retention_seconds": 604800}}
+```
+- **Time is the panel's.** `from`, `to`, `t`, `sample_at` are Unix seconds on the panel's clock; the envelope's `server_time` says what "now" is there. The phone may show its local equivalent but must not compare these with its own clock to decide freshness: use `current.age_seconds` and `collector.stale`.
+- **Bounded.** At most 241 points (the first and last buckets are partial); `step_seconds` is the bucket width (see the table below). A point's `t` is the start of its bucket and its values are bucket averages; `cpu_peak` is the highest one-minute CPU reading inside the bucket.
+- **Gaps are real.** A bucket with no samples is simply absent: while the panel was stopped or the machine was off nothing was recorded. The app breaks the line where two points are more than two steps apart; it never interpolates.
+- **Missing is `null`, never 0.** A machine without a temperature sensor (most VMs) has `temp: null` everywhere and `available.temp: false`. A reading that failed in one sample is `null` for that sample and the bucket lists the failing collector in `errors` (`disk`, `mem`, `load`, `temp`). Samples recorded before 6.6.0 have no load or temperature.
+- **Summary is exact.** `min`/`avg`/`max` are computed from the raw one-minute samples in the range, so a short spike is not averaged away; `samples` says how many readings that metric had. A metric with none is `null`.
+- **Stale data is labelled by the server too.** `collector.stale` is true when the newest sample is older than three intervals (the panel's sampler stopped or has never run); `failures_since_start` and `last_error` (an exception class name only) say whether the sampler itself failed.
+- **Thresholds are display-only.** They are the panel's own alert settings (`mem` has a warning level only; CPU, load and temperature have none yet, so they are `null`). The phone cannot change them.
+
+| Range | Window | `step_seconds` | Points (about) |
+|---|---|---|---|
+| `1h` | 1 hour | 60 | 60 |
+| `6h` | 6 hours | 120 | 180 |
+| `24h` | 24 hours | 360 | 240 |
+| `7d` | 7 days | 2520 | 240 |
+
+The width is the range divided by 240, rounded up to a whole minute, so a range never has more than 241 points. The app should still accept any count.
 
 ## 10. Phone storage and migrations (rules for the app)
 - Tokens live only in the platform's secure storage, never in ordinary preferences, URLs, logs, notifications or exports.
