@@ -1,0 +1,352 @@
+"""Alert center for the phone app: a log of things that happened, plus who has read what.
+
+The panel's alert engine (alerts.py) only knows what is wrong *right now*. This module watches it and writes an
+event whenever something new goes wrong (and a calmer "ok" event when a failed service recovers), so a phone can
+show a history, an unread count and deep links, and a background check on the phone can find out what is new
+since it last looked. Events use the shape in docs/mobile-api-v1.md (section 7).
+
+  * The log keeps the newest 2000 events or 30 days, whichever is less.
+  * Read state, filters and device registration belong to one phone (or one browser person); a revoked phone's
+    state is deleted with it, so a revoked phone receives nothing.
+  * Delivery today is "poll": the app asks for what is new since its last event. The registration record already
+    has a provider field so push can be added later without changing the app's list, read or filter calls.
+  * Events never carry tokens, passwords, certificate fingerprints or file contents."""
+import hashlib, re, threading, time
+from typing import List, Literal, Optional
+from fastapi import Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+import store
+from audit import audit
+from auth import current_user
+from mobileapi import router, reply, LIMITS
+
+KEEP_EVENTS, KEEP_DAYS = 2000, 30
+SWEEP_EVERY, UPDATES_EVERY = 30, 600
+PROVIDERS = ("poll",)
+POLL_SECONDS = 900
+RANK = {"ok": 1, "info": 1, "warning": 2, "critical": 3}
+SEV = ("critical", "warning", "info", "ok")
+state = store.PersistentDict("mobile_event_state")
+_sweep_lock = threading.Lock()
+_last = {"sweep": 0.0, "updates": 0.0}
+
+with store._lock:
+    store._conn.executescript("""
+CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, type TEXT NOT NULL, severity TEXT NOT NULL,
+  title TEXT NOT NULL, detail TEXT NOT NULL, tkind TEXT, tname TEXT, screen TEXT, params TEXT);
+CREATE TABLE IF NOT EXISTS event_read (owner TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (owner, seq));
+CREATE TABLE IF NOT EXISTS event_dev (owner TEXT PRIMARY KEY, provider TEXT NOT NULL, platform TEXT, app_version TEXT, min_severity TEXT NOT NULL,
+  types TEXT, generation INTEGER NOT NULL, updated INTEGER NOT NULL, last_poll INTEGER);
+""")
+    store._conn.commit()
+
+
+def q(sql, args=()):
+    with store._lock:
+        cur = store._conn.execute(sql, args)
+        rows = cur.fetchall()
+        store._conn.commit()
+        return rows
+
+
+# ---- writing events ------------------------------------------------------------------------------------------
+
+def emit(etype, severity, title, detail="", tkind=None, tname=None, screen=None, params=None):
+    import json
+    q("INSERT INTO events (ts, type, severity, title, detail, tkind, tname, screen, params) VALUES (?,?,?,?,?,?,?,?,?)",
+      (int(time.time()), etype, severity, title[:200], detail[:400], tkind, tname, screen, json.dumps(params) if params else None))
+
+
+def classify(a):
+    """alerts.py alert -> (type, target kind, target name, screen, params)"""
+    kind, aid = a.get("kind"), a.get("id", "")
+    if kind == "unit":
+        return "service_failed", "service", a.get("unit"), "service", {"name": a.get("unit")}
+    if kind == "backup":
+        return ("backup_overdue" if aid in ("backup-stale", "backup-never") else "backup_failed"), "backup", None, "backups", None
+    if kind == "disk":
+        return "disk_high", "host", aid.split(":", 1)[-1], "performance", {"metric": "disk"}
+    if kind == "memory":
+        return "memory_high", "host", None, "performance", {"metric": "memory"}
+    if kind == "disk-health":
+        return "disk_health", "host", aid.split(":", 1)[-1], None, None
+    if kind == "certificate":
+        return "certificate_expiring", "host", None, None, None
+    return "alert", "host", None, None, None
+
+
+def security_names():
+    """Names of packages with a pending security update (a few seconds of work, so it runs every 10 minutes)."""
+    import updates
+    r = updates.subprocess.run(["/usr/bin/apt", "list", "--upgradable"], capture_output=True, text=True, timeout=60, env=updates.ENV)
+    out = []
+    for line in r.stdout.splitlines():
+        m = updates.LINE.match(line)
+        if m and "-security" in m[2]:
+            out.append(m[1])
+    return sorted(set(out))
+
+
+def sweep(force=False):
+    """Look at the machine and write events for what changed since the last look. Safe to call often."""
+    now = time.time()
+    if not force and now - _last["sweep"] < SWEEP_EVERY:
+        return
+    if not _sweep_lock.acquire(blocking=False):
+        return
+    try:
+        _last["sweep"] = now
+        _sweep_alerts()
+        _sweep_reboot()
+        if force or now - _last["updates"] >= UPDATES_EVERY:
+            _last["updates"] = now
+            _sweep_updates()
+        _prune()
+    finally:
+        _sweep_lock.release()
+
+
+def _sweep_alerts():
+    import alerts
+    try:
+        _, active, _ = alerts.scan()
+    except Exception:
+        return                                  # could not look: change nothing, so nothing is reported falsely
+    cur = {a["id"] + "|" + a["severity"]: a for a in active}
+    prev = state.get("active")
+    prev = prev if isinstance(prev, dict) else {}
+    for k, a in cur.items():
+        if k not in prev:
+            t, tk, tn, sc, pr = classify(a)
+            emit(t, a["severity"], a["title"], a.get("detail", ""), tk, tn, sc, pr)
+    for k, old in prev.items():
+        if k not in cur and old.get("type") in ("service_failed", "backup_failed"):
+            still = any(k2.split("|")[0] == k.split("|")[0] for k2 in cur)      # same alert, other severity: not recovered
+            if still:
+                continue
+            if old["type"] == "service_failed":
+                emit("service_recovered", "ok", old["title"].replace(" has failed", "") + " is running again", "", "service", old.get("name"), "service", {"name": old.get("name")})
+            else:
+                emit("backup_succeeded", "ok", "Backup problem cleared", "", "backup", None, "backups", None)
+    state["active"] = {k: {"title": a["title"], "type": classify(a)[0], "name": classify(a)[2]} for k, a in cur.items()}
+
+
+def _sweep_reboot():
+    import reboot
+    try:
+        r = reboot.info()
+    except Exception:
+        return
+    was = state.get("reboot") is True
+    if r.get("required") and not was:
+        pk = ", ".join((r.get("packages") or [])[:5])
+        emit("reboot_required", "info", "A restart is needed", ("Because of: " + pk) if pk else "Updates are installed but not fully in effect until the machine restarts.", "host", None, "updates", None)
+    state["reboot"] = bool(r.get("required"))
+
+
+def _sweep_updates():
+    try:
+        names = security_names()
+    except Exception:
+        return
+    key = hashlib.sha256(",".join(names).encode()).hexdigest()[:16] if names else ""
+    prev = state.get("security") or ""
+    if names and key != prev:
+        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+        emit("security_updates", "warning", f"{len(names)} security update" + ("" if len(names) == 1 else "s") + " available",
+             ", ".join(names[:5]) + more, "update", None, "updates", None)
+    elif not names and prev:
+        emit("updates_installed", "ok", "Security updates installed", "", "update", None, "updates", None)
+    state["security"] = key
+
+
+def _prune():
+    q("DELETE FROM events WHERE ts < ?", (int(time.time()) - KEEP_DAYS * 86400,))
+    q("DELETE FROM events WHERE seq <= (SELECT COALESCE(MAX(seq), 0) - ? FROM events)", (KEEP_EVENTS,))
+    q("DELETE FROM event_read WHERE seq NOT IN (SELECT seq FROM events)")
+
+
+def watcher():
+    time.sleep(20)
+    while True:
+        try:
+            sweep(force=True)
+        except Exception:
+            pass
+        time.sleep(60)
+
+
+def start():
+    threading.Thread(target=watcher, name="mobile-events", daemon=True).start()
+
+
+def forget(owner):
+    """A phone was unpaired or its person removed: its read state and registration go too."""
+    q("DELETE FROM event_read WHERE owner=?", (owner,))
+    q("DELETE FROM event_dev WHERE owner=?", (owner,))
+
+
+# ---- reading -------------------------------------------------------------------------------------------------
+
+def who(request, user):
+    ph = getattr(request.state, "phone", None)
+    return ph["id"] if ph else "web:" + user
+
+
+def seq_of(s):
+    m = re.search(r"(\d{1,12})$", str(s or ""))
+    return int(m.group(1)) if m else 0
+
+
+def view(row, read):
+    import json
+    seq, ts, t, sev, title, detail, tk, tn, sc, pr = row
+    return {"id": f"evt_{seq:06d}", "type": t, "severity": sev, "title": title, "detail": detail,
+            "target": {"kind": tk, "name": tn} if tk else None,
+            "deep_link": {"screen": sc, "params": json.loads(pr) if pr else {}} if sc else None,
+            "created": ts, "actor": None, "result": None, "request_id": None, "read": bool(read)}
+
+
+def counts(owner):
+    unread = q("SELECT COUNT(*), COALESCE(SUM(severity='critical'),0) FROM events e WHERE NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)", (owner,))[0]
+    latest = q("SELECT COALESCE(MAX(seq),0) FROM events")[0][0]
+    return {"unread": unread[0], "unread_critical": int(unread[1]), "latest_seq": latest}
+
+
+def device_row(owner):
+    r = q("SELECT provider, platform, app_version, min_severity, types, generation, updated FROM event_dev WHERE owner=?", (owner,))
+    return r[0] if r else None
+
+
+def device_view(owner):
+    import json
+    r = device_row(owner)
+    base = {"providers_available": list(PROVIDERS), "poll_interval_seconds": POLL_SECONDS}
+    if not r:
+        return {"registered": False, **base}
+    return {"registered": True, "provider": r[0], "platform": r[1], "app_version": r[2], "min_severity": r[3],
+            "types": json.loads(r[4]) if r[4] else None, "generation": r[5], "updated": r[6], **base}
+
+
+@router.get("/notifications")
+def notifications(request: Request, user: str = Depends(current_user), severity: str = "", etype: str = Query("", alias="type"),
+                  unread: bool = False, after: str = "", cursor: str = "", for_me: bool = False,
+                  limit: int = Query(LIMITS["page_default"], ge=1, le=LIMITS["page_max"])):
+    """Newest first (with `cursor` to go further back), or oldest first from `after` (what a background check uses).
+    `for_me=true` applies this phone's registered preferences."""
+    sweep()
+    owner = who(request, user)
+    where, args = [], [owner]
+    sevs = [s for s in severity.split(",") if s]
+    if any(s not in SEV for s in sevs):
+        raise HTTPException(400, "severity must be a comma list of: " + ", ".join(SEV))
+    if sevs:
+        where.append("e.severity IN (%s)" % ",".join("?" * len(sevs))); args += sevs
+    types = [t for t in etype.split(",") if t]
+    if any(not re.fullmatch(r"[a-z_]{1,40}", t) for t in types):
+        raise HTTPException(400, "type must be a comma list of event types")
+    if types:
+        where.append("e.type IN (%s)" % ",".join("?" * len(types))); args += types
+    if unread:
+        where.append("NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)"); args.append(owner)
+    if for_me:
+        import json
+        d = device_row(owner)
+        if d:
+            floor = RANK[d[3]]
+            allowed = [s for s in SEV if RANK[s] >= floor]
+            where.append("e.severity IN (%s)" % ",".join("?" * len(allowed))); args += allowed
+            if d[4]:
+                pt = json.loads(d[4])
+                where.append("e.type IN (%s)" % ",".join("?" * len(pt)) if pt else "0"); args += pt
+    poll = bool(after)
+    if poll:
+        where.append("e.seq > ?"); args.append(seq_of(after))
+        q("UPDATE event_dev SET last_poll=? WHERE owner=?", (int(time.time()), owner))
+    elif cursor:
+        where.append("e.seq < ?"); args.append(seq_of(cursor))
+    sql = ("SELECT e.seq, e.ts, e.type, e.severity, e.title, e.detail, e.tkind, e.tname, e.screen, e.params, "
+           "EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq) FROM events e"
+           + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY e.seq {'ASC' if poll else 'DESC'} LIMIT {limit + 1}")
+    rows = q(sql, args)           # args[0] is the owner for the read flag, the rest belong to the WHERE parts
+    more = len(rows) > limit
+    rows = rows[:limit]
+    items = [view(r[:10], r[10]) for r in rows]
+    nxt = f"evt_{rows[-1][0]:06d}" if more and rows else None
+    return reply(request, {"items": items, "next_cursor": nxt, **counts(owner)})
+
+
+@router.get("/notifications/unread-count")
+def unread_count(request: Request, user: str = Depends(current_user)):
+    sweep()
+    return reply(request, counts(who(request, user)))
+
+
+class ReadBody(BaseModel):
+    ids: List[str] = Field(default_factory=list, max_length=200)
+    up_to: Optional[str] = Field(None, max_length=40)
+    all: bool = False
+
+
+@router.post("/notifications/read")
+def mark_read(body: ReadBody, request: Request, user: str = Depends(current_user)):
+    owner = who(request, user)
+    if body.all or body.up_to:
+        top = None if body.all else seq_of(body.up_to)
+        q("INSERT OR IGNORE INTO event_read (owner, seq) SELECT ?, seq FROM events" + ("" if top is None else " WHERE seq <= ?"), (owner,) if top is None else (owner, top))
+    for i in body.ids:
+        s = seq_of(i)
+        if s:
+            q("INSERT OR IGNORE INTO event_read (owner, seq) SELECT ?, seq FROM events WHERE seq=?", (owner, s))
+    return reply(request, counts(owner))
+
+
+class DeviceBody(BaseModel):
+    provider: str = Field("poll", max_length=20)
+    platform: str = Field("android", pattern=r"^[a-z]{2,12}$")
+    app_version: str = Field("", max_length=20)
+
+
+@router.post("/notifications/devices")
+def register(body: DeviceBody, request: Request, user: str = Depends(current_user)):
+    if body.provider not in PROVIDERS:
+        raise HTTPException(400, "This panel delivers notifications by: " + ", ".join(PROVIDERS))
+    owner = who(request, user)
+    old = device_row(owner)
+    q("INSERT INTO event_dev (owner, provider, platform, app_version, min_severity, types, generation, updated) VALUES (?,?,?,?,?,?,?,?) "
+      "ON CONFLICT(owner) DO UPDATE SET provider=excluded.provider, platform=excluded.platform, app_version=excluded.app_version, generation=generation+1, updated=excluded.updated",
+      (owner, body.provider, body.platform, body.app_version, "info", None, 1, int(time.time())))
+    audit(user, request.client.host, "notify_device_registered", phone=owner, provider=body.provider, again=bool(old))
+    return reply(request, device_view(owner))
+
+
+@router.get("/notifications/devices/me")
+def my_device(request: Request, user: str = Depends(current_user)):
+    return reply(request, device_view(who(request, user)))
+
+
+@router.delete("/notifications/devices/me")
+def unregister(request: Request, user: str = Depends(current_user)):
+    owner = who(request, user)
+    q("DELETE FROM event_dev WHERE owner=?", (owner,))
+    audit(user, request.client.host, "notify_device_removed", phone=owner)
+    return reply(request, device_view(owner))
+
+
+class PrefBody(BaseModel):
+    min_severity: Literal["info", "warning", "critical"] = "info"
+    types: Optional[List[str]] = Field(None, max_length=40)
+
+
+@router.put("/notifications/preferences")
+def set_prefs(body: PrefBody, request: Request, user: str = Depends(current_user)):
+    import json
+    owner = who(request, user)
+    if not device_row(owner):
+        raise HTTPException(409, "Register this phone for notifications first.")
+    if body.types is not None and any(not re.fullmatch(r"[a-z_]{1,40}", t) for t in body.types):
+        raise HTTPException(400, "Invalid event type in the list")
+    q("UPDATE event_dev SET min_severity=?, types=?, updated=? WHERE owner=?",
+      (body.min_severity, json.dumps(sorted(set(body.types))) if body.types is not None else None, int(time.time()), owner))
+    audit(user, request.client.host, "notify_prefs", phone=owner, min_severity=body.min_severity, types=len(body.types) if body.types is not None else "all")
+    return reply(request, device_view(owner))

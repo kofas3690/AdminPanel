@@ -11,6 +11,7 @@ from roles import RolesMiddleware
 from ipallow import router as ipallow_router, IpAllowMiddleware
 from auditview import router as auditview_router
 from mobile import router as mobile_router
+import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)
 from mobileapi import router as mobileapi_router
 from journal import router as journal_router
 from fs import router as fs_router
@@ -154,6 +155,7 @@ app.include_router(health_router)
 @app.on_event("startup")
 def _start_alert_mail():
     alerts_start()
+    mobileevents.start()
     metrics_start()
     smart_start()
     certs_start()

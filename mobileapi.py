@@ -85,7 +85,7 @@ PROBES = {
     "audit_view": ("GET", "/api/auditlog"),
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": False, "metrics_history": False, "backups": False, "audit": False, "maintenance": False, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": False, "backups": False, "audit": False, "maintenance": False, "server_status": False}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 
@@ -93,6 +93,7 @@ def capabilities_for(role, phone):
     out = {"view": role in roles.ROLES}
     for name, (method, path) in PROBES.items():
         out[name] = role in roles.ROLES and roles.decide(role, method, path, phone=phone) is None
+    out["notifications"] = out["view"]
     return out
 
 

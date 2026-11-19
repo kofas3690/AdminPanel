@@ -204,6 +204,7 @@ def revoke(pid: str, request: Request, user: str = Depends(current_user)):
         del d["phones"][pid]
         seen.pop(pid, None)
         save(d)
+    forget_events(pid)
     audit(user, request.client.host, "phone_revoked", phone=pid, name=p["name"], owner=p["user"])
     return {"ok": True}
 
@@ -225,9 +226,19 @@ def drop_user(name):
         for pid in gone:
             del d["phones"][pid]
             seen.pop(pid, None)
+            forget_events(pid)
         if gone:
             save(d)
     return len(gone)
+
+
+def forget_events(pid):
+    """A phone's alert-center state (read marks, notification registration) goes with it."""
+    try:
+        import mobileevents
+        mobileevents.forget(pid)
+    except Exception:
+        pass
 
 
 def part(fn):
