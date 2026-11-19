@@ -124,7 +124,18 @@ class RolesMiddleware:
         if scope["type"] == "websocket":
             await receive()
             return await send({"type": "websocket.close", "code": 1008})
+        if scope["path"].startswith("/api/mobile/v1/"):          # the phone app's v1 contract uses its error envelope everywhere
+            import mobileapi
+            rid = mobileapi.new_request_id(next((v.decode("latin-1") for k, v in scope.get("headers", []) if k == b"x-request-id"), None))
+            body = json.dumps(mobileapi.error_body(403, why, rid)).encode()
+            return await send_json(send, 403, body, rid)
         body = json.dumps({"detail": why}).encode()
         await send({"type": "http.response.start", "status": 403,
                     "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
+
+
+async def send_json(send, status, body, rid):
+    await send({"type": "http.response.start", "status": status, "headers": [
+        (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), (b"x-request-id", rid.encode()), (b"cache-control", b"no-store")]})
+    await send({"type": "http.response.body", "body": body})
