@@ -8,14 +8,14 @@ Everything under /api/mobile/v1 follows the same rules (full text in docs/mobile
   * capabilities are worked out by asking roles.decide(), the same function that enforces permissions, so the
     list can never say "yes" where the panel would say "no"
 Later features (notifications, history, backups, audit) add endpoints here and turn their "features" flag on."""
-import re, time, uuid
+import hashlib, json, re, threading, time, uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi import HTTPException
-import auth, roles
+import auth, roles, store
 from auth import current_user
 
 API_VERSION = 1
@@ -49,6 +49,42 @@ def error_body(status, message, rid):
 
 def reply(request, data):
     return {"ok": True, "data": data, "request_id": request.state.request_id, "server_time": server_time()}
+
+
+# ---- Idempotency (docs/mobile-api-v1.md, section 4): one Idempotency-Key = one action, however often the phone retries
+with store._lock:
+    store._conn.execute("CREATE TABLE IF NOT EXISTS idem (user TEXT NOT NULL, key TEXT NOT NULL, action TEXT NOT NULL, body TEXT NOT NULL, "
+                        "status INTEGER NOT NULL, resp TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (user, key))")
+    store._conn.commit()
+IDEM_MAX_ROWS = 500
+_idem_lock = threading.Lock()
+
+
+def idempotent(request, user, action, body, make):
+    """Runs make() at most once per (user, Idempotency-Key) for 24 hours.
+    make() returns (http_status, data). The same key with the same action and body replays the first result (header
+    Idempotent-Replay: true) without running make() again; the same key for something else is 409. Failures (make()
+    raising) are not remembered, so a retry after an error really retries. The key is required (8 to 64 characters)."""
+    key = request.headers.get("idempotency-key", "")
+    if not RID_RE.fullmatch(key):
+        raise HTTPException(400, "Send an Idempotency-Key header (8 to 64 letters, digits, dots, dashes or underscores) with this request.")
+    body_hash = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    now = int(time.time())
+    with _idem_lock:
+        with store._lock:
+            store._conn.execute("DELETE FROM idem WHERE ts < ?", (now - LIMITS["idempotency_ttl_seconds"],))
+            row = store._conn.execute("SELECT action, body, status, resp FROM idem WHERE user=? AND key=?", (user, key)).fetchone()
+        if row:
+            if row[0] != action or row[1] != body_hash:
+                raise HTTPException(409, "This Idempotency-Key was already used for a different request. Use a new key for a new action.")
+            return JSONResponse(reply(request, json.loads(row[3])), status_code=row[2], headers={"Idempotent-Replay": "true"})
+        status, data = make()
+        with store._lock:
+            store._conn.execute("INSERT OR REPLACE INTO idem (user, key, action, body, status, resp, ts) VALUES (?,?,?,?,?,?,?)",
+                                (user, key, action, body_hash, status, json.dumps(data), now))
+            store._conn.execute("DELETE FROM idem WHERE rowid IN (SELECT rowid FROM idem ORDER BY ts DESC LIMIT -1 OFFSET ?)", (IDEM_MAX_ROWS,))
+            store._conn.commit()
+    return JSONResponse(reply(request, data), status_code=status)
 
 
 class V1Route(APIRoute):
@@ -85,7 +121,7 @@ PROBES = {
     "audit_view": ("GET", "/api/auditlog"),
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": True, "backups": False, "audit": False, "maintenance": False, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": False, "maintenance": False, "server_status": False}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 

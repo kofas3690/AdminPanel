@@ -20,6 +20,11 @@ STATE = "/var/lib/adminpanel"
 CONF = STATE + "/backup.json"
 LAST = STATE + "/backup-last.json"
 LOCK = STATE + "/backup.lock"
+HIST = STATE + "/backup-history.json"          # the last results, newest last (added in 6.7.0 for the phone app)
+RUNNING = STATE + "/backup-running.json"      # when the current run began; only believed while the lock is held
+MAX_HIST = 30
+PARTIAL_RE = re.compile(r"adminpanel-backup-\d{8}-\d{6}\.tar\.gz\.partial")
+UNITS = ("adminpanel-backup.service", "adminpanel-backup-check.service")   # the two ways a run is started by systemd
 RESTORE = STATE + "/restore"
 STEM_RE = re.compile(r"adminpanel-backup-\d{8}-\d{6}")
 MAX_RESTORES = 3
@@ -254,17 +259,59 @@ def cmd_status():
             free, total = u.free, u.total
         except OSError:
             pass
+    prog = None
+    if busy:
+        prog = {"since": read_running().get("since"), "partial_bytes": partial_bytes() if ready else None}
     print(json.dumps({"config": c, "archives": archives() if ready else [], "free": free, "total": total,
-                      "last": last(), "running": busy, "dest_path": DEST, "dest_ready": ready, "targets": targets()}))
+                      "last": last(), "running": busy, "progress": prog, "dest_path": DEST, "dest_ready": ready, "targets": targets()}))
+
+
+def cmd_history():
+    print(json.dumps(read_history()))
+
+
+def write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def read_history():
+    try:
+        with open(HIST) as f:
+            h = json.load(f)
+        return [x for x in h if isinstance(x, dict)][-MAX_HIST:] if isinstance(h, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def history_add(d):
+    write_json(HIST, (read_history() + [d])[-MAX_HIST:])
 
 
 def record(ok, **kw):
     d = {"t": int(time.time()), "ok": ok, **kw}
-    tmp = LAST + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, LAST)
+    write_json(LAST, d)
+    history_add(d)
+
+
+def read_running():
+    try:
+        with open(RUNNING) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def partial_bytes():
+    """How much the running backup has written so far (the size of its unfinished file), or None."""
+    try:
+        return sum(os.stat(os.path.join(DEST, n)).st_size for n in os.listdir(DEST) if PARTIAL_RE.fullmatch(n))
+    except OSError:
+        return None
 
 
 def make_backup():
@@ -272,7 +319,12 @@ def make_backup():
     fd, busy = running()
     if busy:
         die("a backup is already running", 3)
+    t0 = time.time()
+
+    def rec(ok, **kw):
+        record(ok, started=int(t0), seconds=int(time.time() - t0), dest=c["dest"], **kw)
     try:
+        write_json(RUNNING, {"since": int(t0), "dest": c["dest"]})
         os.umask(0o077)
         try:
             if not use_dest(c, connect=True):
@@ -281,7 +333,7 @@ def make_backup():
                 die("the backup share \"%s\" is not connected%s. Check it on the Network shares page." %
                     (c["dest"], (" (" + LASTMSG[0] + ")") if LASTMSG[0] else ""))
         except SystemExit:
-            record(False, error=LASTMSG[0][:200])
+            rec(False, error=LASTMSG[0][:200])
             raise
         os.makedirs(DEST, mode=0o700, exist_ok=True)
         try:
@@ -294,7 +346,7 @@ def make_backup():
             if shutil.disk_usage(DEST).free < MIN_FREE:
                 die("less than 500 MB free in " + DEST)
         except SystemExit:
-            record(False, error=LASTMSG[0][:200])
+            rec(False, error=LASTMSG[0][:200])
             raise
         name = "adminpanel-backup-" + time.strftime("%Y%m%d-%H%M%S") + ".tar.gz"
         tmp = os.path.join(DEST, name + ".partial")
@@ -308,7 +360,7 @@ def make_backup():
             except OSError:
                 pass
             err = (r.stderr or "tar failed").strip().splitlines()[-1][:200]
-            record(False, error=err)
+            rec(False, error=err)
             die("backup failed: " + err, 1)
         final = os.path.join(DEST, name)
         os.replace(tmp, final)
@@ -324,9 +376,13 @@ def make_backup():
             except OSError:
                 pass
         warn = (r.stderr or "").strip().splitlines()[:1]
-        record(True, name=name, size=size, warning=warn[0][:200] if warn else "")
+        rec(True, name=name, size=size, pruned=len(names[:-c["keep"]]), warning=warn[0][:200] if warn else "")
         print("backup written:", name, size)
     finally:
+        try:
+            os.unlink(RUNNING)
+        except OSError:
+            pass
         os.close(fd)
 
 
@@ -356,6 +412,54 @@ def cmd_start():
     if r.returncode != 0:
         die((r.stderr or "could not start the backup").strip()[:200])
     print("started")
+
+
+def unit_busy(u):
+    r = subprocess.run([SYSTEMCTL, "show", "-p", "ActiveState", "--value", u], capture_output=True, text=True, env=ENV,
+                       stdin=subprocess.DEVNULL, timeout=15)
+    return r.stdout.strip() in ("active", "activating")
+
+
+def cmd_cancel():
+    """Stop a running backup the safe way: through systemd (so tar and this program are stopped together), then wait
+    until the lock is free and remove the unfinished file. The last result and the finished copies are not touched."""
+    fd, busy = running()
+    if fd is not None:
+        os.close(fd)
+        die("no backup is running", 3)
+    mine = [u for u in UNITS if unit_busy(u)]
+    if not mine:
+        die("this backup was started from a terminal, so it cannot be cancelled from here", 4)
+    info = read_running()
+    for u in mine:
+        subprocess.run([SYSTEMCTL, "stop", u], capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL, timeout=120)
+    fd = None
+    for _ in range(40):                                      # up to 20 seconds for the lock to be released
+        fd, busy = running()
+        if fd is not None:
+            break
+        time.sleep(0.5)
+    if fd is None:
+        die("the backup did not stop in time", 5)
+    try:
+        c = load()
+        use_dest(c)
+        try:
+            for n in os.listdir(DEST):
+                if PARTIAL_RE.fullmatch(n):
+                    os.unlink(os.path.join(DEST, n))
+        except OSError:
+            pass
+        try:
+            os.unlink(RUNNING)
+        except OSError:
+            pass
+        now = int(time.time())
+        history_add({"t": now, "ok": False, "cancelled": True, "started": info.get("since"),
+                     "seconds": now - info["since"] if isinstance(info.get("since"), int) else None, "dest": c["dest"]})
+    finally:
+        os.close(fd)
+    print("cancelled")
 
 
 def known(name):
@@ -525,14 +629,14 @@ def cmd_restore_delete(name):
 
 def main():
     a = sys.argv[1:]
-    one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start, "brief": cmd_brief}
+    one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start, "brief": cmd_brief, "history": cmd_history, "cancel": cmd_cancel}
     one["restores"] = cmd_restores
     two = {"verify": cmd_verify, "delete": cmd_delete, "contents": cmd_contents, "restore": cmd_restore, "restore-delete": cmd_restore_delete}
     if len(a) == 1 and a[0] in one:
         return one[a[0]]()
     if len(a) == 2 and a[0] in two:
         return two[a[0]](a[1])
-    die("usage: status | brief | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
+    die("usage: status | brief | history | cancel | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
 
 
 main()

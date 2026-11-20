@@ -84,6 +84,8 @@ Every endpoint that changes something needs a capability on the server, an audit
 | `POST /api/updates/run/{update\|upgrade}` | `updates_run` | `apt_started`, `apt_finished` | planned |
 | `POST /api/schedule/set`, `/cancel` | `restart_schedule` | `reboot_schedule`, `reboot_schedule_cancel` | planned |
 | `POST /api/backup/start` | `backup_run` | `backup_start` | planned |
+| `POST /api/mobile/v1/backups/run` | `backup_run` | `backup_start` (with `via`, `phone`, `request_id`) | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/backups/cancel` | `backup_run` | `backup_cancel` | required, `Idempotency-Key` |
 | `POST /api/mobile/unpair` | paired phone | `phone_revoked` | not needed |
 | `POST /api/mobile/v1/notifications/read` | `notifications` | none (own read marks) | naturally repeatable |
 | `POST` / `DELETE /api/mobile/v1/notifications/devices` | `notifications` | `notify_device_registered`, `notify_device_removed` | naturally repeatable |
@@ -141,6 +143,22 @@ The panel's sampler records one reading a minute for seven days (CPU, memory, di
 | `7d` | 7 days | 2520 | 240 |
 
 The width is the range divided by 240, rounded up to a whole minute, so a range never has more than 241 points. The app should still accept any count.
+
+## 12. Backups (since 6.7.0)
+All paths are under `/api/mobile/v1/backups`. Reading needs only `view` (every role, read-only phones included). Starting and cancelling need `backup_run` and an `Idempotency-Key` (section 4): a retry after a dropped connection replays the first answer with `Idempotent-Replay: true` and never starts a second job. Failed requests are not remembered, so retrying them really retries. Capabilities say `"backups": true`.
+
+| Call | Meaning |
+|---|---|
+| `GET /backups` | Overall picture (below). |
+| `GET /backups/history?limit=1..50` | Newest first: runs the helper recorded (success, failure, cancelled; last 30) plus copies that exist from before it kept a history. `count` is the total. |
+| `GET /backups/copies` | Copies that exist now (name, size, `t`, `age_seconds`), newest first. |
+| `GET /backups/copies/{name}` | One copy: position (`position` of `of`), whether the next run removes it, and the run that made it when known. Unknown or malformed names are 404. |
+| `POST /backups/run` | 202 `{started, state}`. 409 when a backup is running or just starting, or the destination is not connected. |
+| `POST /backups/cancel` | 200 `{cancelled: true}`. 409 when nothing is running, the run is still starting, or it was started from a terminal (only runs started by the panel or the timer can be stopped). |
+
+`GET /backups` returns: `state` (`idle`, `starting`, `running`), `can_run` and `run_blocked_reason`, `enabled`, `config` (schedule, hour, keep, sources, `destination` = `{id, label, ready}`), `running` (`since`, `elapsed_seconds`, `partial_bytes`; null when idle), `last` (the most recent result, failures included), `last_success`, `health` (`level` ok | warning | critical | off, `title`, `detail`; the same rules as the alert center), `copies` (count, bytes, newest_t, oldest_t, disk_free_bytes, disk_total_bytes) and `retention` (`keep`, `next_run_removes_oldest`). A result has `t`, `age_seconds`, `ok`, `cancelled`, `name`, `size`, `started`, `seconds`, `error`, `warning`, `pruned`, `destination`, `available` (the copy still exists); unknown values are null.
+
+What the phone never gets: host paths (the destination is a short label), share credentials, and anything inside a copy (copies are root-only). There is no checksum or restore from the phone: verifying can take an hour and restoring is a decision for the web panel. Cancelling removes only the unfinished file; finished copies and the last result stay as they were, so a cancel never raises a false "backup failed" alert. `starting` lasts at most 20 seconds, the time the helper needs to take its lock.
 
 ## 10. Phone storage and migrations (rules for the app)
 - Tokens live only in the platform's secure storage, never in ordinary preferences, URLs, logs, notifications or exports.

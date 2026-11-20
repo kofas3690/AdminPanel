@@ -1,0 +1,236 @@
+"""Backup management for the phone app: /api/mobile/v1/backups (docs/mobile-api-v1.md, section 12).
+
+It shapes what the root backup helper already knows (and, since 6.7.0, how long runs took, a bounded history, and
+progress while one runs) into a few safe answers. Rules:
+  * read access for every role; starting or cancelling needs `backup_run` (operators and admins on a full phone)
+  * starting and cancelling need an Idempotency-Key, so a retry after a dropped connection never starts a second job
+  * only one backup can run: a second request while one is running or just starting is 409, never a second job
+  * the answers never contain credentials, share passwords or what is inside a copy (copies are root-only and the
+    panel cannot read them); host paths are replaced by a short label
+  * every start and cancel is written to the audit log with the phone and the request ID"""
+import json, re, time
+from fastapi import Depends, HTTPException, Path, Query, Request
+import backup, backupcheck
+from audit import audit
+from auth import current_user
+from mobileapi import router, reply, require, idempotent
+
+NAME_RE = re.compile(backup.NAME)
+START_GRACE = 20                 # seconds a just-accepted run may take to grab the helper's lock
+MAX_SOURCES = 20
+_pending = {"t": 0.0}            # when the last start was accepted (so "starting" is a real state, not a blank)
+
+
+def _json(*args, timeout=60):
+    r = backup.must(backup.run(*args, timeout=timeout))
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise HTTPException(502, "The backup helper returned something unexpected.")
+
+
+def dest_label(d):
+    d = str(d or "local")
+    return "This server (local folder)" if d == "local" else "Disk " + d[4:] if d.startswith("mnt:") else "Share " + d
+
+
+def _txt(v, n=200):
+    return None if v is None else str(v)[:n]
+
+
+def _int(v):
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _entry(e, now, names=()):
+    """One result of a backup run, as the phone sees it."""
+    t = _int(e.get("t")) or 0
+    return {"t": t, "age_seconds": max(0, now - t), "ok": bool(e.get("ok")), "cancelled": bool(e.get("cancelled")),
+            "name": _txt(e.get("name"), 80), "size": _int(e.get("size")), "started": _int(e.get("started")), "seconds": _int(e.get("seconds")),
+            "error": _txt(e.get("error")), "warning": _txt(e.get("warning")), "pruned": _int(e.get("pruned")),
+            "destination": dest_label(e.get("dest")) if e.get("dest") else None, "available": e.get("name") in names if e.get("name") else False}
+
+
+def _copies(st):
+    out = []
+    for a in st.get("archives") or []:
+        if isinstance(a, dict) and NAME_RE.fullmatch(str(a.get("name", ""))):
+            out.append({"name": a["name"], "size": _int(a.get("size")) or 0, "t": _int(a.get("t")) or 0})
+    return sorted(out, key=lambda c: c["t"], reverse=True)
+
+
+def _starting(st, now):
+    last = st.get("last") if isinstance(st.get("last"), dict) else None
+    return (not st.get("running")) and now - _pending["t"] < START_GRACE and (last is None or (_int(last.get("t")) or 0) < _pending["t"])
+
+
+def _health(cfg, last, running, copies, ready, now):
+    if not ready and cfg.get("schedule") != "off":
+        return {"level": "warning", "title": "The backup destination is not connected", "detail": "Backups cannot run until the destination is available again."}
+    if cfg.get("schedule") == "off":
+        return {"level": "off", "title": "Scheduled backups are off", "detail": "You can still start one by hand."}
+    alerts = backupcheck.evaluate({"schedule": cfg.get("schedule"), "hour": cfg.get("hour", 0), "last": last, "running": running, "config_t": None}, now)
+    if alerts:
+        return {"level": alerts[0]["severity"], "title": alerts[0]["title"], "detail": alerts[0]["detail"]}
+    if running:
+        return {"level": "ok", "title": "A backup is running", "detail": ""}
+    if not last and not copies:
+        return {"level": "warning", "title": "No backup has run yet", "detail": "Start one by hand to check that it works."}
+    return {"level": "ok", "title": "Backups are healthy", "detail": ""}
+
+
+def snapshot(st, hist, now=None):
+    now = int(now or time.time())
+    cfg = st.get("config") if isinstance(st.get("config"), dict) else {}
+    last = st.get("last") if isinstance(st.get("last"), dict) else None
+    copies = _copies(st)
+    names = {c["name"] for c in copies}
+    running = bool(st.get("running"))
+    starting = _starting(st, now)
+    state = "running" if running else "starting" if starting else "idle"
+    ready = bool(st.get("dest_ready"))
+    prog = st.get("progress") if isinstance(st.get("progress"), dict) else {}
+    since = _int(prog.get("since"))
+    ok_hist = [h for h in reversed(hist) if h.get("ok") and h.get("name")]
+    if last and last.get("ok"):
+        good = last
+    elif ok_hist:
+        good = ok_hist[0]
+    elif copies:
+        good = {"t": copies[0]["t"], "name": copies[0]["name"], "size": copies[0]["size"], "ok": True}
+    else:
+        good = None
+    keep = _int(cfg.get("keep")) or 0
+    sources = [str(s)[:200] for s in (cfg.get("sources") or [])[:MAX_SOURCES] if isinstance(s, str)]
+    block = None
+    if state != "idle":
+        block = "A backup is already running." if state == "running" else "A backup was just started."
+    elif not ready:
+        block = "The backup destination is not connected."
+    elif not sources:
+        block = "No folders are chosen for backup."
+    return {
+        "state": state, "enabled": cfg.get("schedule") in ("daily", "weekly"),
+        "can_run": block is None, "run_blocked_reason": block,
+        "config": {"schedule": cfg.get("schedule", "off"), "hour": _int(cfg.get("hour")), "keep": keep, "sources": sources,
+                   "destination": {"id": str(cfg.get("dest", "local")), "label": dest_label(cfg.get("dest")), "ready": ready}},
+        "running": {"since": since, "elapsed_seconds": max(0, now - since) if since else None, "partial_bytes": _int(prog.get("partial_bytes"))} if running else None,
+        "last": _entry(last, now, names) if last else None,
+        "last_success": _entry(good, now, names) if good else None,
+        "health": _health(cfg, last, running, copies, ready, now),
+        "copies": {"count": len(copies), "bytes": sum(c["size"] for c in copies), "newest_t": copies[0]["t"] if copies else None,
+                   "oldest_t": copies[-1]["t"] if copies else None, "disk_free_bytes": _int(st.get("free")), "disk_total_bytes": _int(st.get("total"))},
+        "retention": {"keep": keep, "next_run_removes_oldest": bool(keep and len(copies) >= keep)},
+    }
+
+
+def _status():
+    return _json("status")
+
+
+@router.get("/backups")
+def backups(request: Request, user: str = Depends(current_user)):
+    """Is the machine protected? State, the last result, the last good copy, destination, schedule and retention."""
+    require(request, user, "view")
+    return reply(request, snapshot(_status(), _hist()))
+
+
+def _hist():
+    h = _json("history")
+    return [x for x in h if isinstance(x, dict)] if isinstance(h, list) else []
+
+
+@router.get("/backups/history")
+def history(request: Request, user: str = Depends(current_user), limit: int = Query(20, ge=1, le=50)):
+    """Newest first: what the helper recorded (successes, failures, cancellations) plus copies that exist from before it
+    kept a history. A failure that left no copy is still listed."""
+    require(request, user, "view")
+    now = int(time.time())
+    st, hist = _status(), _hist()
+    copies = _copies(st)
+    names = {c["name"] for c in copies}
+    seen = {h.get("name") for h in hist if h.get("name")}
+    rows = [_entry(h, now, names) for h in hist]
+    rows += [_entry({"t": c["t"], "ok": True, "name": c["name"], "size": c["size"]}, now, names) for c in copies if c["name"] not in seen]
+    rows.sort(key=lambda r: r["t"], reverse=True)
+    return reply(request, {"items": rows[:limit], "count": len(rows)})
+
+
+@router.get("/backups/copies")
+def copies(request: Request, user: str = Depends(current_user)):
+    """The copies that exist now, newest first. Names, sizes and times only: the panel cannot read inside them."""
+    require(request, user, "view")
+    now = int(time.time())
+    cs = _copies(_status())
+    return reply(request, {"items": [{**c, "age_seconds": max(0, now - c["t"])} for c in cs[:100]], "count": len(cs)})
+
+
+@router.get("/backups/copies/{name}")
+def copy_detail(name: str = Path(...), request: Request = None, user: str = Depends(current_user)):
+    require(request, user, "view")
+    if not NAME_RE.fullmatch(name):
+        raise HTTPException(404, "No such backup.")
+    now = int(time.time())
+    st, hist = _status(), _hist()
+    cs = _copies(st)
+    pos = next((i for i, c in enumerate(cs) if c["name"] == name), None)
+    if pos is None:
+        raise HTTPException(404, "No such backup.")
+    c = cs[pos]
+    keep = _int((st.get("config") or {}).get("keep")) or 0
+    run = next((h for h in reversed(hist) if h.get("name") == name), None)
+    return reply(request, {**c, "age_seconds": max(0, now - c["t"]), "position": pos + 1, "of": len(cs),
+                           "removed_by_next_run": bool(keep and pos == len(cs) - 1 and len(cs) >= keep),
+                           "run": _entry(run, now, {name}) if run else None,
+                           "destination": dest_label((st.get("config") or {}).get("dest"))})
+
+
+def _who(request):
+    ph = getattr(request.state, "phone", None)
+    return {"via": "phone" if ph else "browser", "phone": ph["id"] if ph else None, "request_id": request.state.request_id}
+
+
+@router.post("/backups/run")
+def run_backup(request: Request, user: str = Depends(current_user)):
+    """Starts a backup now. Needs an Idempotency-Key. 409 when one is already running or just starting."""
+    require(request, user, "backup_run")
+
+    def make():
+        st = _status()
+        now = time.time()
+        if st.get("running") or _starting(st, now):
+            raise HTTPException(409, "A backup is already running.")
+        if not st.get("dest_ready"):
+            raise HTTPException(409, "The backup destination is not connected, so a backup cannot start.")
+        r = backup.run("start")
+        audit(user, request.client.host, "backup_start", ok=(r.returncode == 0), **_who(request))
+        backup.must(r)
+        _pending["t"] = time.time()
+        for _ in range(10):                                  # a moment for the helper to take its lock, so the answer is the real state
+            time.sleep(0.3)
+            if _status().get("running"):
+                break
+        st = _status()
+        return 202, {"started": True, "state": "running" if st.get("running") else "starting"}
+    return idempotent(request, user, "backup_run", {}, make)
+
+
+@router.post("/backups/cancel")
+def cancel_backup(request: Request, user: str = Depends(current_user)):
+    """Stops the running backup safely (the unfinished file is removed, finished copies and the last result are untouched).
+    409 when nothing is running or the run was started from a terminal."""
+    require(request, user, "backup_run")
+
+    def make():
+        st = _status()
+        if not st.get("running"):
+            raise HTTPException(409, "The backup is still starting. Try again in a few seconds." if _starting(st, time.time()) else "No backup is running.")
+        r = backup.run("cancel", timeout=150)
+        audit(user, request.client.host, "backup_cancel", ok=(r.returncode == 0), **_who(request))
+        if r.returncode in (3, 4):
+            raise HTTPException(409, ((r.stderr or "").strip() or "The backup cannot be cancelled.")[:200])
+        if r.returncode != 0:
+            raise HTTPException(502, ((r.stderr or r.stdout).strip() or "The backup did not stop.")[:200])
+        _pending["t"] = 0.0
+        return 200, {"cancelled": True}
+    return idempotent(request, user, "backup_cancel", {}, make)
