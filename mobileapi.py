@@ -121,7 +121,7 @@ PROBES = {
     "audit_view": ("GET", "/api/auditlog"),
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "server_status": False}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 
@@ -131,6 +131,15 @@ def capabilities_for(role, phone):
         out[name] = role in roles.ROLES and roles.decide(role, method, path, phone=phone) is None
     out["notifications"] = out["view"]
     out["audit_view"] = role == "admin"           # the web audit page is admin-only; the phone reads the redacted /audit, /timeline and /incidents instead
+    out["approval_request"] = role in ("operator", "admin")      # a read-only phone arrives here as "viewer"
+    out["approval_decide"] = role == "admin"
+    try:
+        import mobileapprovals
+        pol = mobileapprovals.policy()
+    except Exception:
+        pol = {"updates_install": True, "backup_run": True}          # unreadable policy: say "approval needed", never the reverse
+    out["approval_needed_updates"] = bool(pol.get("updates_install"))
+    out["approval_needed_backup"] = bool(pol.get("backup_run"))
     out["maintenance"] = role == "admin"          # planning a quiet period is an admin decision; a read-only phone is a viewer here
     return out
 

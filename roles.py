@@ -45,6 +45,14 @@ def decide(role, method, path, phone=False):
             return "This is not available from the phone app. Use the web panel."
         if method not in ("GET", "HEAD", "WS") and not _under(path, PHONE_POST):
             return "This action is not available from the phone app. Use the web panel."
+        if method == "POST":
+            try:
+                import mobileapprovals
+                gated = mobileapprovals.gate_for_path(path)
+            except Exception:
+                gated = path in ("/api/updates/run/upgrade", "/api/backup/start")      # the gate module cannot be read: stay closed
+            if gated:
+                return "This needs a second administrator's approval. Ask for approval in the app."
     if role == "admin":
         return None
     if _under(path, ANY_ROLE):

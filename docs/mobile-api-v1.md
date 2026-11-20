@@ -56,7 +56,7 @@ List endpoints return `{"items": [...], "next_cursor": "..." or null}`. `limit` 
 - `role` is the person's role; `effective_role` is what this phone may do (a read-only phone is a viewer, even for an admin).
 - A capability is decided by asking the panel's own permission function about a fixed request, so it cannot disagree with what the panel enforces. The app shows a button only when its capability is true, **and the server checks again on every request**; hiding buttons is never the security.
 - `features` say whether the server has the endpoints of a feature yet. The app shows a feature only when its flag is true **and** the capability it needs allows it. `notifications` is true from 6.5.0 and `metrics_history` from 6.6.0; the others stay false until their release.
-- Current meaning: `service_actions` start, stop or restart a service; `updates_run` run apt update or upgrade; `restart_schedule` schedule or cancel a restart; `backup_run` start a backup; `reboot_now` reboot immediately (never true for phones today); `audit_view` (since 6.9.0 true for an admin's phone, never for operators, viewers or read-only phones) read the audit log (never true for phones today); `notifications` read the alert center and manage this phone's own read marks and registration (true for every valid role, read-only phones included, because it only changes that phone's own state).
+- Current meaning: `service_actions` start, stop or restart a service; `updates_run` run apt update or upgrade; `restart_schedule` schedule or cancel a restart; `backup_run` start a backup; `reboot_now` reboot immediately (never true for phones today); `approval_request` / `approval_decide` (since 6.10.0, see section 15); `audit_view` (since 6.9.0 true for an admin's phone, never for operators, viewers or read-only phones) read the audit log (never true for phones today); `notifications` read the alert center and manage this phone's own read marks and registration (true for every valid role, read-only phones included, because it only changes that phone's own state).
 
 ## 7. One event model
 Polling, push, the alert history, the audit log and the incident timeline all use the same event shape, so a thing that happened is described once:
@@ -88,6 +88,11 @@ Every endpoint that changes something needs a capability on the server, an audit
 | `POST /api/mobile/v1/backups/cancel` | `backup_run` | `backup_cancel` | required, `Idempotency-Key` |
 | `POST /api/mobile/v1/maintenance` | `maintenance` | `maintenance_start` (now) or `maintenance_schedule` (later) | required, `Idempotency-Key` |
 | `POST /api/mobile/v1/maintenance/{id}/end` | `maintenance` | `maintenance_end` | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/approvals` | `approval_request` | `approval_request` | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/approvals/{id}/approve` | `approval_decide` | `approval_approve` (or `approval_refused`) | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/approvals/{id}/reject` | `approval_decide` | `approval_reject` | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/approvals/{id}/cancel` | `view` (requester only) | `approval_cancel` | required, `Idempotency-Key` |
+| `PUT /api/mobile/v1/approvals/policy` | `approval_decide` | `approval_policy` | required, `Idempotency-Key` |
 | `POST /api/mobile/unpair` | paired phone | `phone_revoked` | not needed |
 | `POST /api/mobile/v1/notifications/read` | `notifications` | none (own read marks) | naturally repeatable |
 | `POST` / `DELETE /api/mobile/v1/notifications/devices` | `notifications` | `notify_device_registered`, `notify_device_removed` | naturally repeatable |
@@ -190,6 +195,22 @@ Capabilities: `features.audit`, `features.timeline`; every call needs `capabilit
 An audit row: `{id, t, actor, action, label, target, result, via (phone | browser | null), phone, request_id, ip, ip_masked, detail}`. `id` is stable for a given log line. The cursor (`<t>.<id>`) continues strictly after the last row, so lines written while you page never shift or repeat a page. A timeline item: `{id, t, source (alert | action), type, severity, title, detail, target, actor, via, muted, result?}`.
 
 Exports are built on the phone from these answers, so they carry no more than the screen does. There is no server-side export for the phone.
+
+## 15. Two-person approval (since 6.10.0)
+Capabilities: `features.approvals` is true. `capabilities.approval_request` is true for operators and admins on a full phone, `approval_decide` for admins on a full phone (a read-only phone is a viewer and gets neither). `approval_needed_updates` and `approval_needed_backup` say whether the policy makes that action approval-only for phones; when true, `updates_run` / `backup_run` are false and the app offers "Request approval" instead of the button.
+
+**Model.** One account *requests* a risky action; a *different* administrator *approves* it; only then does the panel run it, under the approver's name. Nobody approves their own request (403, audited as `approval_refused`), a request expires after 10 minutes, there is at most one pending request per action (409) and at most 10 pending in all. The action is one of a fixed list, never free text: `reboot`, `updates_install` (apt upgrade), `backup_run`. A phone can reboot **only** through an approval. The policy (`updates_install`, `backup_run`, default off) makes those two approval-only for phones; the web panel is not affected, and an unreadable policy counts as "approval needed".
+
+| Call | Meaning |
+|---|---|
+| `GET /approvals` | `{pending[], recent[] (last 10), policy, ttl_seconds}`. Each item: `id`, `action`, `label`, `note`, `state` (`pending`, `done`, `failed`, `rejected`, `cancelled`, `expired`), `requester`, `created`, `expires`, `seconds_left`, `decider`, `decided`, `result`, `mine`, `can_approve`, `can_cancel`. |
+| `POST /approvals` | Body `{action, note?: <=120 chars}`. 201 with the request. |
+| `POST /approvals/{id}/approve` | Runs the action now. 200 with state `done`; 409 with the reason when it cannot run (the request is then `failed`, for example while apt is running) or is no longer pending; 403 for your own request. Each request runs at most once. |
+| `POST /approvals/{id}/reject` | Any approving admin; 409 when no longer pending. |
+| `POST /approvals/{id}/cancel` | Only the requester. |
+| `PUT /approvals/policy` | Body `{updates_install?: bool, backup_run?: bool}`; answers `{policy}`. |
+
+Every step writes the audit log with the phone and request ID (`approval_request`, `approval_approve`, `approval_reject`, `approval_cancel`, `approval_refused`, `approval_policy`; the approved action also writes its usual entry, such as `power_action`, `apt_started` or `backup_start`). No alert is sent for a new request; the app looks at `GET /approvals` itself.
 
 ## 10. Phone storage and migrations (rules for the app)
 - Tokens live only in the platform's secure storage, never in ordinary preferences, URLs, logs, notifications or exports.

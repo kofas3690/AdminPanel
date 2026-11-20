@@ -24,12 +24,14 @@ INCIDENTS_MAX = 20
 RANGES = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
 
 # The only detail fields that leave the panel (values are cut to 120 characters, containers are dropped).
-SAFE = ("name", "unit", "action", "ok", "via", "phone", "request_id", "id", "minutes", "mute", "was", "start", "role", "metric", "count", "kind", "result")
+SAFE = ("name", "unit", "action", "ok", "via", "phone", "request_id", "id", "minutes", "mute", "was", "start", "role", "metric", "count", "kind", "result", "requester", "updates_install", "backup_run")
 TARGET_KEYS = ("unit", "name", "id", "metric", "kind")
 LABELS = dict(auditview.LABELS, **{
     "service_action": "Service action", "unit_action": "Service action", "apt_started": "Updates started", "reboot_schedule": "Restart scheduled",
     "reboot_schedule_cancel": "Scheduled restart cancelled", "backup_start": "Backup started", "backup_cancel": "Backup cancelled",
     "maintenance_start": "Maintenance started", "maintenance_schedule": "Maintenance planned", "maintenance_end": "Maintenance ended",
+    "approval_request": "Approval requested", "approval_approve": "Request approved", "approval_reject": "Request rejected", "approval_cancel": "Request cancelled",
+    "approval_refused": "Approval refused", "approval_policy": "Approval policy changed",
     "phone_paired": "Phone paired", "phone_revoked": "Phone removed", "phone_pair_started": "Phone pairing started", "phone_pair_failed": "Phone pairing failed",
     "power_action": "Power action", "power_refused": "Power action refused", "net_apply": "Network change applied", "net_revert": "Network change reverted",
     "net_confirm": "Network change confirmed", "notify_prefs": "Alert settings changed", "notify_device_registered": "Phone alerts turned on",
@@ -38,7 +40,7 @@ LABELS = dict(auditview.LABELS, **{
 # What the timeline includes from the audit log (everything else is available in the audit screen but would drown a chronology).
 TIMELINE_AUDIT = {"service_action", "unit_action", "apt_started", "reboot_schedule", "reboot_schedule_cancel", "backup_start", "backup_cancel", "power_action",
                   "power_refused", "net_apply", "net_revert", "net_confirm", "login_failed", "phone_paired", "phone_revoked", "role_denied", "service_denied",
-                  "panel_admin_added", "panel_admin_removed", "panel_role_changed", "terminal_open"}
+                  "approval_request", "approval_approve", "approval_reject", "approval_refused", "panel_admin_added", "panel_admin_removed", "panel_role_changed", "terminal_open"}
 
 _cache = {"key": None, "rows": [], "capped": False}
 
