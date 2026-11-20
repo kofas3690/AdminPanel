@@ -33,12 +33,17 @@ _last = {"sweep": 0.0, "updates": 0.0}
 with store._lock:
     store._conn.executescript("""
 CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, type TEXT NOT NULL, severity TEXT NOT NULL,
-  title TEXT NOT NULL, detail TEXT NOT NULL, tkind TEXT, tname TEXT, screen TEXT, params TEXT);
+  title TEXT NOT NULL, detail TEXT NOT NULL, tkind TEXT, tname TEXT, screen TEXT, params TEXT, muted INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS event_read (owner TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (owner, seq));
 CREATE TABLE IF NOT EXISTS event_dev (owner TEXT PRIMARY KEY, provider TEXT NOT NULL, platform TEXT, app_version TEXT, min_severity TEXT NOT NULL,
   types TEXT, generation INTEGER NOT NULL, updated INTEGER NOT NULL, last_poll INTEGER);
 """)
     store._conn.commit()
+    try:                                                      # panels from before 6.8.0 have no `muted` column
+        store._conn.execute("ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
+        store._conn.commit()
+    except Exception:
+        pass
 
 
 def q(sql, args=()):
@@ -52,9 +57,13 @@ def q(sql, args=()):
 # ---- writing events ------------------------------------------------------------------------------------------
 
 def emit(etype, severity, title, detail="", tkind=None, tname=None, screen=None, params=None):
-    import json
-    q("INSERT INTO events (ts, type, severity, title, detail, tkind, tname, screen, params) VALUES (?,?,?,?,?,?,?,?,?)",
-      (int(time.time()), etype, severity, title[:200], detail[:400], tkind, tname, screen, json.dumps(params) if params else None))
+    import json, mobilemaint
+    try:       # during a muting maintenance window an event is still recorded, but marked held (no badge, no background delivery)
+        muted = 1 if not etype.startswith("maintenance_") and mobilemaint.muting() else 0
+    except Exception:
+        muted = 0
+    q("INSERT INTO events (ts, type, severity, title, detail, tkind, tname, screen, params, muted) VALUES (?,?,?,?,?,?,?,?,?,?)",
+      (int(time.time()), etype, severity, title[:200], detail[:400], tkind, tname, screen, json.dumps(params) if params else None, muted))
 
 
 def classify(a):
@@ -96,6 +105,7 @@ def sweep(force=False):
         return
     try:
         _last["sweep"] = now
+        _sweep_maintenance()
         _sweep_alerts()
         _sweep_reboot()
         if force or now - _last["updates"] >= UPDATES_EVERY:
@@ -106,8 +116,33 @@ def sweep(force=False):
         _sweep_lock.release()
 
 
+def _sweep_maintenance():
+    """Announce when a window starts or ends (these are never held), with how many alerts it held."""
+    import mobilemaint
+    try:
+        cur = mobilemaint.active()
+    except Exception:
+        return
+    cid = cur["id"] if cur else None
+    prev = state.get("maint_id")
+    if cid == prev:
+        return
+    if prev:
+        w = mobilemaint.get(prev)
+        n = mobilemaint.held(w) if w else 0
+        emit("maintenance_ended", "info", "Maintenance finished",
+             (f"{n} alert{'' if n == 1 else 's'} " + ("was" if n == 1 else "were") + " held during the window.") if n else "No alerts were held.",
+             "host", None, "maintenance", None)
+    if cid:
+        why = f": {cur['reason']}" if cur["reason"] else ""
+        emit("maintenance_started", "info", "Maintenance started" + why,
+             "Expected alerts are held until the window ends." if cur["mute"] else "Alerts are not muted during this window.",
+             "host", None, "maintenance", None)
+    state["maint_id"] = cid
+
+
 def _sweep_alerts():
-    import alerts
+    import alerts, mobilemaint
     try:
         _, active, _ = alerts.scan()
     except Exception:
@@ -115,10 +150,22 @@ def _sweep_alerts():
     cur = {a["id"] + "|" + a["severity"]: a for a in active}
     prev = state.get("active")
     prev = prev if isinstance(prev, dict) else {}
+    try:
+        quiet = mobilemaint.muting()
+    except Exception:
+        quiet = False
+    held = set(state.get("muted_keys") or [])
+    if not quiet and held:
+        for k in held:
+            prev.pop(k, None)           # first seen while held: if it is still active now, it is announced now
+        held = set()
     for k, a in cur.items():
         if k not in prev:
             t, tk, tn, sc, pr = classify(a)
             emit(t, a["severity"], a["title"], a.get("detail", ""), tk, tn, sc, pr)
+            if quiet:
+                held.add(k)
+    state["muted_keys"] = sorted(held)
     for k, old in prev.items():
         if k not in cur and old.get("type") in ("service_failed", "backup_failed"):
             still = any(k2.split("|")[0] == k.split("|")[0] for k2 in cur)      # same alert, other severity: not recovered
@@ -200,15 +247,15 @@ def seq_of(s):
 
 def view(row, read):
     import json
-    seq, ts, t, sev, title, detail, tk, tn, sc, pr = row
+    seq, ts, t, sev, title, detail, tk, tn, sc, pr, muted = row
     return {"id": f"evt_{seq:06d}", "type": t, "severity": sev, "title": title, "detail": detail,
             "target": {"kind": tk, "name": tn} if tk else None,
             "deep_link": {"screen": sc, "params": json.loads(pr) if pr else {}} if sc else None,
-            "created": ts, "actor": None, "result": None, "request_id": None, "read": bool(read)}
+            "created": ts, "actor": None, "result": None, "request_id": None, "read": bool(read), "muted": bool(muted)}
 
 
 def counts(owner):
-    unread = q("SELECT COUNT(*), COALESCE(SUM(severity='critical'),0) FROM events e WHERE NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)", (owner,))[0]
+    unread = q("SELECT COUNT(*), COALESCE(SUM(severity='critical'),0) FROM events e WHERE e.muted=0 AND NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)", (owner,))[0]
     latest = q("SELECT COALESCE(MAX(seq),0) FROM events")[0][0]
     return {"unread": unread[0], "unread_critical": int(unread[1]), "latest_seq": latest}
 
@@ -251,6 +298,7 @@ def notifications(request: Request, user: str = Depends(current_user), severity:
         where.append("NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)"); args.append(owner)
     if for_me:
         import json
+        where.append("e.muted = 0")           # held alerts are not delivered to a phone's background check
         d = device_row(owner)
         if d:
             floor = RANK[d[3]]
@@ -265,13 +313,13 @@ def notifications(request: Request, user: str = Depends(current_user), severity:
         q("UPDATE event_dev SET last_poll=? WHERE owner=?", (int(time.time()), owner))
     elif cursor:
         where.append("e.seq < ?"); args.append(seq_of(cursor))
-    sql = ("SELECT e.seq, e.ts, e.type, e.severity, e.title, e.detail, e.tkind, e.tname, e.screen, e.params, "
+    sql = ("SELECT e.seq, e.ts, e.type, e.severity, e.title, e.detail, e.tkind, e.tname, e.screen, e.params, e.muted, "
            "EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq) FROM events e"
            + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY e.seq {'ASC' if poll else 'DESC'} LIMIT {limit + 1}")
     rows = q(sql, args)           # args[0] is the owner for the read flag, the rest belong to the WHERE parts
     more = len(rows) > limit
     rows = rows[:limit]
-    items = [view(r[:10], r[10]) for r in rows]
+    items = [view(r[:11], r[11]) for r in rows]
     nxt = f"evt_{rows[-1][0]:06d}" if more and rows else None
     return reply(request, {"items": items, "next_cursor": nxt, **counts(owner)})
 

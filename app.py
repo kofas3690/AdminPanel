@@ -11,6 +11,8 @@ from roles import RolesMiddleware
 from ipallow import router as ipallow_router, IpAllowMiddleware
 from auditview import router as auditview_router
 from mobile import router as mobile_router
+import mobilemaint                      # maintenance windows (v1 router; must come before include_router)
+import mobileunits                      # service dependents (v1 router)
 import mobilebackups                    # backup management routes on the v1 router (must come before include_router)
 import mobilemetrics                     # registers the performance-history route on the v1 router (must come before include_router)
 import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)

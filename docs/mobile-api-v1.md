@@ -86,6 +86,8 @@ Every endpoint that changes something needs a capability on the server, an audit
 | `POST /api/backup/start` | `backup_run` | `backup_start` | planned |
 | `POST /api/mobile/v1/backups/run` | `backup_run` | `backup_start` (with `via`, `phone`, `request_id`) | required, `Idempotency-Key` |
 | `POST /api/mobile/v1/backups/cancel` | `backup_run` | `backup_cancel` | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/maintenance` | `maintenance` | `maintenance_start` (now) or `maintenance_schedule` (later) | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/maintenance/{id}/end` | `maintenance` | `maintenance_end` | required, `Idempotency-Key` |
 | `POST /api/mobile/unpair` | paired phone | `phone_revoked` | not needed |
 | `POST /api/mobile/v1/notifications/read` | `notifications` | none (own read marks) | naturally repeatable |
 | `POST` / `DELETE /api/mobile/v1/notifications/devices` | `notifications` | `notify_device_registered`, `notify_device_removed` | naturally repeatable |
@@ -159,6 +161,20 @@ All paths are under `/api/mobile/v1/backups`. Reading needs only `view` (every r
 `GET /backups` returns: `state` (`idle`, `starting`, `running`), `can_run` and `run_blocked_reason`, `enabled`, `config` (schedule, hour, keep, sources, `destination` = `{id, label, ready}`), `running` (`since`, `elapsed_seconds`, `partial_bytes`; null when idle), `last` (the most recent result, failures included), `last_success`, `health` (`level` ok | warning | critical | off, `title`, `detail`; the same rules as the alert center), `copies` (count, bytes, newest_t, oldest_t, disk_free_bytes, disk_total_bytes) and `retention` (`keep`, `next_run_removes_oldest`). A result has `t`, `age_seconds`, `ok`, `cancelled`, `name`, `size`, `started`, `seconds`, `error`, `warning`, `pruned`, `destination`, `available` (the copy still exists); unknown values are null.
 
 What the phone never gets: host paths (the destination is a short label), share credentials, and anything inside a copy (copies are root-only). There is no checksum or restore from the phone: verifying can take an hour and restoring is a decision for the web panel. Cancelling removes only the unfinished file; finished copies and the last result stay as they were, so a cancel never raises a false "backup failed" alert. `starting` lasts at most 20 seconds, the time the helper needs to take its lock.
+
+## 13. Maintenance windows and service dependents (since 6.8.0)
+Capabilities: `features.maintenance` and `features.service_dependents` are true, and `capabilities.maintenance` is true for **admins only** (never for a read-only phone). Reading needs only `view`.
+
+**What a window does.** During a window with `mute: true`, new alerts are still recorded (so nothing is hidden or lost) but are *held*: events carry `"muted": true`, they do not count in `unread` / `unread_critical`, and `GET /notifications?for_me=true` (what a phone's background check uses) leaves them out. The window's start and end are announced as events (`maintenance_started`, `maintenance_ended`, never held; the end says how many alerts were held). An alert that first appeared during a window and is still active when it ends is announced again, unheld. Older events keep `muted: false`.
+
+| Call | Meaning |
+|---|---|
+| `GET /maintenance` | `{active, muting, upcoming[], past[] (last 10)}`. `muting` is true while an active window holds alerts. |
+| `POST /maintenance` | Body `{minutes: 5..1440, start?: unix seconds (omit = now; at most 30 days ahead), reason?: <=120 chars, mute?: true}`. 201 with the window. 409 when it overlaps another window or too many are planned. 400 for a start in the past or too far ahead. Idempotency-Key required. |
+| `POST /maintenance/{id}/end` | Ends the window in progress now, or cancels a planned one. 409 when already over, 404 when unknown. Idempotency-Key required. |
+| `GET /units/dependents?name=nginx.service` | Units that depend on this one (systemd reverse dependencies, targets left out): `{name, dependents:[{name, active}], running, total, truncated}`, running first, at most 60 listed. Used for "3 running services depend on this". |
+
+A window: `{id, state (scheduled | active | done | cancelled), start, end, planned_end, minutes, reason, mute, by, created, held, seconds_left}`. Times are the panel's clock. `held` is the number of alerts held so far (0 for planned or cancelled windows). The panel decides what is active; the phone only displays.
 
 ## 10. Phone storage and migrations (rules for the app)
 - Tokens live only in the platform's secure storage, never in ordinary preferences, URLs, logs, notifications or exports.
