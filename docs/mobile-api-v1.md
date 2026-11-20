@@ -56,7 +56,7 @@ List endpoints return `{"items": [...], "next_cursor": "..." or null}`. `limit` 
 - `role` is the person's role; `effective_role` is what this phone may do (a read-only phone is a viewer, even for an admin).
 - A capability is decided by asking the panel's own permission function about a fixed request, so it cannot disagree with what the panel enforces. The app shows a button only when its capability is true, **and the server checks again on every request**; hiding buttons is never the security.
 - `features` say whether the server has the endpoints of a feature yet. The app shows a feature only when its flag is true **and** the capability it needs allows it. `notifications` is true from 6.5.0 and `metrics_history` from 6.6.0; the others stay false until their release.
-- Current meaning: `service_actions` start, stop or restart a service; `updates_run` run apt update or upgrade; `restart_schedule` schedule or cancel a restart; `backup_run` start a backup; `reboot_now` reboot immediately (never true for phones today); `audit_view` read the audit log (never true for phones today); `notifications` read the alert center and manage this phone's own read marks and registration (true for every valid role, read-only phones included, because it only changes that phone's own state).
+- Current meaning: `service_actions` start, stop or restart a service; `updates_run` run apt update or upgrade; `restart_schedule` schedule or cancel a restart; `backup_run` start a backup; `reboot_now` reboot immediately (never true for phones today); `audit_view` (since 6.9.0 true for an admin's phone, never for operators, viewers or read-only phones) read the audit log (never true for phones today); `notifications` read the alert center and manage this phone's own read marks and registration (true for every valid role, read-only phones included, because it only changes that phone's own state).
 
 ## 7. One event model
 Polling, push, the alert history, the audit log and the incident timeline all use the same event shape, so a thing that happened is described once:
@@ -175,6 +175,21 @@ Capabilities: `features.maintenance` and `features.service_dependents` are true,
 | `GET /units/dependents?name=nginx.service` | Units that depend on this one (systemd reverse dependencies, targets left out): `{name, dependents:[{name, active}], running, total, truncated}`, running first, at most 60 listed. Used for "3 running services depend on this". |
 
 A window: `{id, state (scheduled | active | done | cancelled), start, end, planned_end, minutes, reason, mute, by, created, held, seconds_left}`. Times are the panel's clock. `held` is the number of alerts held so far (0 for planned or cancelled windows). The panel decides what is active; the phone only displays.
+
+## 14. Records: audit, timeline, incidents (since 6.9.0)
+Capabilities: `features.audit`, `features.timeline`; every call needs `capabilities.audit_view`, which is true for **admins only** (a read-only phone is a viewer and gets 403). The web audit page stays admin-only and unchanged; these calls are a redacted view for the phone.
+
+**Redaction (done by the panel).** Only these detail fields pass: `name, unit, action, ok, via, phone, request_id, id, minutes, mute, was, start, role, metric, count, kind, result`; strings are cut to 120 characters and stripped of control characters; everything else (paths, commands, passwords, keys, codes, file contents, nested data) never leaves the panel. Every address comes with `ip_masked` (`203.0.113.x`, `2001:db8:1::x`) for exports.
+
+| Call | Meaning |
+|---|---|
+| `GET /audit?actor&action&result&q&range|from&to&cursor&limit` | Newest first. `result` is `ok`, `failed`, `denied` or `info`. `range` is `1h`, `24h` (default), `7d` or `30d`; or `from` and `to` as Unix seconds (at most 30 days). `limit` 1 to 100 (default 50). `q` searches actor, action, label and target. Returns `items`, `next_cursor`, `matching`, `window`, `capped` (the panel stopped reading a very large log), and on the first page `actors` and `actions` (`{name, label}`) for the filter menus. |
+| `GET /timeline?from&to` | Alerts (including held ones, `muted: true`) and notable actions in one chronology, **oldest first**, window at most 7 days (default the last 24 hours), at most 500 items (`truncated`). `sources` says `{alerts: {ok}, actions: {ok, note?}}`: a source that could not be read is named, never silently missing. |
+| `GET /incidents` | Bursts of warning or critical alerts from the last 30 days: a gap of more than 30 minutes starts a new one. Newest first, at most 20: `{id, start, end, title (first critical alert), count, critical, held, targets[], ongoing}`. Maintenance announcements are not incidents. |
+
+An audit row: `{id, t, actor, action, label, target, result, via (phone | browser | null), phone, request_id, ip, ip_masked, detail}`. `id` is stable for a given log line. The cursor (`<t>.<id>`) continues strictly after the last row, so lines written while you page never shift or repeat a page. A timeline item: `{id, t, source (alert | action), type, severity, title, detail, target, actor, via, muted, result?}`.
+
+Exports are built on the phone from these answers, so they carry no more than the screen does. There is no server-side export for the phone.
 
 ## 10. Phone storage and migrations (rules for the app)
 - Tokens live only in the platform's secure storage, never in ordinary preferences, URLs, logs, notifications or exports.
