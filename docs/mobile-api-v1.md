@@ -93,6 +93,9 @@ Every endpoint that changes something needs a capability on the server, an audit
 | `POST /api/mobile/v1/approvals/{id}/reject` | `approval_decide` | `approval_reject` | required, `Idempotency-Key` |
 | `POST /api/mobile/v1/approvals/{id}/cancel` | `view` (requester only) | `approval_cancel` | required, `Idempotency-Key` |
 | `PUT /api/mobile/v1/approvals/policy` | `approval_decide` | `approval_policy` | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/presets/{id}/run` | `presets_run` | `preset_run` (or `preset_refused`) | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/temporary` | `temp_access` | `phone_pair_started` (`kind: temporary`) | required, `Idempotency-Key` |
+| `POST /api/mobile/v1/temporary/{id}/revoke` | `temp_access` | `phone_revoked` (`kind: temporary`) | required, `Idempotency-Key` |
 | `POST /api/mobile/unpair` | paired phone | `phone_revoked` | not needed |
 | `POST /api/mobile/v1/notifications/read` | `notifications` | none (own read marks) | naturally repeatable |
 | `POST` / `DELETE /api/mobile/v1/notifications/devices` | `notifications` | `notify_device_registered`, `notify_device_removed` | naturally repeatable |
@@ -211,6 +214,33 @@ Capabilities: `features.approvals` is true. `capabilities.approval_request` is t
 | `PUT /approvals/policy` | Body `{updates_install?: bool, backup_run?: bool}`; answers `{policy}`. |
 
 Every step writes the audit log with the phone and request ID (`approval_request`, `approval_approve`, `approval_reject`, `approval_cancel`, `approval_refused`, `approval_policy`; the approved action also writes its usual entry, such as `power_action`, `apt_started` or `backup_start`). No alert is sent for a new request; the app looks at `GET /approvals` itself.
+
+## 16. Command presets (since 6.11.0)
+Capabilities: `features.presets` is true. `capabilities.presets_run` is true for operators and admins on a full phone (a read-only phone is a viewer).
+
+**Model.** An administrator writes the presets in the root-owned file `/etc/adminpanel/presets.json` on the server (a default file with one preset, `check-disk`, is installed only when none exists). The phone can list them and run one **by ID**. It never sends a command or an argument. The root helper `adminpanel-presets` re-reads the file on every call, re-checks the entry and runs its stored argument list directly: no shell, a minimal environment, at most 25 seconds, output cut at 4000 characters with control characters removed. The file is refused when it is not owned by root or is writable by group or others; an entry whose program is not an absolute path to a root-owned executable that others cannot write is skipped (and counted in `skipped`).
+
+A preset: `{"id": "check-disk", "label": "Check disk usage", "description": "...", "kind": "safe" | "changes", "argv": ["/usr/bin/df", "-h"], "timeout": 10, "note": "...", "admin_only": false}`. `id` is `a-z0-9`, `-` or `_`, up to 40 characters; at most 20 presets.
+
+| Call | Meaning |
+|---|---|
+| `GET /presets` | `{presets[], skipped, max_seconds}`. Each preset: `id`, `label`, `description`, `kind`, `timeout`, `note`, `admin_only`, `can_run` (this account on this phone may run it). `argv` is never sent. 503 when the helper cannot answer. |
+| `POST /presets/{id}/run` | 200 `{id, label, ok, code, output, seconds}`; `ok` false with the exit code when the command failed or timed out (124). 404 unknown ID, 403 for `admin_only` presets or an account that cannot run presets, 409 while another preset is running. Idempotency-Key required. |
+
+Every run is in the audit log (`preset_run` with `id`, `ok`, phone and request ID; `preset_refused` for a refused admin-only preset). The output itself is not logged.
+
+## 17. Temporary read-only access (since 6.11.0)
+Capabilities: `features.temp_access` is true. `capabilities.temp_access` is true for admins on a **full** phone only.
+
+An admin makes a pairing QR for someone else that gives **read-only** access (viewer: status, services, updates, alerts; no restart, install, backup, reboot, approval or audit) which ends by itself after 15 minutes, 1 hour or 24 hours. The time starts when the other phone pairs. The QR works once and for 10 minutes. At most 3 temporary accesses (paired or waiting) exist at once, and they do not count against a person's five permanent phones.
+
+| Call | Meaning |
+|---|---|
+| `GET /temporary` | `{options: [15, 60, 1440], max, active[], waiting[]}`. Active: `id`, `name`, `by`, `created`, `expires`, `seconds_left`, `last_seen`. Waiting: `name`, `minutes`, `code_expires_in`. Ended accesses are removed here. |
+| `POST /temporary` | Body `{minutes: 15 | 60 | 1440, name?: <=40 chars, address?}`. 201 `{code, expires_in, payload, qr, host, fingerprint, fingerprint_known, minutes, name, read_only: true}`, the same QR format as `/api/mobile/pair/start`. 409 at the limit. Idempotency-Key required. |
+| `POST /temporary/{id}/revoke` | Ends one temporary access at once (404 for permanent phones and unknown IDs). Idempotency-Key required. |
+
+An ended phone gets 401 like a revoked one. `GET /api/mobile/phones` marks such phones with `temporary` and `expires`. Audit: `phone_pair_started` and `phone_revoked` with `kind: temporary`, the phone and request ID; the pairing code and token are never logged. Unlike the web panel, this path does not ask for the account password and code again: the admin's own phone token, the app's fingerprint or screen-lock check, and the limits above protect it.
 
 ## 10. Phone storage and migrations (rules for the app)
 - Tokens live only in the platform's secure storage, never in ordinary preferences, URLs, logs, notifications or exports.

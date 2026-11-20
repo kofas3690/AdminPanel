@@ -1,0 +1,12 @@
+{
+  "presets": [
+    {
+      "id": "check-disk",
+      "label": "Check disk usage",
+      "description": "df -h summary, read only",
+      "kind": "safe",
+      "argv": ["/usr/bin/df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs"],
+      "timeout": 10
+    }
+  ]
+}

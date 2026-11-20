@@ -89,6 +89,12 @@ configure)
     done
     visudo -c >/dev/null 2>&1 || fail "the sudo configuration is invalid after installing the panel rules"
 
+    # 4b. command presets (phone app): the list lives in a root-owned file the administrator edits; an existing one is never touched
+    mkdir -p /etc/adminpanel
+    if [ ! -f /etc/adminpanel/presets.json ] && [ -f "$SHARE/presets.default.json" ]; then
+        install -m 0644 -o root -g root "$SHARE/presets.default.json" /etc/adminpanel/presets.json
+    fi
+
     # 5. services
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true

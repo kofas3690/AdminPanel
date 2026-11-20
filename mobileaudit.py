@@ -32,6 +32,7 @@ LABELS = dict(auditview.LABELS, **{
     "maintenance_start": "Maintenance started", "maintenance_schedule": "Maintenance planned", "maintenance_end": "Maintenance ended",
     "approval_request": "Approval requested", "approval_approve": "Request approved", "approval_reject": "Request rejected", "approval_cancel": "Request cancelled",
     "approval_refused": "Approval refused", "approval_policy": "Approval policy changed",
+    "preset_run": "Preset run", "preset_refused": "Preset refused",
     "phone_paired": "Phone paired", "phone_revoked": "Phone removed", "phone_pair_started": "Phone pairing started", "phone_pair_failed": "Phone pairing failed",
     "power_action": "Power action", "power_refused": "Power action refused", "net_apply": "Network change applied", "net_revert": "Network change reverted",
     "net_confirm": "Network change confirmed", "notify_prefs": "Alert settings changed", "notify_device_registered": "Phone alerts turned on",
@@ -40,7 +41,7 @@ LABELS = dict(auditview.LABELS, **{
 # What the timeline includes from the audit log (everything else is available in the audit screen but would drown a chronology).
 TIMELINE_AUDIT = {"service_action", "unit_action", "apt_started", "reboot_schedule", "reboot_schedule_cancel", "backup_start", "backup_cancel", "power_action",
                   "power_refused", "net_apply", "net_revert", "net_confirm", "login_failed", "phone_paired", "phone_revoked", "role_denied", "service_denied",
-                  "approval_request", "approval_approve", "approval_reject", "approval_refused", "panel_admin_added", "panel_admin_removed", "panel_role_changed", "terminal_open"}
+                  "preset_run", "preset_refused", "approval_request", "approval_approve", "approval_reject", "approval_refused", "panel_admin_added", "panel_admin_removed", "panel_role_changed", "terminal_open"}
 
 _cache = {"key": None, "rows": [], "capped": False}
 

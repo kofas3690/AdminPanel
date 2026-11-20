@@ -1,0 +1,127 @@
+#!/usr/bin/python3 -I
+"""Root helper for command presets (phone app).
+
+The presets are defined by an administrator in a root-owned file, /etc/adminpanel/presets.json. The panel (and so the
+phone) can only list them and ask for one to run BY ID; it can never send a command or an argument. This helper reads the
+file itself, checks every entry, and runs the stored argument list directly (no shell) with a short time limit.
+
+  list      the valid presets as JSON (entries that fail a check are left out and counted)
+  run ID    runs one preset and prints {"ok", "code", "output", "seconds"} as JSON
+
+A preset: {"id": "check-disk", "label": "Check disk usage", "description": "...", "kind": "safe" | "changes",
+           "argv": ["/usr/bin/df", "-h"], "timeout": 20, "note": "optional short text", "admin_only": false}"""
+import json, os, re, stat, subprocess, sys, time
+
+CONF = "/etc/adminpanel/presets.json"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
+ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+MAX_PRESETS = 20
+MAX_ARGS = 20
+MAX_TIMEOUT = 25            # the phone waits for the answer, so a preset must be quick
+MAX_OUTPUT = 4000
+CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def safe_file(path, need_exec=False):
+    """Root-owned and not writable by anyone else (otherwise the panel account might have replaced it)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if st.st_uid != 0 or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or not stat.S_ISREG(st.st_mode):
+        return False
+    return not need_exec or bool(st.st_mode & stat.S_IXUSR)
+
+
+def load():
+    """-> (valid presets, number of entries skipped). Refuses a config file that is not root-owned."""
+    if not os.path.exists(CONF):
+        return [], 0
+    if not safe_file(CONF):
+        die("the presets file must be owned by root and not writable by others")
+    try:
+        data = json.load(open(CONF))
+    except (OSError, ValueError):
+        die("the presets file is not valid JSON")
+    items = data.get("presets") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        die('the presets file should look like {"presets": [...]}')
+    out, bad, seen = [], 0, set()
+    for e in items[:MAX_PRESETS * 2]:
+        p = check(e)
+        if p is None or p["id"] in seen or len(out) >= MAX_PRESETS:
+            bad += 1
+            continue
+        seen.add(p["id"])
+        out.append(p)
+    return out, bad
+
+
+def text(v, n):
+    return CTRL.sub("", v).strip()[:n] if isinstance(v, str) else ""
+
+
+def check(e):
+    if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not ID_RE.fullmatch(e["id"]):
+        return None
+    argv = e.get("argv")
+    if not isinstance(argv, list) or not 1 <= len(argv) <= MAX_ARGS or not all(isinstance(a, str) and "\0" not in a and len(a) <= 300 for a in argv):
+        return None
+    if not argv[0].startswith("/") or not safe_file(argv[0], need_exec=True):
+        return None
+    kind = e.get("kind", "changes")
+    if kind not in ("safe", "changes"):
+        return None
+    t = e.get("timeout", 20)
+    if not isinstance(t, int) or isinstance(t, bool) or not 1 <= t <= MAX_TIMEOUT:
+        return None
+    label = text(e.get("label"), 60)
+    if not label:
+        return None
+    return {"id": e["id"], "label": label, "description": text(e.get("description"), 160), "kind": kind, "argv": argv, "timeout": t,
+            "note": text(e.get("note"), 80), "admin_only": e.get("admin_only") is True}
+
+
+def cmd_list():
+    presets, bad = load()
+    print(json.dumps({"presets": [{k: v for k, v in p.items() if k != "argv"} for p in presets], "skipped": bad}))
+
+
+def cmd_run(pid):
+    if not ID_RE.fullmatch(pid or ""):
+        die("invalid preset id")
+    presets, _ = load()
+    p = next((x for x in presets if x["id"] == pid), None)
+    if p is None:
+        die("no such preset", 3)
+    t0 = time.time()
+    try:
+        r = subprocess.run(p["argv"], capture_output=True, stdin=subprocess.DEVNULL, env=ENV, timeout=p["timeout"], cwd="/")
+        code = r.returncode
+        out = (r.stdout + (b"\n" if r.stdout and r.stderr else b"") + r.stderr)
+    except subprocess.TimeoutExpired as e:
+        code = 124
+        out = (e.stdout or b"") + b"\n[stopped: it took longer than %d seconds]" % p["timeout"]
+    except OSError as e:
+        code, out = 127, str(e).encode()
+    s = CTRL.sub("", out.decode("utf-8", "replace"))
+    if len(s) > MAX_OUTPUT:
+        s = s[:MAX_OUTPUT] + "\n[output cut]"
+    print(json.dumps({"ok": code == 0, "code": code, "output": s, "seconds": round(time.time() - t0, 1)}))
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if len(a) == 2 and a[0] == "run":
+        return cmd_run(a[1])
+    die("usage: list | run ID")
+
+
+main()

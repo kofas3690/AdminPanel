@@ -79,6 +79,8 @@ def lookup(token, ip=""):
                 last = max(p.get("created", 0), (seen.get(pid) or (0,))[0], p.get("last_seen", 0))
                 if time.time() - last > IDLE_DAYS * 86400:
                     return None
+                if p.get("exp") and time.time() > p["exp"]:       # temporary access (6.11.0) has ended
+                    return None
                 if time.time() - (seen.get(pid) or (0,))[0] > 60:
                     seen[pid] = (time.time(), ip)
                 return {"id": pid, "user": p["user"], "ro": bool(p.get("ro"))}
@@ -110,7 +112,7 @@ class Pair(BaseModel):
 def info(p, pid, me=None):
     return {"id": pid, "name": p["name"], "user": p["user"], "read_only": bool(p.get("ro")), "created": p["created"],
             "last_seen": int((seen.get(pid) or (p.get("last_seen", 0),))[0]), "last_ip": (seen.get(pid) or (0, p.get("last_ip", "")))[1],
-            "current": pid == me}
+            "current": pid == me, "temporary": bool(p.get("exp")), "expires": p.get("exp")}
 
 
 @router.post("/pair/start")
@@ -129,13 +131,13 @@ def pair_start(body: Start, request: Request, user: str = Depends(current_user))
     step_up(request, user, body)
     with lock:
         d = load()
-        mine = [p for p in d["phones"].values() if p["user"] == user]
+        mine = [p for p in d["phones"].values() if p["user"] == user and not p.get("exp")]   # temporary guest access has its own limit
         if len(mine) >= MAX_PER_USER:
             raise HTTPException(400, f"You already have {MAX_PER_USER} phones. Remove one first.")
         now = time.time()
         for k in [k for k, v in codes.items() if v["exp"] < now]:
             del codes[k]
-        for k in [k for k, v in codes.items() if v["user"] == user][:-2]:      # at most three open codes per person
+        for k in [k for k, v in codes.items() if v["user"] == user and not v.get("life")][:-2]:      # at most three open codes per person
             del codes[k]
         raw = "".join(secrets.choice(ALPHABET) for _ in range(12))
         code = raw[:4] + "-" + raw[4:8] + "-" + raw[8:]
@@ -170,6 +172,8 @@ def pair(body: Pair, request: Request):
         name = item["name"] if not body.device.strip() else f'{item["name"]}'
         d["phones"][pid] = {"name": name, "user": item["user"], "ro": item["ro"], "hash": h(token),
                             "created": int(time.time()), "device": body.device.strip()[:60], "last_seen": int(time.time()), "last_ip": ip}
+        if item.get("life"):                                   # temporary read-only access: it ends by itself
+            d["phones"][pid]["exp"] = int(time.time()) + int(item["life"])
         seen[pid] = (time.time(), ip)
         save(d)
     auth.failures.pop(key, None)
