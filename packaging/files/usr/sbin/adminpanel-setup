@@ -15,6 +15,8 @@
 #   sudo adminpanel-setup list-hosts               show the listed machines
 #   sudo adminpanel-setup ipallow [show|off]       show, or switch off, the list of addresses allowed to reach the panel
 set -euo pipefail
+# `su` without the dash keeps a PATH that lacks /usr/sbin, where nginx and other system programs live.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 APP=/opt/adminpanel
 BRIDGE=${ADMINPANEL_BRIDGE_DIR:-/usr/lib/adminpanel-bridge}   # root-owned copy of the bridge, readable by the bridge user
@@ -32,6 +34,22 @@ CREATED=0
 say()  { printf '\n== %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+# nginx would not start. Say why in plain words instead of leaving only systemd's "see journalctl".
+nginx_start_failed() {
+    local port="$1" holder
+    echo "" >&2
+    journalctl -u nginx -n 15 --no-pager 2>/dev/null | grep -Ei "emerg|bind|address already|failed" | tail -4 >&2 || true
+    holder=$(ss -H -ltnp "sport = :80" 2>/dev/null | grep -v nginx | head -1 || true)
+    if [ -n "$holder" ] && [ -e /etc/nginx/sites-enabled/default ]; then
+        warn "another program already uses port 80 ($(echo "$holder" | grep -o 'users:(("[^"]*"' | head -1 | sed 's/users:(("//; s/"$//')), and nginx's own 'default' site wants that port. The panel only needs port $port."
+        warn "switch the default site off (this only removes the shortcut; the file stays in sites-available):"
+        warn "    sudo rm /etc/nginx/sites-enabled/default && sudo systemctl restart nginx && sudo adminpanel-setup"
+    else
+        warn "see the lines above, or run:  sudo nginx -t   and   sudo journalctl -xeu nginx.service"
+    fi
+    die "the web server did not start. The certificate and the panel site are in place; run adminpanel-setup again once it starts."
+}
 
 [ "$(id -u)" -eq 0 ] || die "run this with sudo"
 [ -x "$PY" ] || die "the panel's Python environment is missing. Reinstall the package."
@@ -189,7 +207,7 @@ step_tls() {
     fi
     rm -f "$chk"
     systemctl enable nginx >/dev/null 2>&1 || true
-    systemctl reload nginx 2>/dev/null || systemctl restart nginx
+    if ! { systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; }; then nginx_start_failed "$port"; fi
     echo "$port" > "$STATE/port"
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
         warn "the firewall (ufw) is active. Allow the panel with:  sudo ufw allow $port/tcp"

@@ -1,6 +1,7 @@
 #!/bin/bash
 # adminpanel-selfcheck: checks an installation and prints PASS, WARN and FAIL lines.
 set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin    # `su` without the dash lacks /usr/sbin
 APP=/opt/adminpanel
 PY="$APP/.venv/bin/python"
 STATE=/var/lib/adminpanel
