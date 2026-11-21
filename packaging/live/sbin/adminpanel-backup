@@ -322,7 +322,7 @@ def cmd_status():
     prog = None
     if busy:
         prog = {"since": read_running().get("since"), "partial_bytes": partial_bytes() if ready else None}
-    print(json.dumps({"config": c, "archives": archives() if ready else [], "free": free, "total": total,
+    print(json.dumps({"config": c, "skip_names": list(SKIP_NAMES), "archives": archives() if ready else [], "free": free, "total": total,
                       "last": last(), "running": busy, "progress": prog, "dest_path": DEST, "dest_ready": ready, "targets": targets()}))
 
 

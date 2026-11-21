@@ -82,6 +82,35 @@ def _health(cfg, last, running, copies, ready, now):
     return {"level": "ok", "title": "Backups are healthy", "detail": ""}
 
 
+TREND_POINTS = 10          # successful copies drawn in the size trend
+TREND_TYPICAL = 7          # how many earlier copies make up "usual"
+JUMP_RATIO = 2.0           # a copy this many times the usual size, and at least JUMP_MIN bigger, is called out
+JUMP_MIN = 50 * 1024 * 1024
+
+
+def trend(hist, copies):
+    """Sizes of the successful copies, oldest first, and whether the newest is much bigger than usual (as it was when a hidden
+    editor folder swelled a backup from 110 MB to 600 MB). Needs two earlier copies to say what is usual."""
+    seen, rows = set(), []
+    for h in hist:
+        if h.get("ok") and h.get("name") and _int(h.get("size")) and h["name"] not in seen:
+            seen.add(h["name"]); rows.append({"t": _int(h.get("t")) or 0, "size": _int(h["size"])})
+    for c in copies:                       # copies from before the helper kept a history
+        if c["name"] not in seen and c["size"]:
+            seen.add(c["name"]); rows.append({"t": c["t"], "size": c["size"]})
+    rows.sort(key=lambda r: r["t"])
+    points = rows[-TREND_POINTS:]
+    growth = None
+    if len(rows) >= 3:
+        earlier = sorted(r["size"] for r in rows[-1 - TREND_TYPICAL:-1])
+        typical = earlier[len(earlier) // 2]
+        newest = rows[-1]["size"]
+        ratio = round(newest / typical, 1) if typical else None
+        growth = {"newest": newest, "typical": typical, "ratio": ratio,
+                  "jumped": bool(typical and newest >= typical * JUMP_RATIO and newest - typical >= JUMP_MIN)}
+    return {"points": points, "growth": growth}
+
+
 def snapshot(st, hist, now=None):
     now = int(now or time.time())
     cfg = st.get("config") if isinstance(st.get("config"), dict) else {}
@@ -116,7 +145,10 @@ def snapshot(st, hist, now=None):
         "state": state, "enabled": cfg.get("schedule") in ("daily", "weekly"),
         "can_run": block is None, "run_blocked_reason": block,
         "config": {"schedule": cfg.get("schedule", "off"), "hour": _int(cfg.get("hour")), "keep": keep, "sources": sources,
-                   "destination": {"id": str(cfg.get("dest", "local")), "label": dest_label(cfg.get("dest")), "ready": ready}},
+                   "destination": {"id": str(cfg.get("dest", "local")), "label": dest_label(cfg.get("dest")), "ready": ready},
+                   "left_out": {"standard": [str(n)[:60] for n in (st.get("skip_names") or [])[:10] if isinstance(n, str)],
+                                "chosen": [str(x)[:200] for x in (cfg.get("exclude") or [])[:MAX_SOURCES * 2] if isinstance(x, str)]}},
+        "size_trend": trend(hist, copies),
         "running": {"since": since, "elapsed_seconds": max(0, now - since) if since else None, "partial_bytes": _int(prog.get("partial_bytes"))} if running else None,
         "last": _entry(last, now, names) if last else None,
         "last_success": _entry(good, now, names) if good else None,
