@@ -98,6 +98,7 @@ Every endpoint that changes something needs a capability on the server, an audit
 | `POST /api/mobile/v1/temporary/{id}/revoke` | `temp_access` | `phone_revoked` (`kind: temporary`) | required, `Idempotency-Key` |
 | `GET /api/mobile/v1/push` | `push_info` | `push_view` | not needed |
 | `POST /api/mobile/v1/push/test` | `push_info` | `push_test` (or `push_test_failed`) | required, `Idempotency-Key` |
+| `GET /api/mobile/v1/distro` | `view` | none (read only) | not needed |
 | `POST /api/mobile/unpair` | paired phone | `phone_revoked` | not needed |
 | `POST /api/mobile/v1/notifications/read` | `notifications` | none (own read marks) | naturally repeatable |
 | `POST` / `DELETE /api/mobile/v1/notifications/devices` | `notifications` | `notify_device_registered`, `notify_device_removed` | naturally repeatable |
@@ -261,3 +262,13 @@ Audit: `push_view`, `push_test`, `push_test_failed`. Alerts are sent by the same
 - Stored data carries an integer `schema`. Migrations run once at start, before anything reads profiles, are forward-only and safe to run twice, write the new record first and delete the old one only after the new one reads back correctly. An app that finds a schema newer than it knows stops and asks for an update instead of guessing.
 - 401 on one server removes that server's profile and cache only.
 - Adding fields to the server's replies never needs a migration; the app's parsers are tolerant.
+
+## 19. Distribution logo (since 6.20.0)
+Capabilities: `features.distro` is true. Any phone that may view can read it.
+
+| Call | Meaning |
+|---|---|
+| `GET /distro` | `{name, logo}`. `name` is the short distribution name (for example `Ubuntu`). `logo` is `null` when the system has no logo, or `{type, data}` where `type` is `image/svg+xml` or `image/png` and `data` is the file as base64. Only files of at most 120 KB are sent. |
+
+The panel ships no logo of its own: it uses what the system already has, or `/etc/adminpanel/logos/<id>.svg|png` (see `distrologo.py`). The app caches the answer for the session and falls back to its own icon when `logo` is `null` or cannot be drawn. No audit record (it reads nothing private).
+

@@ -13,6 +13,7 @@ from auditview import router as auditview_router
 from mobile import router as mobile_router
 import mobileaudit                      # records for the phone (v1 router; must come before include_router)
 import mobilepresets                  # command presets (v1 router; must come before include_router)
+import mobiledistro                   # the server's distribution logo (v1 router; must come before include_router)
 import mobilepush                     # push alerts info (v1 router; must come before include_router)
 import mobiletemp                     # temporary read-only access (v1 router; must come before include_router)
 import mobileapprovals                 # two-person approval (v1 router; must come before include_router)
