@@ -12,9 +12,8 @@ How pairing works
      A phone can also be made read-only. The token can be revoked at any time from the Phones list.
 
 Only a SHA-256 of each token is stored (data/phones.json, mode 600); the token itself exists only on the phone."""
-import hashlib, json, os, re, secrets, socket, ssl, threading, time
+import hashlib, json, os, re, secrets, ssl, threading, time
 from pathlib import Path
-import psutil
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 import auth

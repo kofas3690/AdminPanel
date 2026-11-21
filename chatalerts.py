@@ -12,7 +12,7 @@ the business number within the last 24 hours; for anything else Meta requires an
 can be named here (it must have one body variable, which receives the alert text).
 """
 import json, os, re, secrets, ssl, urllib.error, urllib.request
-from typing import List, Optional
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from auth import current_user

@@ -11,7 +11,7 @@ services, updates and alerts, and cannot restart, install, back up, reboot, appr
   * The phone app does not ask for the account password here (the web panel does): the admin's own phone token, the
     fingerprint or screen-lock check on that phone, and the limits above are what protect this."""
 import re, secrets, time
-from typing import Literal, Optional
+from typing import Literal
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from audit import audit

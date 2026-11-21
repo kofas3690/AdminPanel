@@ -209,7 +209,7 @@ def approve(aid: int, request: Request, user: str = Depends(current_user)):
                 _finish(aid, "failed", user, str(e.detail))
                 audit(user, request.client.host, "approval_approve", id=aid, action=a["action"], requester=a["requester"], result="failed", **_who(request))
                 raise
-            except Exception as e:
+            except Exception:
                 _finish(aid, "failed", user, "The action could not be started.")
                 audit(user, request.client.host, "approval_approve", id=aid, action=a["action"], requester=a["requester"], result="failed", **_who(request))
                 raise HTTPException(500, "The action could not be started.")
