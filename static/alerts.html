@@ -7,7 +7,7 @@
 <script src="/shell.js" defer></script>
 <style>
   .al { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; padding: 12px 14px;
-        border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; margin: 10px 0; }
+        border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; margin: 10px 0; background: var(--panel); }
   .al.critical { border-left-color: var(--crit); }
   .al.warning { border-left-color: var(--warn); }
   .al .ic { font-size: 18px; text-align: center; }
@@ -16,7 +16,7 @@
   .al .ti { font-weight: 600; }
   .al .de { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .al .ac { display: flex; gap: 8px; }
-  .okbox { padding: 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--ok); }
+  .okbox { padding: 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--ok); background: var(--panel); }
   .setgrid { display: grid; grid-template-columns: 220px 90px; gap: 10px 12px; align-items: center; max-width: 360px; margin: 12px 0; }
   .setgrid input { width: 80px; }
   .mut { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
