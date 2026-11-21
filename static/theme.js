@@ -51,6 +51,23 @@
 
   window.AdminTheme = { get, set, toggle, css, button };
 
+  /* Browser-tab icon: the logo of this server's Linux distribution, when the system has one (the same file the sign-in page
+     shows). It is tried first with a hidden image, so a server without a logo keeps the browser's default icon. */
+  (function tabIcon() {
+    try {
+      const probe = new Image();
+      probe.onload = () => {
+        const head = document.head || document.getElementsByTagName("head")[0];
+        if (!head) return;
+        let link = head.querySelector('link[rel="icon"]');
+        if (!link) { link = document.createElement("link"); link.rel = "icon"; head.appendChild(link); }
+        link.removeAttribute("type");
+        link.href = "/api/distro-logo";
+      };
+      probe.src = "/api/distro-logo";
+    } catch (e) { /* the icon is decoration only */ }
+  })();
+
   /* The sign-in page has no top bar, so it gets a small floating button. */
   document.addEventListener("DOMContentLoaded", () => {
     if (document.body && document.body.classList.contains("login"))
