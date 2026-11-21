@@ -23,6 +23,7 @@ class Settings(BaseModel):
     hour: int = Field(ge=0, le=23)
     keep: int = Field(ge=1, le=60)
     sources: List[str] = Field(min_length=1, max_length=20)
+    exclude: List[str] = Field(default_factory=list, max_length=30)      # folders inside the saved ones to leave out
     dest: str = Field("local", pattern=r"^(local|[a-z][a-z0-9-]{1,30}|mnt:[a-z0-9][a-z0-9_.-]{0,62})$")
 
 
@@ -69,11 +70,22 @@ def status(user: str = Depends(current_user)):
 @router.put("/settings")
 def save(body: Settings, request: Request, user: str = Depends(current_user)):
     sources = [s.strip() for s in body.sources if s.strip()]
-    r = run("set", stdin=json.dumps({"schedule": body.schedule, "hour": body.hour, "keep": body.keep, "sources": sources, "dest": body.dest}))
+    exclude = [s.strip() for s in body.exclude if s.strip()]
+    r = run("set", stdin=json.dumps({"schedule": body.schedule, "hour": body.hour, "keep": body.keep, "sources": sources, "dest": body.dest,
+                                     "exclude": exclude}))
     audit(user, request.client.host, "backup_settings", ok=(r.returncode == 0), schedule=body.schedule, keep=body.keep,
-          folders=len(sources), dest=body.dest)
+          folders=len(sources), left_out=len(exclude), dest=body.dest)
     must(r)
     return {"ok": True}
+
+
+@router.get("/sizes")
+def sizes(user: str = Depends(current_user)):
+    """Where the space in the saved folders goes (the biggest folders, before compression), to help choose what to leave out."""
+    try:
+        return json.loads(must(run("sizes", timeout=130)).stdout)
+    except ValueError:
+        raise HTTPException(500, "The backup helper returned something unexpected")
 
 
 @router.post("/start")

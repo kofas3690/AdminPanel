@@ -53,10 +53,22 @@ To put something back, sign in on the console and copy it from the folder shown,
   <tbody id="restores"></tbody>
 </table></div>
 
+<h2>What makes a backup big</h2>
+<p class="muted">Measures the folders you save and lists the biggest places inside them, before compression (a copy is usually a third to a half of this). A folder marked <b>left out</b> is not saved.
+It can take a minute on a big folder.</p>
+<p><button id="measure">Measure</button> <span id="measuremsg" class="muted"></span></p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Folder</th><th>Size</th><th></th></tr></thead>
+  <tbody id="sizes"></tbody>
+</table></div>
+
 <h2>Settings</h2>
 <form id="form">
   <label>Folders to save (one full path per line)
     <textarea id="sources" spellcheck="false" maxlength="8000"></textarea></label>
+  <label>Folders to leave out (optional, one full path per line, inside the folders above)
+    <textarea id="exclude" spellcheck="false" maxlength="8000" placeholder="/home/you/Downloads"></textarea></label>
+  <p class="muted">Editor servers and caches (<code>.vscode-server</code>, <code>.cursor-server</code>, <code>.cache</code>) are always left out. Use <b>What makes a backup big</b> below to find more.</p>
   <label>Store copies on
     <select id="dest"><option value="local">This machine (/var/backups/adminpanel)</option></select></label>
   <p class="muted">To store copies on another computer, add a Windows (SMB) share for backups on the <a href="/shares.html">Network shares</a> page.

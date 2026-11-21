@@ -35,6 +35,7 @@ RESTORE_MARGIN = 200 * 1024 * 1024
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 SYSTEMCTL = "/usr/bin/systemctl"
 TAR = "/usr/bin/tar"
+DU = "/usr/bin/du"
 NAME_RE = re.compile(r"adminpanel-backup-\d{8}-\d{6}\.tar\.gz")
 DENY = ("/proc", "/sys", "/dev", "/run", "/var/backups", "/mnt/adminpanel")
 MIN_FREE = 500 * 1024 * 1024
@@ -42,7 +43,9 @@ INTERVAL = {"daily": 23 * 3600, "weekly": 6 * 86400 + 23 * 3600}
 # Folders named like this are left out of the archive: editors' remote servers and caches grow to hundreds of MB
 # (a VS Code remote server alone was 500 MB) and are fetched again when needed.
 SKIP_NAMES = (".vscode-server", ".vscode-server-insiders", ".cursor-server", ".cache")
-DEFAULT = {"schedule": "off", "hour": 3, "keep": 7, "sources": ["/etc", "/home"], "dest": "local"}
+MAX_EXCLUDE = 30
+GLOB_CHARS = set("*?[]\\")           # a left-out folder is a plain path; tar must never read it as a pattern
+DEFAULT = {"schedule": "off", "hour": 3, "keep": 7, "sources": ["/etc", "/home"], "dest": "local", "exclude": []}
 
 
 LASTMSG = [""]
@@ -66,6 +69,32 @@ def check_source(p):
         if real == d or real.startswith(d + "/") or p == d or p.startswith(d + "/"):
             die("this location can't be backed up: " + p)
     return p
+
+
+def check_excludes(items, sources):
+    """Folders the administrator chose to leave out: plain full paths that exist and lie strictly inside a folder being saved."""
+    if not isinstance(items, list) or len(items) > MAX_EXCLUDE:
+        die("leave out at most %d folders" % MAX_EXCLUDE)
+    out = []
+    for p in items:
+        if not isinstance(p, str) or not 1 < len(p) <= 4096 or "\0" in p or "\n" in p or GLOB_CHARS & set(p):
+            die("invalid folder to leave out: " + repr(p)[:80])
+        if not p.startswith("/") or os.path.normpath(p) != p:
+            die("use a full path without .. or a trailing slash: " + p)
+        if not any(p.startswith(src.rstrip("/") + "/") for src in sources):
+            die("this folder is not inside a folder you save, so leaving it out changes nothing: " + p)
+        if not os.path.lexists(p):
+            die("this path does not exist: " + p)
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def skipped(path, excludes):
+    """Is this path left out of a backup (a chosen folder, anything below one, or a standard tool or cache folder)?"""
+    if any(path == e or path.startswith(e + "/") for e in excludes):
+        return True
+    return any(part in SKIP_NAMES for part in path.split("/"))
 
 
 def backup_shares():
@@ -192,6 +221,7 @@ def cmd_set():
         if check_source(p) not in seen:
             seen.append(p)
     c["sources"] = seen
+    c["exclude"] = check_excludes(c["exclude"], seen)
     os.makedirs(STATE, exist_ok=True)
     tmp = CONF + ".tmp"
     with open(tmp, "w") as f:
@@ -247,6 +277,33 @@ def cmd_brief():
         ct = None
     print(json.dumps({"schedule": c["schedule"], "hour": c["hour"], "last": last(), "running": busy,
                       "config_t": ct, "now": int(time.time())}))
+
+
+def cmd_sizes():
+    """Where the space in the folders being saved goes: the biggest folders one and two levels down (before compression)."""
+    c = load()
+    rows, totals = [], {}
+    deadline = time.time() + 100
+    for src in c["sources"]:
+        left = deadline - time.time()
+        if left < 5:
+            die("measuring took too long; save fewer folders or try again")
+        try:
+            r = subprocess.run([DU, "-x", "-B1", "--max-depth=2", "--", src], capture_output=True, text=True, errors="replace",
+                               env=ENV, stdin=subprocess.DEVNULL, timeout=left)
+        except subprocess.TimeoutExpired:
+            die("measuring took too long; save fewer folders or try again")
+        for line in r.stdout.splitlines():             # du exits 1 when a folder cannot be read; the rest is still good
+            size, _, path = line.partition("\t")
+            if not size.isdigit() or not path:
+                continue
+            if path == src:
+                totals[src] = int(size)
+            elif len(path) <= 4096:
+                rows.append({"path": path, "bytes": int(size), "skipped": skipped(path, c["exclude"])})
+    rows.sort(key=lambda r: -r["bytes"])
+    left_out = sum(r["bytes"] for r in rows if r["skipped"] and not skipped(os.path.dirname(r["path"]), c["exclude"]))
+    print(json.dumps({"folders": rows[:40], "totals": totals, "total": sum(totals.values()), "left_out_bytes": left_out}))
 
 
 def cmd_status():
@@ -355,6 +412,7 @@ def make_backup():
         tmp = os.path.join(DEST, name + ".partial")
         rel = [p.lstrip("/") for p in c["sources"]]
         skip = ["--exclude=" + x for x in SKIP_NAMES]        # tooling that is downloaded again, never your data
+        skip += ["--anchored"] + ["--exclude=" + x.lstrip("/") for x in c["exclude"]]      # the folders you chose, as exact paths
         r = subprocess.run([TAR, "--one-file-system", "--warning=no-file-changed", "--exclude=" + DEST.lstrip("/"),
                             *skip, "-czf", tmp, "-C", "/", "--", *rel], capture_output=True, text=True, env=ENV,
                            stdin=subprocess.DEVNULL, timeout=6 * 3600)
@@ -633,14 +691,14 @@ def cmd_restore_delete(name):
 
 def main():
     a = sys.argv[1:]
-    one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start, "brief": cmd_brief, "history": cmd_history, "cancel": cmd_cancel}
+    one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start, "brief": cmd_brief, "history": cmd_history, "cancel": cmd_cancel, "sizes": cmd_sizes}
     one["restores"] = cmd_restores
     two = {"verify": cmd_verify, "delete": cmd_delete, "contents": cmd_contents, "restore": cmd_restore, "restore-delete": cmd_restore_delete}
     if len(a) == 1 and a[0] in one:
         return one[a[0]]()
     if len(a) == 2 and a[0] in two:
         return two[a[0]](a[1])
-    die("usage: status | brief | history | cancel | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
+    die("usage: status | brief | history | cancel | sizes | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
 
 
 main()

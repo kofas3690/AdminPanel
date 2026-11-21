@@ -88,6 +88,7 @@ async function load(fillForm) {
   drawState(d); drawCopies(d); loadRestores();
   if (fillForm) {
     $("sources").value = d.config.sources.join("\n");
+    $("exclude").value = (d.config.exclude || []).join("\n");
     await fillDest(d.config.dest, d.targets);
     $("schedule").value = d.config.schedule; $("hour").value = String(d.config.hour); $("keep").value = d.config.keep;
   }
@@ -104,12 +105,46 @@ $("now").onclick = async () => {
 $("form").addEventListener("submit", async (e) => {
   e.preventDefault(); $("err").textContent = ""; $("savemsg").textContent = "";
   const sources = $("sources").value.split("\n").map((s) => s.trim()).filter(Boolean);
-  const r = await send("PUT", "/api/backup/settings", { schedule: $("schedule").value, hour: Number($("hour").value), keep: Number($("keep").value), sources, dest: $("dest").value });
+  const exclude = $("exclude").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  const r = await send("PUT", "/api/backup/settings", { schedule: $("schedule").value, hour: Number($("hour").value), keep: Number($("keep").value), sources, exclude, dest: $("dest").value });
   if (!r.ok) { $("err").textContent = await errText(r); return; }
   $("savemsg").textContent = "Saved.";
   load(false);
 });
 load(true);
+
+// What makes a backup big: measure, then add a folder to the "leave out" box (it is saved with Save settings)
+function drawSizes(d) {
+  const tb = $("sizes"); tb.replaceChildren();
+  for (const f of d.folders) {
+    const tr = el("tr");
+    tr.append(el("td", f.path, f.skipped ? "muted" : undefined));
+    tr.append(el("td", fmtBytes(f.bytes)));
+    const td = el("td");
+    if (f.skipped) td.append(el("span", "left out", "muted"));
+    else {
+      const b = el("button", "Leave out"); b.type = "button";
+      b.onclick = () => {
+        const have = $("exclude").value.split("\n").map((s) => s.trim()).filter(Boolean);
+        if (!have.includes(f.path)) have.push(f.path);
+        $("exclude").value = have.join("\n");
+        $("measuremsg").textContent = "Added. Press Save settings to keep the change.";
+        $("exclude").scrollIntoView({ block: "center" });
+      };
+      td.append(b);
+    }
+    tr.append(td); tb.append(tr);
+  }
+  $("measuremsg").textContent = "Total " + fmtBytes(d.total) + (d.left_out_bytes ? ", of which " + fmtBytes(d.left_out_bytes) + " is left out." : ".");
+}
+$("measure").onclick = async () => {
+  $("err").textContent = ""; $("measure").disabled = true; $("measuremsg").textContent = "Measuring…";
+  try {
+    const r = await api("/api/backup/sizes");
+    if (!r.ok) { $("err").textContent = await errText(r); $("measuremsg").textContent = ""; return; }
+    drawSizes(await r.json());
+  } finally { $("measure").disabled = false; }
+};
 
 // Browse a copy and restore into a protected folder
 let current = null;
