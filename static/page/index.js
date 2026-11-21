@@ -104,13 +104,13 @@ async function tick() {
   push(H.cpu, d.cpu_percent);
   $("cpu").textContent = d.cpu_percent.toFixed(0) + "%";
   setBar("cpudial", d.cpu_percent);
-  spark($("cpuspark"), [H.cpu], [AdminTheme.css("--accent")], 100);
+  spark($("cpuspark"), [H.cpu], [AdminTheme.css("--d1")], 100);
   $("cpuinfo").textContent = d.cpu_cores + " cores \u00b7 load " + d.load.map((x) => x.toFixed(2)).join(", ");
 
   push(H.mem, d.mem.percent);
   $("mem").textContent = d.mem.percent.toFixed(0) + "%";
   setBar("memdial", d.mem.percent);
-  spark($("memspark"), [H.mem], [AdminTheme.css("--accent")], 100);
+  spark($("memspark"), [H.mem], [AdminTheme.css("--d1")], 100);
   $("meminfo").textContent = fmtBytes(d.mem.used) + " of " + fmtBytes(d.mem.total) +
     (d.swap.total ? " \u00b7 swap " + fmtBytes(d.swap.used) : "");
 
@@ -127,7 +127,7 @@ async function tick() {
   }
   prev = { rx: d.net.rx, tx: d.net.tx, time: d.time };
   $("net").textContent = "\u2193 " + fmtBytes(rrx) + "/s";
-  spark($("netspark"), [H.rx, H.tx], [AdminTheme.css("--accent"), AdminTheme.css("--ok")], 0, { smooth: true, fill: true });
+  spark($("netspark"), [H.rx, H.tx], [AdminTheme.css("--d1"), AdminTheme.css("--d2")], 0, { smooth: true, fill: true });
   $("netinfo").textContent = "\u2191 " + fmtBytes(rtx) + "/s \u00b7 total \u2193 " + fmtBytes(d.net.rx) + " \u2191 " + fmtBytes(d.net.tx);
 
   const rows = [

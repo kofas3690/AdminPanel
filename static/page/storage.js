@@ -45,7 +45,7 @@ async function loadOverview() {
     if (m.status !== "ok") { const td = cell(tr, m.error || "Not answering", "crit"); td.colSpan = 5; mb.appendChild(tr); continue; }
     cell(tr, fmt(m.total)); cell(tr, fmt(m.used)); cell(tr, fmt(m.free));
     const td = document.createElement("td");
-    const bar = document.createElement("progress"); bar.max = 100; bar.value = m.percent; td.appendChild(bar);
+    const bar = document.createElement("progress"); bar.max = 100; bar.value = m.percent; bar.className = m.percent >= 95 ? "hot" : m.percent >= 75 ? "warm" : ""; td.appendChild(bar);
     const p = document.createElement("span"); p.textContent = " " + m.percent.toFixed(1) + "%";
     p.className = m.percent >= 95 ? "crit" : m.percent >= 85 ? "warn" : ""; td.appendChild(p); tr.appendChild(td);
     cell(tr, m.inodes_total > 0 ? ((m.inodes_total - m.inodes_free) / m.inodes_total * 100).toFixed(1) + "%" : "n/a");

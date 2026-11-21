@@ -2,10 +2,10 @@
 (function () {
   const NS = "http://www.w3.org/2000/svg";
   const CHARTS = [
-    { key: "cpu", title: "CPU", unit: "%", max: 100, series: [["cpu", "--accent", "CPU"]] },
-    { key: "mem", title: "Memory", unit: "%", max: 100, series: [["mem", "--ok", "Used"]] },
-    { key: "disk", title: "Disk (/)", unit: "%", max: 100, series: [["disk", "--warn", "Used"]] },
-    { key: "net", title: "Network", unit: "B/s", max: 0, smooth: true, fill: true, series: [["rx", "--accent", "Down"], ["tx", "--ok", "Up"]] },
+    { key: "cpu", title: "CPU", unit: "%", max: 100, series: [["cpu", "--d1", "CPU"]] },
+    { key: "mem", title: "Memory", unit: "%", max: 100, series: [["mem", "--d2", "Used"]] },
+    { key: "disk", title: "Disk (/)", unit: "%", max: 100, series: [["disk", "--d3", "Used"]] },
+    { key: "net", title: "Network", unit: "B/s", max: 0, smooth: true, fill: true, series: [["rx", "--d1", "Down"], ["tx", "--d2", "Up"]] },
   ];
   let DATA = { step: 60, points: [] };
   const box = document.getElementById("hist");
