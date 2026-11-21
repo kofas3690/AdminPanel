@@ -1,16 +1,18 @@
 /* Admin panel design system: one file styles every page. */
 :root {
-  --bg: #1b1d21; --panel: #24272c; --panel2: #2d3137; --input: #16181b;
-  --line: #373c43; --text: #e6e8eb; --muted: #959ca6;
+  --bg: #191919; --panel: #262626; --panel2: #2e2e2e; --input: #141414;
+  --line: #343434; --text: #ededed; --muted: #9a9a9a;
+  --page-top: #202020; --dial-track: #3a3a3a;
+  --d1: #22d3ee; --d2: #34d399; --d3: #facc15; --d4: #fb923c; --d5: #f472b6;
   --accent: #73bcf7; --accent-ink: #062944;
   --ok: #7fd47a; --warn: #f4c145; --crit: #ff7b72;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --line2: #4a5058; --hover: #383d44; --accent-hover: #8dcaf9; --placeholder: #6c737d;
-  --code-bg: #121417; --code-text: #d7dae0; --row-hover: rgba(255, 255, 255, .03);
-  --pill-off-bg: #3a3f46; --pill-off-text: #ddd; --pill-bad-bg: #7f1d1d; --pill-bad-text: #fecaca;
-  --seg-text: #cfd3d9; --seg-hover: #2a2e34; --seg-on-text: #fff; --seg-disabled: #5d646d;
-  --sel: #33506b; --ctx-hover: #3d434b; --list-line: #2c3036;
+  --line2: #484848; --hover: #343434; --accent-hover: #8dcaf9; --placeholder: #6c737d;
+  --code-bg: #141414; --code-text: #d7d7d7; --row-hover: rgba(255, 255, 255, .03);
+  --pill-off-bg: #3a3a3a; --pill-off-text: #ddd; --pill-bad-bg: #7f1d1d; --pill-bad-text: #fecaca;
+  --seg-text: #cfd3d9; --seg-hover: #2c2c2c; --seg-on-text: #fff; --seg-disabled: #5d646d;
+  --sel: #33506b; --ctx-hover: #3c3c3c; --list-line: #2e2e2e;
   --shadow: 0 10px 30px rgba(0, 0, 0, .45); --shadow-big: 0 16px 48px rgba(0, 0, 0, .4);
   --backdrop: rgba(0, 0, 0, .6); --term-bg: #000;
   --log-crit: #ffb4ad; --log-warn: #f8dc94;
@@ -18,6 +20,8 @@
 }
 /* ---------- light theme (the dark values above are the default) ---------- */
 :root[data-theme="light"] {
+  --page-top: #f4f6f8; --dial-track: #dde1e6;
+  --d1: #0891b2; --d2: #059669; --d3: #ca8a04; --d4: #ea580c; --d5: #db2777;
   --bg: #f4f6f8; --panel: #ffffff; --panel2: #eef1f4; --input: #ffffff;
   --line: #d5dae0; --text: #1f2328; --muted: #5b6672;
   --accent: #0b62b8; --accent-ink: #ffffff;
@@ -41,7 +45,7 @@
 [hidden] { display: none !important; }
 html { height: 100%; }
 body {
-  margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+  margin: 0; min-height: 100%; background: var(--bg) linear-gradient(var(--page-top), var(--bg)) fixed no-repeat; color: var(--text);
   font: 14px/1.5 var(--font);
   visibility: hidden; animation: reveal 0s 1.5s forwards;   /* shown by shell.js, or after 1.5 s */
 }
@@ -189,6 +193,20 @@ canvas { max-width: 100%; vertical-align: middle; }
 .card .big { font-size: 28px; font-weight: 600; line-height: 1.2; margin-bottom: 8px; }
 .card canvas { width: 100%; height: 44px; margin-top: 10px; display: block; }
 .card .muted { margin-top: 6px; font-size: 13px; }
+/* gradient dials (Overview): 270-degree arc, same look as the phone app */
+.dial { position: relative; width: 132px; height: 132px; margin: 2px auto 6px; }
+.dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.dial .trk { fill: none; stroke: var(--dial-track); stroke-width: 9; stroke-linecap: round; }
+.dial .val { fill: none; stroke-width: 9; stroke-linecap: round; transition: stroke-dasharray .5s; }
+:root:not([data-theme="light"]) .dial .val { filter: drop-shadow(0 0 5px rgba(34, 211, 238, .45)); }
+:root:not([data-theme="light"]) .dial.warm .val { filter: drop-shadow(0 0 5px rgba(251, 146, 60, .45)); }
+.dial .g1 { stop-color: var(--d1); } .dial .g2 { stop-color: var(--d2); } .dial .g3 { stop-color: var(--d3); }
+.dial.warm .g1 { stop-color: var(--d2); } .dial.warm .g2 { stop-color: var(--d3); } .dial.warm .g3 { stop-color: var(--d5); }
+.dial .mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+.dial .mid .big { margin: 0; font-size: 30px; font-weight: 300; line-height: 1; }
+.dial .mid small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-top: 4px; }
+.card.dialcard { text-align: center; }
+.card.dialcard canvas { text-align: left; }
 .bar { height: 8px; background: var(--code-bg); border-radius: 4px; overflow: hidden; }
 .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
 .bar.warn > i { background: var(--warn); }

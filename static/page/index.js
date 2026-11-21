@@ -21,11 +21,25 @@ const H = { cpu: [], mem: [], rx: [], tx: [] };
 let prev = null;
 const push = (a, v) => { a.push(v); if (a.length > 60) a.shift(); };
 
-function setBar(id, pct) {
-  const bar = $(id);
-  bar.firstElementChild.style.width = Math.min(100, pct) + "%";
-  bar.classList.toggle("warn", pct >= 85 && pct < 95);
-  bar.classList.toggle("crit", pct >= 95);
+/* Gradient dial: a 270-degree arc from the lower left, round ends, warm colours from 75 %. */
+const DIAL_R = 50, DIAL_C = 2 * Math.PI * DIAL_R, DIAL_ARC = DIAL_C * 0.75;
+function dialSvg(id) {
+  const NS = "http://www.w3.org/2000/svg", mk = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const svg = mk("svg", { viewBox: "0 0 120 120", "aria-hidden": "true" });
+  const defs = mk("defs", {}), g = mk("linearGradient", { id: id + "g", x1: "0", y1: "1", x2: "1", y2: "0" });
+  ["g1", "g2", "g3"].forEach((c, i) => g.appendChild(mk("stop", { offset: String(i / 2), class: c })));
+  defs.appendChild(g); svg.appendChild(defs);
+  const common = { cx: "60", cy: "60", r: String(DIAL_R), transform: "rotate(135 60 60)" };
+  svg.appendChild(mk("circle", Object.assign({ class: "trk", "stroke-dasharray": DIAL_ARC + " " + DIAL_C }, common)));
+  svg.appendChild(mk("circle", Object.assign({ class: "val", stroke: "url(#" + id + "g)", "stroke-dasharray": "0 " + DIAL_C }, common)));
+  return svg;
+}
+function setBar(id, pct) {                       // id is the dial's id ("cpudial", ...)
+  const dial = $(id);
+  if (!dial.querySelector("svg")) dial.insertBefore(dialSvg(id), dial.firstChild);
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  dial.querySelector(".val").setAttribute("stroke-dasharray", (DIAL_ARC * p / 100) + " " + DIAL_C);
+  dial.classList.toggle("warm", p >= 75);
 }
 
 // Smooth curve through the points that never overshoots (monotone cubic), as bezier control points per segment.
@@ -89,19 +103,19 @@ async function tick() {
 
   push(H.cpu, d.cpu_percent);
   $("cpu").textContent = d.cpu_percent.toFixed(0) + "%";
-  setBar("cpubar", d.cpu_percent);
+  setBar("cpudial", d.cpu_percent);
   spark($("cpuspark"), [H.cpu], [AdminTheme.css("--accent")], 100);
   $("cpuinfo").textContent = d.cpu_cores + " cores \u00b7 load " + d.load.map((x) => x.toFixed(2)).join(", ");
 
   push(H.mem, d.mem.percent);
   $("mem").textContent = d.mem.percent.toFixed(0) + "%";
-  setBar("membar", d.mem.percent);
+  setBar("memdial", d.mem.percent);
   spark($("memspark"), [H.mem], [AdminTheme.css("--accent")], 100);
   $("meminfo").textContent = fmtBytes(d.mem.used) + " of " + fmtBytes(d.mem.total) +
     (d.swap.total ? " \u00b7 swap " + fmtBytes(d.swap.used) : "");
 
   $("disk").textContent = d.disk.percent.toFixed(0) + "%";
-  setBar("diskbar", d.disk.percent);
+  setBar("diskdial", d.disk.percent);
   $("diskinfo").textContent = fmtBytes(d.disk.used) + " of " + fmtBytes(d.disk.total);
 
   let rrx = 0, rtx = 0;

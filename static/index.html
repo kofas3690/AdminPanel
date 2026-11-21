@@ -24,24 +24,21 @@
 <p id="subtitle" class="muted">loading…</p>
 
 <div class="cards">
-  <div class="card">
+  <div class="card dialcard">
     <h3>CPU</h3>
-    <div class="big" id="cpu">–</div>
-    <div class="bar" id="cpubar"><i></i></div>
+    <div class="dial" id="cpudial"><div class="mid"><div class="big" id="cpu">–</div></div></div>
     <canvas id="cpuspark" width="300" height="44"></canvas>
     <div class="muted" id="cpuinfo"></div>
   </div>
-  <div class="card">
+  <div class="card dialcard">
     <h3>Memory</h3>
-    <div class="big" id="mem">–</div>
-    <div class="bar" id="membar"><i></i></div>
+    <div class="dial" id="memdial"><div class="mid"><div class="big" id="mem">–</div></div></div>
     <canvas id="memspark" width="300" height="44"></canvas>
     <div class="muted" id="meminfo"></div>
   </div>
-  <div class="card">
+  <div class="card dialcard">
     <h3>Disk (/)</h3>
-    <div class="big" id="disk">–</div>
-    <div class="bar" id="diskbar"><i></i></div>
+    <div class="dial" id="diskdial"><div class="mid"><div class="big" id="disk">–</div></div></div>
     <div class="muted" id="diskinfo"></div>
     <div class="muted"><a href="/storage.html">Storage details</a></div>
   </div>
