@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command presets</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  code.cmd { font: 12px/1.5 var(--mono); word-break: break-all; }
+  #formbox { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 14px 0; max-width: 720px; }
+  #formbox label { display: block; margin: 10px 0; }
+  #formbox input[type=text], #formbox input[type=number], #formbox select { width: 100%; margin-top: 4px; }
+  #formbox .row { display: flex; gap: 14px; flex-wrap: wrap; }
+  #formbox .row > label { flex: 1 1 160px; }
+  #parts { font: 12px/1.6 var(--mono); color: var(--muted); margin: 4px 0 0; word-break: break-all; }
+  #parts b { color: var(--text); font-weight: 600; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 0; }
+  #msg { margin: 8px 2px; min-height: 1.4em; }
+  #msg.bad { color: var(--crit); }
+  #msg.good { color: var(--ok); }
+</style>
+<h1>Command presets</h1>
+<p class="muted">Fixed commands that the phone app can run with one tap. Only what you define here can run: the phone never sends a command, only the name of a preset. Each run stops after the time limit, shows at most 4 KB of output, and is written to the audit log. Changes apply at once (pull down on the phone to refresh).</p>
+<p id="msg" role="status"></p>
+<p><button id="add" class="primary">Add a preset</button> <span id="count" class="muted"></span></p>
+
+<div id="formbox" hidden>
+  <h3 id="ftitle">New preset</h3>
+  <p class="muted">Examples: <span id="examples"></span></p>
+  <label>Name (shown on the phone)
+    <input type="text" id="f_label" maxlength="60" autocomplete="off" placeholder="Check disk usage">
+  </label>
+  <label>Command
+    <input type="text" id="f_cmd" autocomplete="off" spellcheck="false" placeholder="/usr/bin/df -h -x tmpfs">
+  </label>
+  <div id="parts" aria-live="polite"></div>
+  <p class="muted">Start with the full path of a program (find it with <code>which df</code>). It runs exactly as written, with no shell: <code>|</code>, <code>&amp;&amp;</code>, <code>&gt;</code> and <code>$VARIABLES</code> are not interpreted. For anything longer, put it in a script that only root can edit and run that script here. Shells and interpreters (<code>sh</code>, <code>bash</code>, <code>python</code>, <code>env</code>, <code>sudo</code> and similar) are refused.</p>
+  <label>Description (optional)
+    <input type="text" id="f_desc" maxlength="160" autocomplete="off">
+  </label>
+  <div class="row">
+    <label>Kind
+      <select id="f_kind"><option value="safe">Safe: only reads</option><option value="changes">Changes something</option></select>
+    </label>
+    <label>Time limit (seconds, 1 to 25)
+      <input type="number" id="f_timeout" min="1" max="25" value="10">
+    </label>
+    <label>Id
+      <input type="text" id="f_id" maxlength="40" autocomplete="off" placeholder="check-disk">
+    </label>
+  </div>
+  <label><input type="checkbox" id="f_admin"> Only administrators may run it (operators cannot)</label>
+  <label>Note (optional, shown on the phone)
+    <input type="text" id="f_note" maxlength="80" autocomplete="off">
+  </label>
+  <div class="actions">
+    <button id="save" class="primary">Save preset</button>
+    <button id="cancel">Cancel</button>
+  </div>
+</div>
+
+<div class="tbl-wrap"><table>
+  <thead><tr><th>Name</th><th>Command</th><th>Kind</th><th>Limit</th><th>Who</th><th>Actions</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<p id="skipped" class="muted"></p>
+<p class="muted">The list is stored in <code>/etc/adminpanel/presets.json</code>, owned by root. Each save keeps the previous version as <code>presets.json.bak</code>. You can still edit that file by hand; the page and the phone read the same file.</p>
+<script src="/page/presets.js"></script>

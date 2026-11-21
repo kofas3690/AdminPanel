@@ -1,2 +1,2 @@
 # Installed by the adminpanel package.
-adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-presets list, /usr/local/sbin/adminpanel-presets run *
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-presets list, /usr/local/sbin/adminpanel-presets dump, /usr/local/sbin/adminpanel-presets save, /usr/local/sbin/adminpanel-presets run *

@@ -7,6 +7,7 @@
                 ["Logs", "/logs.html", "journal journalctl errors messages syslog log cleanup vacuum disk full big logs rotate trim"],
                 ["Alerts", "/alerts.html", "warnings disk full memory failed services problems notifications email telegram whatsapp"]]],
     ["Tools", [["Software updates", "/updates.html", "apt upgrade packages automatic updates unattended upgrades security patches schedule reboot restart"], ["File manager", "/files.html"],
+               ["Command presets", "/presets.html", "phone app commands quick actions saved commands run from the phone"],
                ["Terminal", "/terminal.html"]]],
   ];
 
