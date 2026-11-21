@@ -76,7 +76,10 @@ label { cursor: pointer; }
   background: var(--panel); border-bottom: 1px solid var(--line);
   position: sticky; top: 0; z-index: 20;
 }
-.topbar .brand { width: 250px; padding: 0 22px; display: flex; flex-direction: column; line-height: 1.15; }
+.topbar .brand { width: 250px; padding: 0 22px; display: flex; flex-direction: row; align-items: center; gap: 10px; line-height: 1.15; }
+.topbar .brand .bt { display: flex; flex-direction: column; min-width: 0; }
+.topbar .brand .bt .h { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .brand img.distro { width: 28px; height: 28px; object-fit: contain; flex: none; }
 .topbar .brand .u { color: var(--muted); font-size: 12px; }
 .topbar .brand .h { font-size: 15px; font-weight: 600; }
 .topbar .spacer { flex: 1; }

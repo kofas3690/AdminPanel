@@ -50,7 +50,15 @@
     burger.setAttribute("aria-label", "Menu");
     const brand = el("div", "brand");
     const bu = el("span", "u", ""), bh = el("strong", "h", "\u2026");
-    brand.append(bu, bh);
+    const bt = el("div", "bt");
+    bt.append(bu, bh);
+    /* the logo of this server's Linux distribution, when the system has one (hidden on any error) */
+    const logo = el("img", "distro");
+    logo.alt = ""; logo.hidden = true;
+    logo.onload = () => { logo.hidden = false; };
+    logo.onerror = () => { logo.hidden = true; };
+    logo.src = "/api/distro-logo";
+    brand.append(logo, bt);
     const chip = el("a", "chip warn", "Reboot required");
     chip.href = "/updates.html";
     chip.title = "Click to reboot this machine now";
