@@ -39,6 +39,9 @@ NAME_RE = re.compile(r"adminpanel-backup-\d{8}-\d{6}\.tar\.gz")
 DENY = ("/proc", "/sys", "/dev", "/run", "/var/backups", "/mnt/adminpanel")
 MIN_FREE = 500 * 1024 * 1024
 INTERVAL = {"daily": 23 * 3600, "weekly": 6 * 86400 + 23 * 3600}
+# Folders named like this are left out of the archive: editors' remote servers and caches grow to hundreds of MB
+# (a VS Code remote server alone was 500 MB) and are fetched again when needed.
+SKIP_NAMES = (".vscode-server", ".vscode-server-insiders", ".cursor-server", ".cache")
 DEFAULT = {"schedule": "off", "hour": 3, "keep": 7, "sources": ["/etc", "/home"], "dest": "local"}
 
 
@@ -351,8 +354,9 @@ def make_backup():
         name = "adminpanel-backup-" + time.strftime("%Y%m%d-%H%M%S") + ".tar.gz"
         tmp = os.path.join(DEST, name + ".partial")
         rel = [p.lstrip("/") for p in c["sources"]]
+        skip = ["--exclude=" + x for x in SKIP_NAMES]        # tooling that is downloaded again, never your data
         r = subprocess.run([TAR, "--one-file-system", "--warning=no-file-changed", "--exclude=" + DEST.lstrip("/"),
-                            "-czf", tmp, "-C", "/", "--", *rel], capture_output=True, text=True, env=ENV,
+                            *skip, "-czf", tmp, "-C", "/", "--", *rel], capture_output=True, text=True, env=ENV,
                            stdin=subprocess.DEVNULL, timeout=6 * 3600)
         if r.returncode not in (0, 1):                      # 1 = a file changed while it was read: still usable
             try:
