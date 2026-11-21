@@ -68,6 +68,9 @@ def _health(cfg, last, running, copies, ready, now):
     if not ready and cfg.get("schedule") != "off":
         return {"level": "warning", "title": "The backup destination is not connected", "detail": "Backups cannot run until the destination is available again."}
     if cfg.get("schedule") == "off":
+        a = backupcheck.evaluate({"schedule": "off", "last": last, "running": running}, now)
+        if a:
+            return {"level": a[0]["severity"], "title": a[0]["title"], "detail": a[0]["detail"]}
         return {"level": "off", "title": "Scheduled backups are off", "detail": "You can still start one by hand."}
     alerts = backupcheck.evaluate({"schedule": cfg.get("schedule"), "hour": cfg.get("hour", 0), "last": last, "running": running, "config_t": None}, now)
     if alerts:
