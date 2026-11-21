@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-freespace status, /usr/local/sbin/adminpanel-freespace apt-clean, /usr/local/sbin/adminpanel-freespace autoremove, /usr/local/sbin/adminpanel-freespace grow-root, /usr/local/sbin/adminpanel-freespace check

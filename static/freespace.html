@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free up space</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .cards { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-width: 120px; background: var(--panel); }
+  .card b { display: block; font-size: 20px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 18px; margin: 14px 0; max-width: 760px; }
+  .box h3 { margin: 0 0 6px; }
+  #msg { margin: 8px 2px; min-height: 1.4em; }
+  #msg.bad { color: var(--crit); }
+  #msg.good { color: var(--ok); }
+  td.p { font-family: var(--mono); font-size: 12px; }
+</style>
+<p class="subtabs"><a href="/storage.html">Storage</a><a href="/usage.html">Disk usage</a><a href="/freespace.html" class="on">Free up space</a><a href="/shares.html">Network shares</a><a href="/swap.html">Swap</a></p>
+<h1>Free up space</h1>
+<p class="muted">When the system disk is nearly full, start here. It shows what can be reclaimed safely and offers three fixed actions. It never deletes your files: for those, use <a href="/usage.html">Disk usage</a> to see what is big.</p>
+<p id="msg" role="status"></p>
+<div class="cards" id="cards"></div>
+
+<div class="box" id="b_cache">
+  <h3>Package cache</h3>
+  <p class="muted">Downloaded <code>.deb</code> files that the system keeps after installing. Safe to remove; they are downloaded again only if needed.</p>
+  <button id="do_cache">Clean the package cache</button>
+</div>
+
+<div class="box" id="b_pkgs">
+  <h3>Packages nothing needs any more</h3>
+  <p class="muted">Old kernels are the usual big ones. The running kernel, the panel, its web server, SSH, sudo and core system packages are never removed: if one of them is on the list, the action is refused.</p>
+  <p id="pkgerr" class="crit"></p>
+  <div class="tbl-wrap"><table><thead><tr><th>Package</th><th>Size</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+  <p><button id="do_pkgs">Remove these packages</button></p>
+</div>
+
+<div class="box" id="b_journal">
+  <h3>System journal</h3>
+  <p class="muted" id="jtext"></p>
+  <p><a href="/logclean.html">Open Log cleanup</a></p>
+</div>
+
+<div class="box" id="b_lvm" hidden>
+  <h3>Unused space in the disk volume</h3>
+  <p class="muted" id="lvmtext"></p>
+  <button id="do_grow">Use all unused space</button>
+</div>
+<script src="/page/freespace.js"></script>

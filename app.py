@@ -66,6 +66,7 @@ from swap import router as swap_router
 from seccheck import router as seccheck_router
 from authkeys import router as authkeys_router
 from logclean import router as logclean_router
+from freespace import router as freespace_router
 from websites import router as websites_router
 from certrenew import router as certrenew_router
 from weblogs import router as weblogs_router
@@ -147,6 +148,7 @@ app.include_router(swap_router)
 app.include_router(seccheck_router)
 app.include_router(authkeys_router)
 app.include_router(logclean_router)
+app.include_router(freespace_router)
 app.include_router(websites_router)
 app.include_router(certrenew_router)
 app.include_router(weblogs_router)

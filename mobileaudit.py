@@ -34,6 +34,7 @@ LABELS = dict(auditview.LABELS, **{
     "approval_refused": "Approval refused", "approval_policy": "Approval policy changed",
     "preset_run": "Preset run", "preset_refused": "Preset refused", "presets_save": "Command presets changed", "presets_save_refused": "Command presets change refused",
     "presets_phone_edit": "Preset editing on the phone switched",
+    "freespace_apt_clean": "Package cache cleaned", "freespace_autoremove": "Unused packages removed", "freespace_grow_root": "Root volume grown",
     "push_view": "Push alerts viewed", "push_test": "Push test sent", "push_test_failed": "Push test failed",
     "phone_paired": "Phone paired", "phone_revoked": "Phone removed", "phone_pair_started": "Phone pairing started", "phone_pair_failed": "Phone pairing failed",
     "power_action": "Power action", "power_refused": "Power action refused", "net_apply": "Network change applied", "net_revert": "Network change reverted",
