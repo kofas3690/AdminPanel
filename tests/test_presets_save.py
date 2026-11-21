@@ -1,4 +1,6 @@
 import json, os, subprocess, sys, tempfile, stat
+if os.geteuid()!=0:
+    print('skipped: this test needs root (the helper chowns the file to root). Run: sudo python3 tests/test_presets_save.py'); sys.exit(77)
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 d=tempfile.mkdtemp(); conf=d+"/presets.json"
 src=open(ROOT+"/packaging/live/sbin/adminpanel-presets").read().replace('CONF = "/etc/adminpanel/presets.json"','CONF = %r'%conf)

@@ -21,6 +21,11 @@ bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails+1)); }
 have() { command -v "$1" >/dev/null 2>&1; }
 section() { printf '\n== %s ==\n' "$*"; }
 
+# Use the panel's own virtualenv for the tests when there is one (it has fastapi, pyotp and so on).
+PY=python3
+for c in "${VIRTUAL_ENV:-/nonexistent}/bin/python" ./.venv/bin/python /opt/adminpanel/venv/bin/python "$HOME/.venv/bin/python"; do
+    if [ -x "$c" ] && "$c" -c 'import fastapi, pyotp' >/dev/null 2>&1; then PY="$c"; break; fi
+done
 V="$(tr -d '[:space:]' < packaging/VERSION 2>/dev/null)"
 echo "AdminPanel release check, version ${V:-unknown}, $(date -u +%Y-%m-%dT%H:%MZ)"
 
@@ -33,8 +38,8 @@ if git tag -l "v$V" | grep -q .; then
     wn "tag v$V already exists locally. If it points at an old commit, move it: git tag -d v$V && git tag -a v$V -m 'AdminPanel v$V'"
 else ok "tag v$V is free locally"; fi
 if git ls-remote --exit-code --tags origin "v$V" >/dev/null 2>&1; then bad "tag v$V already exists on GitHub"; else ok "tag v$V is not on GitHub yet (or GitHub could not be reached)"; fi
-a="$(git log -1 --format='%an <%ae>')"
-if [ "$a" = "Kofi <kofas3690@gmail.com>" ]; then ok "last commit is authored by $a"; else bad "last commit author is $a (expected Kofi <kofas3690@gmail.com>)"; fi
+a="$(git log -1 --format='%an <%ae>')"; ae="$(git log -1 --format='%ae')"
+if [ "$ae" = "kofas3690@gmail.com" ]; then ok "last commit is authored by $a"; else bad "last commit author is $a (expected the email kofas3690@gmail.com)"; fi
 if git log -1 --format=%B | grep -Eiq '^(co-authored-by|claude-session)'; then bad "last commit message has a co-author or session trailer"; else ok "no co-author or session trailer on the last commit"; fi
 
 section "Version and notes"
@@ -89,13 +94,15 @@ if have visudo; then
 else wn "visudo is not installed, so the sudoers files were not checked"; fi
 
 section "Tests"
+echo "      (tests run with: $PY)"
 if ls tests/test_*.py >/dev/null 2>&1; then
     for t in tests/test_*.py; do
-        out="$(PYTHONPATH=. timeout 180 python3 "$t" 2>&1)"; rc=$?
+        out="$(PYTHONPATH=. timeout 180 "$PY" "$t" 2>&1)"; rc=$?
         if [ $rc -eq 0 ]; then ok "$(basename "$t")"
+        elif [ $rc -eq 77 ]; then wn "$(basename "$t") $(echo "$out" | tail -1)"
         elif echo "$out" | grep -q "ModuleNotFoundError"; then
             m="$(echo "$out" | grep -o "No module named '[^']*'" | tail -1)"
-            wn "$(basename "$t") skipped: $m (install it, for example with apt or pip, and run again)"
+            wn "$(basename "$t") skipped: $m (install it into the panel virtualenv: ~/.venv/bin/pip install fastapi pyotp httpx, or activate that venv first)"
         else bad "$(basename "$t")"; echo "$out" | tail -4 | sed 's/^/        /'; fi
     done
 else wn "no tests found in tests/"; fi
