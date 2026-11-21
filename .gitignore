@@ -11,3 +11,4 @@ panel.db
 ssh_known_hosts
 panel.db-journal
 users.json
+release-check-report.txt

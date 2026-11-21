@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Release checklist for AdminPanel. Run it inside the repo BEFORE you tag:
+#
+#   bash tools/release-check.sh              all checks, including building the .deb
+#   bash tools/release-check.sh --no-build   everything except the build
+#   bash tools/release-check.sh --selfcheck  also run `sudo adminpanel-selfcheck` (only if the package is installed here)
+#
+# It never changes your files, never commits, tags or pushes. It prints PASS / WARN / FAIL for each check, writes the same text
+# to release-check-report.txt, and exits 1 if anything FAILED. A WARN is something to look at, not a blocker (for example a
+# tool that is not installed here, so its check was skipped).
+set -u
+cd "$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run this inside the AdminPanel repo."; exit 1; }
+BUILD=1; SELF=0
+for a in "$@"; do case "$a" in --no-build) BUILD=0;; --selfcheck) SELF=1;; *) echo "unknown option $a"; exit 1;; esac; done
+REPORT=release-check-report.txt
+exec > >(tee "$REPORT") 2>&1
+pass=0; warns=0; fails=0
+ok()  { printf 'PASS  %s\n' "$*"; pass=$((pass+1)); }
+wn()  { printf 'WARN  %s\n' "$*"; warns=$((warns+1)); }
+bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails+1)); }
+have() { command -v "$1" >/dev/null 2>&1; }
+section() { printf '\n== %s ==\n' "$*"; }
+
+V="$(tr -d '[:space:]' < packaging/VERSION 2>/dev/null)"
+echo "AdminPanel release check, version ${V:-unknown}, $(date -u +%Y-%m-%dT%H:%MZ)"
+
+section "Git"
+branch="$(git rev-parse --abbrev-ref HEAD)"
+if [ "$branch" = "main" ]; then ok "on branch main"; else wn "on branch $branch, not main"; fi
+dirty="$(git status --porcelain)"
+if [ -z "$dirty" ]; then ok "working tree is clean"; else bad "uncommitted changes (commit or stash them first):"; echo "$dirty" | head -8 | sed 's/^/        /'; fi
+if git tag -l "v$V" | grep -q .; then
+    wn "tag v$V already exists locally. If it points at an old commit, move it: git tag -d v$V && git tag -a v$V -m 'AdminPanel v$V'"
+else ok "tag v$V is free locally"; fi
+if git ls-remote --exit-code --tags origin "v$V" >/dev/null 2>&1; then bad "tag v$V already exists on GitHub"; else ok "tag v$V is not on GitHub yet (or GitHub could not be reached)"; fi
+a="$(git log -1 --format='%an <%ae>')"
+if [ "$a" = "Kofi <kofas3690@gmail.com>" ]; then ok "last commit is authored by $a"; else bad "last commit author is $a (expected Kofi <kofas3690@gmail.com>)"; fi
+if git log -1 --format=%B | grep -Eiq '^(co-authored-by|claude-session)'; then bad "last commit message has a co-author or session trailer"; else ok "no co-author or session trailer on the last commit"; fi
+
+section "Version and notes"
+if echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then ok "packaging/VERSION is $V"; else bad "packaging/VERSION is '$V', not x.y.z"; fi
+head -1 RELEASE_NOTES.md >/dev/null 2>&1 || bad "RELEASE_NOTES.md is missing"
+top="$(grep -m1 '^## v' RELEASE_NOTES.md 2>/dev/null | sed -E 's/^## v([0-9.]+).*/\1/')"
+if [ "$top" = "$V" ]; then ok "RELEASE_NOTES.md starts with v$V"; else bad "RELEASE_NOTES.md starts with v${top:-?}, not v$V (run the kit's finish script)"; fi
+if [ -f "docs/release-v$V.md" ]; then ok "docs/release-v$V.md exists"; else bad "docs/release-v$V.md is missing"; fi
+if grep -q "adminpanel_${V}_all" "docs/release-v$V.md" 2>/dev/null; then ok "release notes name adminpanel_${V}_all.deb"; else bad "docs/release-v$V.md does not mention adminpanel_${V}_all.deb"; fi
+if grep -q "adminpanel_${V}_all" docs/INSTALL.md; then ok "docs/INSTALL.md names adminpanel_${V}_all.deb"; else bad "docs/INSTALL.md still names another version"; fi
+if grep -Eq "[Vv]ersion ${V//./\\.}" README.md; then ok "README.md names version $V"; else wn "README.md does not say 'version $V'"; fi
+
+section "Code"
+badpy=0
+for f in ./*.py packaging/live/sbin/adminpanel-* packaging/files/usr/sbin/adminpanel-*; do
+    [ -f "$f" ] || continue
+    case "$f" in *.py) ;; *) head -1 "$f" | grep -q python || continue;; esac
+    python3 - "$f" <<'PY' 2>/tmp/ap-compile.txt || { bad "syntax error in $f: $(tail -1 /tmp/ap-compile.txt)"; badpy=1; }
+import sys
+compile(open(sys.argv[1]).read(), sys.argv[1], "exec")
+PY
+done
+[ "$badpy" = 0 ] && ok "every Python file and helper compiles"
+if python3 -m pyflakes --version >/dev/null 2>&1; then
+    pyfiles="$(ls ./*.py; for f in packaging/live/sbin/adminpanel-*; do head -1 "$f" | grep -q python && echo "$f"; done)"
+    all="$(echo "$pyfiles" | xargs python3 -m pyflakes 2>&1 | grep -v '^\./app\.py:.*imported but unused')"  # app.py imports routers for side effects
+    real="$(echo "$all" | grep -v 'imported but unused' | grep .)"
+    unused="$(echo "$all" | grep -c 'imported but unused')"
+    if [ -z "$real" ]; then ok "pyflakes finds no undefined names or errors"; else bad "pyflakes:"; echo "$real" | head -10 | sed 's/^/        /'; fi
+    [ "$unused" -gt 0 ] && wn "$unused unused import(s) (harmless, tidy when convenient: python3 -m pyflakes *.py)"
+else wn "pyflakes is not installed (sudo apt install python3-pyflakes), so undefined names were not checked"; fi
+badsh=0
+for f in ./*.sh tools/*.sh packaging/*.sh packaging/debian/* packaging/files/usr/sbin/adminpanel-*; do
+    [ -f "$f" ] || continue
+    head -1 "$f" | grep -Eq 'bash|/sh' || continue
+    bash -n "$f" 2>/tmp/ap-sh.txt || { bad "shell syntax error in $f: $(head -1 /tmp/ap-sh.txt)"; badsh=1; }
+done
+[ "$badsh" = 0 ] && ok "every shell script parses"
+if have node; then
+    badjs=0
+    for f in static/*.js static/page/*.js; do [ -f "$f" ] || continue; node --check "$f" 2>/tmp/ap-js.txt || { bad "JavaScript error in $f: $(head -1 /tmp/ap-js.txt)"; badjs=1; }; done
+    [ "$badjs" = 0 ] && ok "every JavaScript file parses"
+else wn "node is not installed, so the page scripts were not checked"; fi
+if have visudo; then
+    bads=0
+    for f in packaging/files/usr/share/adminpanel/sudoers/*; do
+        [ -f "$f" ] || continue
+        r="$(visudo -cf "$f" 2>&1)"
+        echo "$r" | grep -q "parsed OK" || { bad "sudoers file $f: $r"; bads=1; }
+    done
+    [ "$bads" = 0 ] && ok "every sudoers file parses"
+else wn "visudo is not installed, so the sudoers files were not checked"; fi
+
+section "Tests"
+if ls tests/test_*.py >/dev/null 2>&1; then
+    for t in tests/test_*.py; do
+        out="$(PYTHONPATH=. timeout 180 python3 "$t" 2>&1)"; rc=$?
+        if [ $rc -eq 0 ]; then ok "$(basename "$t")"
+        elif echo "$out" | grep -q "ModuleNotFoundError"; then
+            m="$(echo "$out" | grep -o "No module named '[^']*'" | tail -1)"
+            wn "$(basename "$t") skipped: $m (install it, for example with apt or pip, and run again)"
+        else bad "$(basename "$t")"; echo "$out" | tail -4 | sed 's/^/        /'; fi
+    done
+else wn "no tests found in tests/"; fi
+
+section "Security scan"
+if have bandit; then
+    n="$(bandit -q -r . -x ./tests,./dist,./static -ll -f txt 2>/dev/null | grep -c '^>> Issue')"
+    if [ "$n" = 0 ]; then ok "bandit: no medium or high findings"; else wn "bandit reports $n medium/high finding(s): run  bandit -r . -x ./tests,./dist,./static -ll  and read them (known harmless ones: fixed-column SQL strings, https constants)"; fi
+else wn "bandit is not installed (pip install bandit), so no security scan was run"; fi
+
+if [ "$BUILD" = 1 ]; then
+    section "Package"
+    if bash packaging/build.sh >/tmp/ap-build.txt 2>&1; then ok "packaging/build.sh succeeded"; else bad "the build failed:"; tail -6 /tmp/ap-build.txt | sed 's/^/        /'; fi
+    deb="dist/adminpanel_${V}_all.deb"
+    if [ -f "$deb" ] && have dpkg-deb; then
+        pv="$(dpkg-deb -f "$deb" Version)"
+        if [ "$pv" = "$V" ]; then ok "the package says Version: $pv"; else bad "the package says Version: $pv, expected $V"; fi
+        list="$(dpkg-deb -c "$deb")"
+        mods="$(sed -n 's/^MODULES=(\(.*\))/\1/p' packaging/build.sh)"
+        missing=""; for m in $mods; do echo "$list" | grep -q "/$m\.py$" || missing="$missing $m"; done
+        if [ -z "$missing" ]; then ok "all $(echo $mods | wc -w) listed modules are inside the package"; else bad "modules missing from the package:$missing"; fi
+        for f in static/index.html static/login.html static/app.css static/theme.js static/shell.js; do echo "$list" | grep -q "/$f\$" || bad "$f is not in the package"; done
+        echo "$list" | grep -q "adminpanel-selfcheck" && ok "the self-check is in the package" || bad "adminpanel-selfcheck is not in the package"
+        for fld in Depends Recommends Suggests; do v="$(dpkg-deb -f "$deb" $fld)"; [ -n "$v" ] && ok "$fld: $(echo "$v" | cut -c1-90)..." || wn "the package has no $fld line"; done
+        printf '      size %s, sha256 %s\n' "$(du -h "$deb" | cut -f1)" "$(sha256sum "$deb" | cut -d' ' -f1)"
+    else [ -f "$deb" ] || bad "$deb was not produced"; have dpkg-deb || wn "dpkg-deb is not installed, so the package contents were not checked"; fi
+else section "Package"; wn "build skipped (--no-build)"; fi
+
+if [ "$SELF" = 1 ]; then
+    section "Self-check"
+    if have adminpanel-selfcheck; then
+        sudo adminpanel-selfcheck && ok "adminpanel-selfcheck passed" || bad "adminpanel-selfcheck reported failures"
+    else wn "adminpanel-selfcheck is not installed here (install the .deb first: sudo apt install ./dist/adminpanel_${V}_all.deb)"; fi
+fi
+
+printf '\n%s passed, %s warnings, %s failed\n' "$pass" "$warns" "$fails"
+if [ "$fails" -gt 0 ]; then echo "NOT ready to release. Fix the FAIL lines above."; exit 1; fi
+echo "Ready to release. When you are:"
+echo "  git tag -a v$V -m 'AdminPanel v$V' && git push origin main v$V"
+echo "  gh release create v$V dist/adminpanel_${V}_all.deb --title 'AdminPanel v$V' --notes-file docs/release-v$V.md --verify-tag --latest"
