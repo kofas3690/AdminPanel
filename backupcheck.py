@@ -15,6 +15,9 @@ ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 KEEP_FOR = 120
 MANUAL_FAIL_FOR = 7 * 86400
 MAX_AGE = {"daily": 36 * 3600, "weekly": 8 * 86400}
+JUMP_RATIO = 2.0                  # a copy this many times the usual size ...
+JUMP_MIN = 50 * 1024 * 1024       # ... and at least this much bigger is called out
+TYPICAL_OF = 7                    # "usual" is the median of up to this many earlier copies
 _lock = threading.Lock()
 _cache = {"t": 0.0, "data": None}
 
@@ -46,6 +49,37 @@ def ago(sec):
     return f"{round(sec / 86400)} days"
 
 
+def growth(rows):
+    """rows: successful copies, oldest first, each with a `size`. None until there are three; then how the newest compares with the
+    median of the earlier ones, and whether it is a jump (see JUMP_RATIO and JUMP_MIN)."""
+    sizes = [int(r["size"]) for r in rows if isinstance(r, dict) and isinstance(r.get("size"), int) and r["size"] > 0]
+    if len(sizes) < 3:
+        return None
+    earlier = sorted(sizes[-1 - TYPICAL_OF:-1])
+    typical, newest = earlier[len(earlier) // 2], sizes[-1]
+    return {"newest": newest, "typical": typical, "ratio": round(newest / typical, 1),
+            "jumped": bool(newest >= typical * JUMP_RATIO and newest - typical >= JUMP_MIN)}
+
+
+def mb(n):
+    return f"{n / 1048576:.0f} MB" if n < 1073741824 else f"{n / 1073741824:.1f} GB"
+
+
+def jump_alert(b, last, now):
+    """The newest backup is much bigger than the ones before it (a hidden editor folder once took one from 110 MB to 600 MB).
+    Only while that copy is the latest result, so it clears itself once a normal-sized backup follows."""
+    g = growth(b.get("sizes") or [])
+    sizes = b.get("sizes") or []
+    if not g or not g["jumped"] or not last or not last.get("ok") or not sizes:
+        return []
+    if abs(int(last.get("t") or 0) - int(sizes[-1].get("t") or 0)) > 60:       # the latest run is not the one that grew
+        return []
+    return [{"id": "backup-grew", "severity": "warning", "kind": "backup", "title": "The newest backup is much bigger than usual",
+             "detail": f"It is {mb(g['newest'])}, about {g['ratio']:g} times the usual {mb(g['typical'])}. Something large may have been added to a saved folder. "
+                       "On the Backups page, \"What makes a backup big\" shows where; leave out what you do not need.",
+             "link": "/backup.html"}]
+
+
 def evaluate(b, now=None):
     """Alerts for one report."""
     if not b or b.get("running"):
@@ -53,7 +87,9 @@ def evaluate(b, now=None):
     now = now or time.time()
     last = b.get("last") if isinstance(b.get("last"), dict) else None
     link = "/backup.html"
-    if b.get("schedule") not in MAX_AGE:             # scheduled backups are off: only a recent manual failure matters
+    if b.get("schedule") not in MAX_AGE:             # scheduled backups are off: only a recent manual failure or jump matters
+        if last and last.get("ok") and now - int(last.get("t") or 0) <= MANUAL_FAIL_FOR:
+            return jump_alert(b, last, now)
         if last and not last.get("ok") and now - int(last.get("t") or 0) <= MANUAL_FAIL_FOR:
             err = str(last.get("error") or "no reason was recorded")[:200]
             return [{"id": "backup-failed", "severity": "critical", "kind": "backup", "title": "The last backup failed",
@@ -74,7 +110,7 @@ def evaluate(b, now=None):
                      "title": f"No backup for {ago(age)}",
                      "detail": f"Backups are set to run {b['schedule']}, but the last good one is {ago(age)} old. Check that the machine is on at the scheduled hour ({int(b.get('hour', 0)):02d}:00) and that the backup destination is available.",
                      "link": link}]
-        return []
+        return jump_alert(b, last, now)
     ct = b.get("config_t")
     if ct and now - ct > limit:
         return [{"id": "backup-never", "severity": "warning", "kind": "backup", "title": "Backups are on but none has run",

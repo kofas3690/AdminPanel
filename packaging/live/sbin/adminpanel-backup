@@ -265,6 +265,16 @@ def last():
         return None
 
 
+def recent_sizes():
+    """Sizes of the last successful runs, oldest first (the history is a short file: reading it is cheap)."""
+    out = []
+    for h in read_history():
+        sz = h.get("size")
+        if h.get("ok") and isinstance(sz, int) and not isinstance(sz, bool) and sz > 0:
+            out.append({"t": int(h.get("t") or 0), "size": sz})
+    return out[-12:]
+
+
 def cmd_brief():
     """The few facts the Alerts page needs to judge whether backups are healthy. Cheap: it never connects a share or lists copies."""
     fd, busy = running()
@@ -276,7 +286,7 @@ def cmd_brief():
     except OSError:
         ct = None
     print(json.dumps({"schedule": c["schedule"], "hour": c["hour"], "last": last(), "running": busy,
-                      "config_t": ct, "now": int(time.time())}))
+                      "config_t": ct, "now": int(time.time()), "sizes": recent_sizes()}))
 
 
 def cmd_sizes():

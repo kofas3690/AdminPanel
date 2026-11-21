@@ -72,7 +72,7 @@ def classify(a):
     if kind == "unit":
         return "service_failed", "service", a.get("unit"), "service", {"name": a.get("unit")}
     if kind == "backup":
-        return ("backup_overdue" if aid in ("backup-stale", "backup-never") else "backup_failed"), "backup", None, "backups", None
+        return ("backup_overdue" if aid in ("backup-stale", "backup-never") else "backup_grew" if aid == "backup-grew" else "backup_failed"), "backup", None, "backups", None
     if kind == "disk":
         return "disk_high", "host", aid.split(":", 1)[-1], "performance", {"metric": "disk"}
     if kind == "memory":

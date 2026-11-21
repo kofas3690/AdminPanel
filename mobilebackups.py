@@ -82,10 +82,7 @@ def _health(cfg, last, running, copies, ready, now):
     return {"level": "ok", "title": "Backups are healthy", "detail": ""}
 
 
-TREND_POINTS = 10          # successful copies drawn in the size trend
-TREND_TYPICAL = 7          # how many earlier copies make up "usual"
-JUMP_RATIO = 2.0           # a copy this many times the usual size, and at least JUMP_MIN bigger, is called out
-JUMP_MIN = 50 * 1024 * 1024
+TREND_POINTS = 10          # successful copies drawn in the size trend (the rule for "much bigger than usual" is backupcheck.growth)
 
 
 def trend(hist, copies):
@@ -100,15 +97,7 @@ def trend(hist, copies):
             seen.add(c["name"]); rows.append({"t": c["t"], "size": c["size"]})
     rows.sort(key=lambda r: r["t"])
     points = rows[-TREND_POINTS:]
-    growth = None
-    if len(rows) >= 3:
-        earlier = sorted(r["size"] for r in rows[-1 - TREND_TYPICAL:-1])
-        typical = earlier[len(earlier) // 2]
-        newest = rows[-1]["size"]
-        ratio = round(newest / typical, 1) if typical else None
-        growth = {"newest": newest, "typical": typical, "ratio": ratio,
-                  "jumped": bool(typical and newest >= typical * JUMP_RATIO and newest - typical >= JUMP_MIN)}
-    return {"points": points, "growth": growth}
+    return {"points": points, "growth": backupcheck.growth(rows)}
 
 
 def snapshot(st, hist, now=None):
