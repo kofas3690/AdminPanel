@@ -282,3 +282,12 @@ Presets are commands the panel runs as root (section 16), so editing them from a
 | `PUT /presets/manage` | Body `{presets: [...]}` (the whole list, at most 20, same fields). Replaces the list atomically; 200 `{saved: n}`; 400 with the reason when the root helper refuses an entry (for example the program is not a full path, or is a shell or interpreter). Idempotency-Key required. |
 
 The root helper checks every entry again (full path, no shell or interpreter, limits), exactly as for the web editor. Audit: `presets_save`, `presets_save_refused` (each with phone and request ID) and `presets_phone_edit` (the switch, from the web).
+
+## 21. Free-space overview (since 6.27.0)
+Capabilities: `features.freespace` is true. Any phone that may view can read it. It is read only: cleaning up stays on the web panel (Storage, Free up space), where only administrators can do it.
+
+| Call | Meaning |
+|---|---|
+| `GET /freespace` | `{disk, ideas, removable_error}`. `disk` is `{total, free, used, percent}` for the root file system. `ideas` lists what could give space back, the ones that are `available` first and the biggest first. Each has `id` (`apt_cache`, `unused_packages`, `journal` or `grow_root`), `title`, `bytes`, `available`, `detail`, `where` (the web page to use) and, for `unused_packages`, `examples` (at most 8 package names). `removable_error` is a short reason when apt could not say what is unused, otherwise `null`. |
+
+The answer is kept for 30 seconds on the server because the root helper asks apt. A helper that fails answers 400, 500 or 504 with a reason in the usual error envelope.

@@ -20,6 +20,7 @@ import mobileapprovals                 # two-person approval (v1 router; must co
 import mobilemaint                      # maintenance windows (v1 router; must come before include_router)
 import mobileunits                      # service dependents (v1 router)
 import mobilebackups                    # backup management routes on the v1 router (must come before include_router)
+import mobilefreespace                   # free-space overview for the phone (v1 router; must come before include_router)
 import mobilemetrics                     # registers the performance-history route on the v1 router (must come before include_router)
 import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)
 from mobileapi import router as mobileapi_router
