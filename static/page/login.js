@@ -22,3 +22,19 @@ document.getElementById("f").addEventListener("submit", async (e) => {
   }
   go.disabled = false;
 });
+
+/* The distribution's own logo and short name, when the system has them (nothing else is shown before sign-in). */
+(async function () {
+  try {
+    const r = await fetch("/api/distro", { cache: "no-store" });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (typeof d.name === "string" && d.name && d.name.length < 40) document.getElementById("sub").textContent = "Sign in to manage this " + d.name + " server";
+    if (d.logo) {
+      const img = document.getElementById("distro");
+      img.onerror = () => { img.hidden = true; };
+      img.onload = () => { img.hidden = false; };
+      img.src = "/api/distro-logo";
+    }
+  } catch (e) { /* the page works without it */ }
+})();

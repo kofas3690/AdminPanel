@@ -6,15 +6,17 @@
 <script src="/theme.js"></script>
 <body class="login">
 <main class="login-card">
-  <svg class="login-mark" viewBox="0 0 120 120" aria-hidden="true">
+  <div class="login-mark"><svg viewBox="0 0 120 120" aria-hidden="true">
     <defs><linearGradient id="lg" x1="0" y1="1" x2="1" y2="0">
       <stop offset="0" style="stop-color:var(--d1)"/><stop offset=".5" style="stop-color:var(--d2)"/><stop offset="1" style="stop-color:var(--d3)"/>
     </linearGradient></defs>
     <circle cx="60" cy="60" r="50" transform="rotate(135 60 60)" fill="none" stroke="var(--dial-track)" stroke-width="9" stroke-linecap="round" stroke-dasharray="235.6 314.2"/>
     <circle cx="60" cy="60" r="50" transform="rotate(135 60 60)" fill="none" stroke="url(#lg)" stroke-width="9" stroke-linecap="round" stroke-dasharray="170 314.2"/>
   </svg>
+  <img id="distro" alt="" hidden>
+  </div>
   <h1>Admin Panel</h1>
-  <p class="muted">Sign in to manage this server</p>
+  <p class="muted" id="sub">Sign in to manage this server</p>
   <form id="f">
     <label>Username
       <input id="u" autocomplete="username" required autofocus>
