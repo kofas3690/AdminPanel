@@ -12,6 +12,7 @@ import json, subprocess, threading
 from fastapi import Depends, HTTPException, Request
 from audit import audit
 import auth, roles
+import presetsadmin
 from auth import current_user
 from mobileapi import router, reply, require, idempotent
 
@@ -79,3 +80,35 @@ def run_one(pid: str, request: Request, user: str = Depends(current_user)):
         return 200, {"id": pid, "label": p["label"], "ok": bool(res.get("ok")), "code": int(res.get("code", -1)), "output": str(res.get("output", ""))[:4000],
                      "seconds": float(res.get("seconds", 0))}
     return idempotent(request, user, "preset_run:" + pid, {}, make)
+
+
+# ---- editing presets from the phone (section 20): admin on a full phone, and only after an administrator turned it on in the web panel
+@router.get("/presets/manage")
+def manage_get(request: Request, user: str = Depends(current_user)):
+    require(request, user, "presets_edit")
+    r = presetsadmin.helper("dump")
+    if r.returncode != 0:
+        raise HTTPException(503, (r.stderr or "").strip()[:200] or "The presets could not be read.")
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        raise HTTPException(503, "The presets helper answered something unexpected.")
+    return reply(request, {"presets": data.get("presets", []), "skipped": int(data.get("skipped", 0)), "max": int(data.get("max", presetsadmin.MAX_PRESETS)),
+                           "max_seconds": 25})
+
+
+@router.put("/presets/manage")
+def manage_put(body: presetsadmin.Body, request: Request, user: str = Depends(current_user)):
+    require(request, user, "presets_edit")
+    payload = {"presets": [p.model_dump() for p in body.presets]}
+
+    def make():
+        r = presetsadmin.helper("save", stdin=json.dumps(payload))
+        ids = [p["id"] for p in payload["presets"]]
+        if r.returncode != 0:
+            msg = (r.stderr or "").strip()[:300] or "The presets could not be saved."
+            audit(user, request.client.host, "presets_save_refused", reason=msg[:120], count=len(ids), **_who(request))
+            raise HTTPException(400, msg)
+        audit(user, request.client.host, "presets_save", count=len(ids), ids=ids[:20], **_who(request))
+        return 200, {"saved": len(ids)}
+    return idempotent(request, user, "presets_save", payload, make)

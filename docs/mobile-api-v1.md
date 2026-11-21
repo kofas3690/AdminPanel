@@ -272,3 +272,13 @@ Capabilities: `features.distro` is true. Any phone that may view can read it.
 
 The panel ships no logo of its own: it uses what the system already has, or `/etc/adminpanel/logos/<id>.svg|png` (see `distrologo.py`). The app caches the answer for the session and falls back to its own icon when `logo` is `null` or cannot be drawn. No audit record (it reads nothing private).
 
+
+## 20. Editing command presets from the phone (since 6.24.0)
+Presets are commands the panel runs as root (section 16), so editing them from a phone is **off by default**. An administrator turns it on in the web panel (Command presets, "Let administrators edit these presets from the phone app"); that switch is a web-only route (`/api/presetsadmin/phone`) that phones can never reach. Capabilities: `features.presets_edit` is always true on 6.24.0 and later; `capabilities.presets_edit` is true only for an administrator on a full (not read-only) phone, and only while the switch is on. When it is false, both calls below answer 403.
+
+| Call | Meaning |
+|---|---|
+| `GET /presets/manage` | `{presets, skipped, max, max_seconds}`. Each preset has `id, label, description, kind ("safe" or "changes"), argv (list of strings), timeout (1 to 25), note, admin_only`. Unlike `GET /presets`, the full command (`argv`) is included. |
+| `PUT /presets/manage` | Body `{presets: [...]}` (the whole list, at most 20, same fields). Replaces the list atomically; 200 `{saved: n}`; 400 with the reason when the root helper refuses an entry (for example the program is not a full path, or is a shell or interpreter). Idempotency-Key required. |
+
+The root helper checks every entry again (full path, no shell or interpreter, limits), exactly as for the web editor. Audit: `presets_save`, `presets_save_refused` (each with phone and request ID) and `presets_phone_edit` (the switch, from the web).

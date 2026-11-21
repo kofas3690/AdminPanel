@@ -60,6 +60,7 @@ from listening import router as listening_router
 from startup import router as startup_router
 from distrologo import router as distro_router
 from presetsadmin import router as presetsadmin_router
+from presetsphone import router as presetsphone_router
 from autoupdates import router as autoupdates_router
 from swap import router as swap_router
 from seccheck import router as seccheck_router
@@ -140,6 +141,7 @@ app.include_router(listening_router)
 app.include_router(startup_router)
 app.include_router(distro_router)
 app.include_router(presetsadmin_router)
+app.include_router(presetsphone_router)
 app.include_router(autoupdates_router)
 app.include_router(swap_router)
 app.include_router(seccheck_router)

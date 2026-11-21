@@ -18,6 +18,9 @@ SUDO = "/usr/bin/sudo"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
 
+MAX_PRESETS = 20
+
+
 class Preset(BaseModel):
     id: str = Field(max_length=40)
     label: str = Field(max_length=60)

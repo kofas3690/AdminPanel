@@ -161,5 +161,22 @@
   $("f_cmd").addEventListener("input", preview);
   $("f_label").addEventListener("input", () => { if (editing === null && !$("f_id").dataset.touched) $("f_id").value = slug($("f_label").value); });
   $("f_id").addEventListener("input", () => { $("f_id").dataset.touched = "1"; });
+  async function loadPhone() {
+    try {
+      const r = await api("/api/presetsadmin/phone");
+      if (r.ok) $("phoneedit").checked = !!(await r.json()).enabled;
+    } catch (e) { /* the box stays unticked */ }
+  }
+  $("phoneedit").onchange = async () => {
+    const box = $("phoneedit"), want = box.checked;
+    box.disabled = true;
+    try {
+      const r = await api("/api/presetsadmin/phone", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: want }) });
+      if (!r.ok) { box.checked = !want; say(await detail(r, "Could not change this setting."), "bad"); }
+      else say(want ? "Phones can now edit presets (administrators on a full phone only)." : "Editing presets from the phone is off.", "good");
+    } catch (e) { box.checked = !want; say("Could not reach the panel.", "bad"); }
+    box.disabled = false;
+  };
   load();
+  loadPhone();
 })();

@@ -23,6 +23,8 @@
 <h1>Command presets</h1>
 <p class="muted">Fixed commands that the phone app can run with one tap. Only what you define here can run: the phone never sends a command, only the name of a preset. Each run stops after the time limit, shows at most 4 KB of output, and is written to the audit log. Changes apply at once (pull down on the phone to refresh).</p>
 <p id="msg" role="status"></p>
+<p><label><input type="checkbox" id="phoneedit"> Let administrators edit these presets from the phone app</label><br>
+<span class="muted">Off by default. Presets are commands that run as root, so only turn this on if you trust the phones that are paired with this server as administrators. Phones on read-only access never get it. Every change from a phone is written to the audit log with the phone.</span></p>
 <p><button id="add" class="primary">Add a preset</button> <span id="count" class="muted"></span></p>
 
 <div id="formbox" hidden>
