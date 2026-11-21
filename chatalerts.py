@@ -98,11 +98,13 @@ def enabled_channels():
 
 def _post(url, payload, headers=None, secret=""):
     """POST JSON, return (status, parsed body). The secret is removed from anything that is raised."""
+    if not url.lower().startswith(("https://", "http://")):
+        raise ChatError("Only http and https addresses are used for alerts")
     data = json.dumps(payload).encode()
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "AdminPanel", **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as r:  # nosec B310: the scheme was checked above
             body = r.read(200000)
             return r.status, _json(body)
     except urllib.error.HTTPError as e:

@@ -72,7 +72,7 @@ def _row(r):
 
 
 def get(aid):
-    r = q(f"SELECT {COLS} FROM approvals WHERE id=?", (aid,))
+    r = q(f"SELECT {COLS} FROM approvals WHERE id=?", (aid,))  # nosec B608: COLS is a fixed module constant; the id is bound
     return _row(r[0]) if r else None
 
 
@@ -113,7 +113,7 @@ def overview(request: Request, user: str = Depends(current_user)):
     now = int(time.time())
     _sweep(now)
     role, ro = _caller(request, user)
-    rows = [_row(r) for r in q(f"SELECT {COLS} FROM approvals ORDER BY id DESC LIMIT 100")]
+    rows = [_row(r) for r in q(f"SELECT {COLS} FROM approvals ORDER BY id DESC LIMIT 100")]  # nosec B608: COLS is a fixed module constant; nothing from the request is in the text
     pend = sorted([a for a in rows if a["state"] == "pending"], key=lambda a: a["created"])
     rec = [a for a in rows if a["state"] != "pending"][:KEEP_RECENT]
     return reply(request, {"pending": [view(a, user, role, ro, now) for a in pend], "recent": [view(a, user, role, ro, now) for a in rec],

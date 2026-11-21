@@ -58,7 +58,7 @@ def call(host_id, op, args=None):
         client.connect(rec["address"], port=rec.get("port", 22), username=rec["user"],
                        key_filename=str(KEY_DIR / rec["key"]), look_for_keys=False, allow_agent=False,
                        timeout=TIMEOUT, banner_timeout=TIMEOUT, auth_timeout=TIMEOUT)
-        stdin, stdout, _ = client.exec_command("adminpanel-bridge", timeout=TIMEOUT)
+        stdin, stdout, _ = client.exec_command("adminpanel-bridge", timeout=TIMEOUT)  # nosec B601: a fixed command; the request goes in as JSON on stdin
         stdin.write(json.dumps({"id": 1, "op": op, "args": args or {}}) + "\n")
         stdin.flush()
         stdin.channel.shutdown_write()

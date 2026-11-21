@@ -160,7 +160,7 @@ def run(c, argv, timeout=300):
     script = " ".join(shlex.quote(a) for a in argv)
     cmd = "echo " + base64.b64encode(script.encode()).decode() + " | base64 -d | /bin/sh"
     try:
-        _, out, err = c.client.exec_command(cmd, timeout=timeout)
+        _, out, err = c.client.exec_command(cmd, timeout=timeout)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above)
         out_t = out.read().decode("utf-8", "replace")[:20000]
         err_t = err.read().decode("utf-8", "replace")[:20000]
         code = out.channel.recv_exit_status()

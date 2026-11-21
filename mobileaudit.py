@@ -88,7 +88,7 @@ def result_of(event, d):
 def normalise(r, n):
     d = safe_detail(r["detail"])
     target = next((d[k] for k in TARGET_KEYS if isinstance(d.get(k), str) and d[k]), None)
-    h = hashlib.sha1(repr((r["ts"], r["user"], r["ip"], r["event"], sorted(r["detail"].items(), key=lambda kv: kv[0]))).encode()).hexdigest()[:12]
+    h = hashlib.sha1(repr((r["ts"], r["user"], r["ip"], r["event"], sorted(r["detail"].items(), key=lambda kv: kv[0]))).encode(), usedforsecurity=False).hexdigest()[:12]   # only a short record id, not a security hash
     via = d.get("via") if d.get("via") in ("phone", "browser") else None
     return {"id": "%s-%d" % (h, n), "t": r["t"], "actor": clean(r["user"], 80), "action": clean(r["event"], 60), "label": label(r["event"]), "target": target,
             "result": result_of(r["event"], r["detail"]), "via": via, "phone": d.get("phone") if isinstance(d.get("phone"), str) else None,

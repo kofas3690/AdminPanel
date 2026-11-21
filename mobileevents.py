@@ -313,7 +313,7 @@ def notifications(request: Request, user: str = Depends(current_user), severity:
         q("UPDATE event_dev SET last_poll=? WHERE owner=?", (int(time.time()), owner))
     elif cursor:
         where.append("e.seq < ?"); args.append(seq_of(cursor))
-    sql = ("SELECT e.seq, e.ts, e.type, e.severity, e.title, e.detail, e.tkind, e.tname, e.screen, e.params, e.muted, "
+    sql = ("SELECT e.seq, e.ts, e.type, e.severity, e.title, e.detail, e.tkind, e.tname, e.screen, e.params, e.muted, "  # nosec B608: the text is built from fixed pieces and limit is an int checked to 1..100; every value is bound
            "EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq) FROM events e"
            + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY e.seq {'ASC' if poll else 'DESC'} LIMIT {limit + 1}")
     rows = q(sql, args)           # args[0] is the owner for the read flag, the rest belong to the WHERE parts
@@ -341,7 +341,7 @@ def mark_read(body: ReadBody, request: Request, user: str = Depends(current_user
     owner = who(request, user)
     if body.all or body.up_to:
         top = None if body.all else seq_of(body.up_to)
-        q("INSERT OR IGNORE INTO event_read (owner, seq) SELECT ?, seq FROM events" + ("" if top is None else " WHERE seq <= ?"), (owner,) if top is None else (owner, top))
+        q("INSERT OR IGNORE INTO event_read (owner, seq) SELECT ?, seq FROM events" + ("" if top is None else " WHERE seq <= ?"), (owner,) if top is None else (owner, top))  # nosec B608: fixed text; every value is bound
     for i in body.ids:
         s = seq_of(i)
         if s:

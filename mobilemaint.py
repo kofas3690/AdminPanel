@@ -51,13 +51,13 @@ def _row(r):
 
 
 def get(wid):
-    r = q(f"SELECT {COLS} FROM maint WHERE id=?", (wid,))
+    r = q(f"SELECT {COLS} FROM maint WHERE id=?", (wid,))  # nosec B608: COLS is a fixed module constant; the id is bound
     return _row(r[0]) if r else None
 
 
 def active(now=None):
     now = int(now or time.time())
-    r = q(f"SELECT {COLS} FROM maint WHERE ended IS NULL AND start <= ? AND end > ? ORDER BY start DESC LIMIT 1", (now, now))
+    r = q(f"SELECT {COLS} FROM maint WHERE ended IS NULL AND start <= ? AND end > ? ORDER BY start DESC LIMIT 1", (now, now))  # nosec B608: COLS is a fixed module constant; times are bound
     return _row(r[0]) if r else None
 
 
@@ -89,7 +89,7 @@ def overview(request: Request, user: str = Depends(current_user)):
     """The window in progress, what is planned, and the last few that finished. `muting` says whether alerts are held right now."""
     require(request, user, "view")
     now = int(time.time())
-    ws = [_row(r) for r in q(f"SELECT {COLS} FROM maint ORDER BY start DESC LIMIT 200")]
+    ws = [_row(r) for r in q(f"SELECT {COLS} FROM maint ORDER BY start DESC LIMIT 200")]  # nosec B608: COLS is a fixed module constant
     act = next((w for w in ws if state_of(w, now) == "active"), None)
     up = sorted([w for w in ws if state_of(w, now) == "scheduled"], key=lambda w: w["start"])
     past = [w for w in ws if state_of(w, now) in ("done", "cancelled")][:KEEP_PAST]

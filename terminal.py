@@ -117,7 +117,7 @@ KEY_LIFETIME = 30         # seconds the key file may exist; ssh reads it within 
 
 def key_dir_base():
     """RAM-backed folder if there is one, so the key is never written to a disk."""
-    shm = "/dev/shm"
+    shm = "/dev/shm"  # nosec B108: a fixed RAM-backed folder, used so the key never reaches a disk
     return shm if os.path.isdir(shm) and os.access(shm, os.W_OK | os.X_OK) else None
 
 

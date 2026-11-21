@@ -34,12 +34,12 @@ def history(seconds, now=None):
     sel = ", ".join(f"AVG({c})" for c in COLS.values())
     with store._lock:
         rows = store._conn.execute(
-            f"SELECT (ts / ?) * ? AS t, {sel}, MAX(cpu), group_concat(err) FROM metrics WHERE ts >= ? AND ts <= ? GROUP BY t ORDER BY t",
+            f"SELECT (ts / ?) * ? AS t, {sel}, MAX(cpu), group_concat(err) FROM metrics WHERE ts >= ? AND ts <= ? GROUP BY t ORDER BY t",  # nosec B608: column names come from the fixed COLS table; every value is bound
             (bucket, bucket, since, now)).fetchall()
         agg = ", ".join(f"MIN({c}), AVG({c}), MAX({c}), COUNT({c})" for c in COLS.values())
-        s = store._conn.execute(f"SELECT COUNT(*), {agg} FROM metrics WHERE ts >= ? AND ts <= ?", (since, now)).fetchone()
+        s = store._conn.execute(f"SELECT COUNT(*), {agg} FROM metrics WHERE ts >= ? AND ts <= ?", (since, now)).fetchone()  # nosec B608: column names come from the fixed COLS table; every value is bound
         last = store._conn.execute(
-            "SELECT ts, " + ", ".join(COLS.values()) + " FROM metrics WHERE ts <= ? ORDER BY ts DESC LIMIT 1", (now,)).fetchone()
+            "SELECT ts, " + ", ".join(COLS.values()) + " FROM metrics WHERE ts <= ? ORDER BY ts DESC LIMIT 1", (now,)).fetchone()  # nosec B608: column names come from the fixed COLS table; every value is bound
         errs = store._conn.execute("SELECT COUNT(*) FROM metrics WHERE ts >= ? AND ts <= ? AND err IS NOT NULL", (since, now)).fetchone()[0]
     points = []
     for r in rows:
