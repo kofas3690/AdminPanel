@@ -78,6 +78,7 @@ assert a.get(P).json()["data"]["active"]["held"] == 2
 save("notifications_with_held", a.get("/api/mobile/v1/notifications?limit=5"))
 assert o.post(P + "/%d/end" % w["id"], headers={"Idempotency-Key": "maint-end-0001"}).status_code == 403
 E_ = {"Idempotency-Key": "maint-end-0002"}
+time.sleep(1.2)   # a window ended in the same second it began counts as cancelled, so let a second pass
 r = a.post(P + "/%d/end" % w["id"], headers=E_); assert r.status_code == 200 and r.json()["data"]["state"] == "done" and r.json()["data"]["held"] == 2, r.text
 assert a.post(P + "/%d/end" % w["id"], headers=E_).headers["idempotent-replay"] == "true"
 assert a.post(P + "/%d/end" % w["id"], headers={"Idempotency-Key": "maint-end-0003"}).status_code == 409

@@ -102,7 +102,7 @@ if ls tests/test_*.py >/dev/null 2>&1; then
         elif [ $rc -eq 77 ]; then wn "$(basename "$t") $(echo "$out" | tail -1)"
         elif echo "$out" | grep -q "ModuleNotFoundError"; then
             m="$(echo "$out" | grep -o "No module named '[^']*'" | tail -1)"
-            wn "$(basename "$t") skipped: $m (install it into the panel virtualenv: ~/.venv/bin/pip install fastapi pyotp httpx, or activate that venv first)"
+            wn "$(basename "$t") skipped: $m (install it into the panel virtualenv: ./.venv/bin/pip install <name>)"
         else bad "$(basename "$t")"; echo "$out" | tail -4 | sed 's/^/        /'; fi
     done
 else wn "no tests found in tests/"; fi

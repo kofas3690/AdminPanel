@@ -1,4 +1,6 @@
 import os, sys, tempfile, json, time, re
+if os.geteuid() != 0:
+    print('skipped: this test runs the root helper, which only trusts files owned by root. Run: sudo ./.venv/bin/python tests/test_presets_temp_v1.py'); sys.exit(77)
 d = tempfile.mkdtemp(); os.environ["ADMINPANEL_DATA"] = d
 sys.path.insert(0, os.getcwd())
 import pyotp
