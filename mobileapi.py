@@ -121,7 +121,7 @@ PROBES = {
     "audit_view": ("GET", "/api/auditlog"),
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "server_status": False}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 
@@ -135,6 +135,7 @@ def capabilities_for(role, phone):
     out["approval_decide"] = role == "admin"
     out["presets_run"] = role in ("operator", "admin")            # a read-only phone arrives as "viewer"
     out["temp_access"] = role == "admin"                          # handing out read-only access is an admin decision, from a full phone only
+    out["push_info"] = role == "admin"                            # the topic works like a password for reading alerts: admin on a full phone only
     try:
         import mobileapprovals
         pol = mobileapprovals.policy()

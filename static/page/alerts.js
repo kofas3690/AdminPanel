@@ -104,6 +104,7 @@ const csay = (id, t, bad) => { const m = $(id); m.textContent = t; m.className =
 function chatBody() {
   return {
     telegram: { enabled: $("ten").checked, chat_id: $("tc").value, token: $("tt").value || null },
+    ntfy: { enabled: $("nen").checked, server: $("ns").value, topic: $("nt").value, token: $("nk").value || null },
     whatsapp: { enabled: $("wen").checked, phone_number_id: $("wp").value, to: $("wto").value, template: $("wtp").value,
                 language: $("wl").value || "en_US", token: $("wt").value || null },
   };
@@ -114,6 +115,8 @@ function fillChat(c) {
   $("wen").checked = c.whatsapp.enabled; $("wp").value = c.whatsapp.phone_number_id; $("wto").value = c.whatsapp.to;
   $("wtp").value = c.whatsapp.template; $("wl").value = c.whatsapp.language;
   $("wt").value = ""; $("wt").placeholder = c.whatsapp.has_token ? "(saved; leave empty to keep it)" : "";
+  $("nen").checked = c.ntfy.enabled; $("ns").value = c.ntfy.server; $("nt").value = c.ntfy.topic;
+  $("nk").value = ""; $("nk").placeholder = c.ntfy.has_token ? "(saved; leave empty to keep it)" : "";
 }
 async function saveChat(msgId, okText) {
   const r = await api("/api/chatalerts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(chatBody()) });
@@ -128,6 +131,13 @@ async function testChat(channel, msgId, okText) {
 }
 $("tsave").onclick = () => saveChat("tmsg", "Telegram settings saved.");
 $("wsave").onclick = () => saveChat("wmsg", "WhatsApp settings saved.");
+$("nsave").onclick = () => saveChat("nmsg", "Push settings saved. Subscribe to this topic in the ntfy app.");
+$("ntest").onclick = () => testChat("ntfy", "nmsg", "Test message sent. It should appear in the ntfy app.");
+$("ntopic").onclick = async () => {
+  const r = await api("/api/chatalerts/ntfy/topic", { method: "POST" });
+  if (!r.ok) { csay("nmsg", await errText(r), true); return; }
+  $("nt").value = (await r.json()).topic; csay("nmsg", "New topic made. Press Save push settings, then subscribe to it in the ntfy app.");
+};
 $("ttest").onclick = () => testChat("telegram", "tmsg", "Test message sent. Check the Telegram chat.");
 $("wtest").onclick = () => testChat("whatsapp", "wmsg", "Test message sent. Check WhatsApp.");
 $("tfind").onclick = async () => {

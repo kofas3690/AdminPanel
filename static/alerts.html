@@ -88,8 +88,19 @@
 <p><button id="wsave" class="primary">Save WhatsApp settings</button> <button id="wtest">Send test message</button></p>
 <div id="wmsg" class="muted"></div>
 
+<h2>Push to the phone (ntfy)</h2>
+<p class="muted">Get alerts on your phone the moment they happen, even when the AdminPanel app is closed. Install the free <b>ntfy</b> app on the phone and subscribe to the topic below. The default server is the free ntfy.sh; you can use your own ntfy server instead. <b>Anyone who knows the topic can read your alerts</b>, so use <b>Make a topic</b> (it is random) and do not share it. Alerts hold the same text as the email.</p>
+<label class="chk"><input type="checkbox" id="nen"> Send alerts to ntfy</label>
+<div class="setgrid mailgrid">
+  <label for="ns">Server</label><input id="ns" type="text" autocomplete="off" placeholder="https://ntfy.sh">
+  <label for="nt">Topic</label><input id="nt" type="text" autocomplete="off" placeholder="press Make a topic">
+  <label for="nk">Access token (private server only)</label><input id="nk" type="password" autocomplete="new-password" placeholder="">
+</div>
+<p><button id="ntopic">Make a topic</button> <button id="nsave" class="primary">Save push settings</button> <button id="ntest">Send test message</button></p>
+<div id="nmsg" class="muted"></div>
+
 <h2>Sign-in notices</h2>
-<p class="muted">Get a message on the channels above (email, Telegram, WhatsApp) when someone signs in to this panel from an address that account has not used before, when a recovery code is used, and when sign-in is locked after too many wrong attempts. The first address an account ever uses is learned without a message. This needs at least one channel switched on.</p>
+<p class="muted">Get a message on the channels above (email, Telegram, WhatsApp, ntfy) when someone signs in to this panel from an address that account has not used before, when a recovery code is used, and when sign-in is locked after too many wrong attempts. The first address an account ever uses is learned without a message. This needs at least one channel switched on.</p>
 <label class="chk"><input type="checkbox" id="sen"> Send sign-in notices</label>
 <div class="setgrid mailgrid">
   <label for="smode">Tell me about</label><select id="smode"><option value="new">New addresses only (and recovery codes)</option><option value="all">Every sign-in</option></select>

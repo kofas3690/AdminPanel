@@ -96,6 +96,8 @@ Every endpoint that changes something needs a capability on the server, an audit
 | `POST /api/mobile/v1/presets/{id}/run` | `presets_run` | `preset_run` (or `preset_refused`) | required, `Idempotency-Key` |
 | `POST /api/mobile/v1/temporary` | `temp_access` | `phone_pair_started` (`kind: temporary`) | required, `Idempotency-Key` |
 | `POST /api/mobile/v1/temporary/{id}/revoke` | `temp_access` | `phone_revoked` (`kind: temporary`) | required, `Idempotency-Key` |
+| `GET /api/mobile/v1/push` | `push_info` | `push_view` | not needed |
+| `POST /api/mobile/v1/push/test` | `push_info` | `push_test` (or `push_test_failed`) | required, `Idempotency-Key` |
 | `POST /api/mobile/unpair` | paired phone | `phone_revoked` | not needed |
 | `POST /api/mobile/v1/notifications/read` | `notifications` | none (own read marks) | naturally repeatable |
 | `POST` / `DELETE /api/mobile/v1/notifications/devices` | `notifications` | `notify_device_registered`, `notify_device_removed` | naturally repeatable |
@@ -241,6 +243,18 @@ An admin makes a pairing QR for someone else that gives **read-only** access (vi
 | `POST /temporary/{id}/revoke` | Ends one temporary access at once (404 for permanent phones and unknown IDs). Idempotency-Key required. |
 
 An ended phone gets 401 like a revoked one. `GET /api/mobile/phones` marks such phones with `temporary` and `expires`. Audit: `phone_pair_started` and `phone_revoked` with `kind: temporary`, the phone and request ID; the pairing code and token are never logged. Unlike the web panel, this path does not ask for the account password and code again: the admin's own phone token, the app's fingerprint or screen-lock check, and the limits above protect it.
+
+## 18. Push alerts (since 6.12.0)
+Capabilities: `features.push` is true. `capabilities.push_info` is true for admins on a **full** phone only (the topic works like a password for reading alerts).
+
+The panel sends alerts to a topic on an [ntfy](https://ntfy.sh) server; the ntfy Android app shows them at once, even when the AdminPanel app is closed. The settings are made on the web Alerts page (section "Push to the phone"); the phone only reads how to subscribe and can send a test.
+
+| Call | Meaning |
+|---|---|
+| `GET /push` | `{configured, enabled, server, topic, has_token, link}`. `topic` and `link` are empty until push is set up. `link` is the ntfy app's address form (`ntfy://host/topic`, with `?secure=false` for a plain-http server). The access token is never returned. |
+| `POST /push/test` | 200 `{sent: true}`; 409 when push is not set up; 502 with the reason when the ntfy server could not be reached or refused. Idempotency-Key required. |
+
+Audit: `push_view`, `push_test`, `push_test_failed`. Alerts are sent by the same watcher as email, Telegram and WhatsApp, each channel keeping its own record of what it has announced.
 
 ## 10. Phone storage and migrations (rules for the app)
 - Tokens live only in the platform's secure storage, never in ordinary preferences, URLs, logs, notifications or exports.

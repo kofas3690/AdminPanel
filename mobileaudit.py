@@ -33,6 +33,7 @@ LABELS = dict(auditview.LABELS, **{
     "approval_request": "Approval requested", "approval_approve": "Request approved", "approval_reject": "Request rejected", "approval_cancel": "Request cancelled",
     "approval_refused": "Approval refused", "approval_policy": "Approval policy changed",
     "preset_run": "Preset run", "preset_refused": "Preset refused",
+    "push_view": "Push alerts viewed", "push_test": "Push test sent", "push_test_failed": "Push test failed",
     "phone_paired": "Phone paired", "phone_revoked": "Phone removed", "phone_pair_started": "Phone pairing started", "phone_pair_failed": "Phone pairing failed",
     "power_action": "Power action", "power_refused": "Power action refused", "net_apply": "Network change applied", "net_revert": "Network change reverted",
     "net_confirm": "Network change confirmed", "notify_prefs": "Alert settings changed", "notify_device_registered": "Phone alerts turned on",
