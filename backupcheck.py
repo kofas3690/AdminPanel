@@ -1,8 +1,8 @@
 """Is the backup healthy? Turns the backup helper's short report into alerts.
 
-Three things are worth a message: the last backup failed, backups are switched on but the last good one is older than
+Four things are worth a message: the last backup failed, backups are switched on but the last good one is older than
 the schedule allows (a day and a half for daily, eight days for weekly), and backups are switched on but none has ever
-run. Nothing is said while a backup is running. With backups off, only a failed backup you started by hand is reported (for a
+run, and copies that the "keep N" rule should still hold are gone (deleted by hand, the folder cleaned). Nothing is said while a backup is running. With backups off, only a failed backup you started by hand is reported (for a
 week, or until one succeeds), because a manual backup that failed is still a copy you thought you had. The report comes from the root helper
 (`adminpanel-backup brief`, which does not connect any share), and is kept for two minutes because the Alerts list is
 asked for often.
@@ -80,6 +80,29 @@ def jump_alert(b, last, now):
              "link": "/backup.html"}]
 
 
+def missing_alert(b):
+    """Copies the "keep N" rule should still hold are gone (deleted by hand, the backup folder cleaned or replaced). Old copies
+    are only removed when newer ones push them out, so this is never normal pruning. It clears once newer copies replace the
+    missing ones in the last N."""
+    k = b.get("kept")
+    if not isinstance(k, dict):
+        return []
+    miss, exp = k.get("missing"), k.get("expected")
+    if not (isinstance(miss, int) and isinstance(exp, int) and not isinstance(miss, bool) and 1 <= miss <= exp and exp >= 2):
+        return []
+    sev = "critical" if miss >= exp - 1 else "warning"      # all or all but one of the recent copies are gone
+    return [{"id": "backup-copies-missing", "severity": sev, "kind": "backup",
+             "title": "Some backups are missing" if miss > 1 else "A backup is missing",
+             "detail": f"{miss} of the last {exp} backups that should still be kept can no longer be found in the backup folder. "
+                       "Someone may have deleted them, or the folder was cleaned or replaced. The Backups page shows the copies that are left.",
+             "link": "/backup.html"}]
+
+
+def extra_alerts(b, last, now):
+    """What is worth saying when the last backup itself was fine."""
+    return jump_alert(b, last, now) + missing_alert(b)
+
+
 def evaluate(b, now=None):
     """Alerts for one report."""
     if not b or b.get("running"):
@@ -89,7 +112,7 @@ def evaluate(b, now=None):
     link = "/backup.html"
     if b.get("schedule") not in MAX_AGE:             # scheduled backups are off: only a recent manual failure or jump matters
         if last and last.get("ok") and now - int(last.get("t") or 0) <= MANUAL_FAIL_FOR:
-            return jump_alert(b, last, now)
+            return extra_alerts(b, last, now)
         if last and not last.get("ok") and now - int(last.get("t") or 0) <= MANUAL_FAIL_FOR:
             err = str(last.get("error") or "no reason was recorded")[:200]
             return [{"id": "backup-failed", "severity": "critical", "kind": "backup", "title": "The last backup failed",
@@ -110,7 +133,7 @@ def evaluate(b, now=None):
                      "title": f"No backup for {ago(age)}",
                      "detail": f"Backups are set to run {b['schedule']}, but the last good one is {ago(age)} old. Check that the machine is on at the scheduled hour ({int(b.get('hour', 0)):02d}:00) and that the backup destination is available.",
                      "link": link}]
-        return jump_alert(b, last, now)
+        return extra_alerts(b, last, now)
     ct = b.get("config_t")
     if ct and now - ct > limit:
         return [{"id": "backup-never", "severity": "warning", "kind": "backup", "title": "Backups are on but none has run",

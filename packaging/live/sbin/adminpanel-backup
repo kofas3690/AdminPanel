@@ -275,8 +275,27 @@ def recent_sizes():
     return out[-12:]
 
 
+def kept_check(c):
+    """Are the copies the "keep N" rule should still hold really there? Looks at the last N successful runs recorded for this
+    destination and counts how many of those files are gone (deleted by hand, the folder cleaned, a disk swapped). Old copies are
+    only ever removed when a newer one makes them the (N+1)th, so a missing recent copy always has another cause. None when it
+    cannot say: a destination that is not connected (it never connects one), or fewer than two recorded copies."""
+    try:
+        if not use_dest(c):
+            return None
+    except SystemExit:
+        return None
+    ok = [h for h in read_history() if h.get("ok") and h.get("dest") == c["dest"] and NAME_RE.fullmatch(str(h.get("name", "")))]
+    want = ok[-max(1, int(c["keep"])):]
+    if len(want) < 2:
+        return None
+    gone = [h for h in want if not os.path.isfile(os.path.join(DEST, h["name"]))]
+    return {"keep": int(c["keep"]), "expected": len(want), "missing": len(gone), "newest_missing_t": max((int(h.get("t") or 0) for h in gone), default=0)}
+
+
 def cmd_brief():
-    """The few facts the Alerts page needs to judge whether backups are healthy. Cheap: it never connects a share or lists copies."""
+    """The few facts the Alerts page needs to judge whether backups are healthy. Cheap: it never connects a share and only checks
+    that a handful of recorded copies still exist."""
     fd, busy = running()
     if fd is not None:
         os.close(fd)
@@ -286,7 +305,7 @@ def cmd_brief():
     except OSError:
         ct = None
     print(json.dumps({"schedule": c["schedule"], "hour": c["hour"], "last": last(), "running": busy,
-                      "config_t": ct, "now": int(time.time()), "sizes": recent_sizes()}))
+                      "config_t": ct, "now": int(time.time()), "sizes": recent_sizes(), "kept": kept_check(c)}))
 
 
 def cmd_sizes():
