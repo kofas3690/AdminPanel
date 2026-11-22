@@ -4,7 +4,7 @@ Both lists are read only. Successful logins come from the system's own login rec
 /var/log/wtmp); failed SSH attempts come from the journal. Failed attempts are grouped by source address,
 so a password-guessing run shows up as one line with a count instead of hundreds of lines.
 """
-import json, re, shutil, subprocess, time
+import json, re, shutil, subprocess
 from datetime import datetime
 import psutil
 from fastapi import APIRouter, Depends, HTTPException

@@ -1,4 +1,4 @@
-import asyncio, base64, errno, grp, os, posixpath, pwd, re, secrets, shlex, stat, threading, time
+import asyncio, base64, errno, grp, posixpath, pwd, re, secrets, shlex, stat, threading, time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote

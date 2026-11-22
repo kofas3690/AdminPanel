@@ -4,7 +4,7 @@ volume that nothing uses. Removing a volume deletes its data for good, so the pa
 Docker access is the same as root, so everything goes through a root helper that allows only those two things, only for a
 volume name Docker itself lists, and never forces a removal.
 """
-import json, re, subprocess
+import json, subprocess
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from auth import current_user

@@ -1,5 +1,4 @@
 import getpass, json, sys
-from pathlib import Path
 from argon2 import PasswordHasher
 
 from paths import USERS_FILE as USERS

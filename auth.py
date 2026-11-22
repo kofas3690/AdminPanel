@@ -1,5 +1,4 @@
 import hmac, json, os, re, secrets, threading, time
-from pathlib import Path
 import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError

@@ -3,7 +3,7 @@
 A root helper reads /etc/shadow (it never prints a hash) and applies changes with `chage`. It handles ordinary login
 accounts only (user ids from 1000), never root or system accounts.
 """
-import json, re, subprocess
+import json, subprocess
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field

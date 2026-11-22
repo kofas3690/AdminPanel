@@ -4,7 +4,7 @@ image nothing uses, and prune dangling (untagged) images to free disk space.
 Docker access is the same as root, so everything goes through a root helper that allows only those things, only for an
 image id Docker itself lists, and never forces a removal.
 """
-import json, re, subprocess
+import json, subprocess
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from auth import current_user

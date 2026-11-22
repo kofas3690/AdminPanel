@@ -1,5 +1,4 @@
 import json, syslog, time
-from pathlib import Path
 
 from paths import AUDIT_FILE as AUDIT
 

@@ -4,7 +4,6 @@ Everything goes through a root helper that writes one fixed configuration file; 
 If the unattended-upgrades package is not installed the page says so and points to the Packages page.
 """
 import json, subprocess
-from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from auth import current_user

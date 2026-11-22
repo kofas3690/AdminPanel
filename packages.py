@@ -5,7 +5,7 @@ change would add or take away, so the person sees the consequences before confir
 by `adminpanel-apt install|remove NAME`, which re-checks the name and refuses removals that would take out
 something the machine needs. The job, its log and its progress are the ones the Software updates page already uses.
 """
-import re, subprocess, threading
+import re, subprocess
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from typing import Literal

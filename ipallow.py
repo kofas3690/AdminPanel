@@ -8,7 +8,7 @@ administrator. The panel refuses to save a list that does not include the addres
 Stored in data/ipallow.json (mode 600). To switch it off from the server: sudo adminpanel-setup ipallow off."""
 import ipaddress, json, os, time
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import Field
 from audit import audit
 from auth import current_user
 from paths import DATA

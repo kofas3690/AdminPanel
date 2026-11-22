@@ -4,7 +4,7 @@ them with `chage`.
 
 It never prints a password hash (only whether the password is locked) and it only touches ordinary login accounts:
 user ids from 1000 up, never root and never system accounts. The values are numbers and one date, checked here."""
-import datetime, json, os, re, subprocess, sys
+import datetime, json, re, subprocess, sys
 
 SHADOW = "/etc/shadow"
 PASSWD = "/etc/passwd"

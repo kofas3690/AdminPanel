@@ -4,7 +4,7 @@ Read only. A root helper measures each item directly inside the chosen folder (m
 never follows symlinks and stays on one filesystem), because ordinary accounts cannot read most system folders.
 Click a folder on the page to look inside it.
 """
-import json, os, re, subprocess
+import json, re, subprocess
 from fastapi import APIRouter, Depends, HTTPException
 from auth import current_user
 import fsusage

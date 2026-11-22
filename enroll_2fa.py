@@ -1,5 +1,4 @@
 import json, sys
-from pathlib import Path
 import pyotp, qrcode
 
 from paths import USERS_FILE as USERS

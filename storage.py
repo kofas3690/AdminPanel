@@ -1,4 +1,4 @@
-import json, os, subprocess
+import json, subprocess
 import psutil
 import fsusage
 from fastapi import APIRouter, Depends

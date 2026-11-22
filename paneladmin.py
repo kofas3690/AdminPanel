@@ -3,7 +3,7 @@
 Everything here changes users.json (the panel's own administrators), which the panel account can already
 write, so no root helper is involved. Changes that matter ask again for the signed-in person's password and
 a current two-step code, and share the "step-up" lock-out with the recovery-code page."""
-import re, secrets, threading, time
+import threading, time
 import pyotp, qrcode
 from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, HTTPException, Request
