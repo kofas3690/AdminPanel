@@ -108,9 +108,11 @@ if ls tests/test_*.py >/dev/null 2>&1; then
 else wn "no tests found in tests/"; fi
 
 section "Security scan"
-if have bandit; then
-    n="$(bandit -q -r . -x ./tests,./dist,./static -ll -f txt 2>/dev/null | grep -c '^>> Issue')"
-    if [ "$n" = 0 ]; then ok "bandit: no medium or high findings"; else bad "bandit reports $n new medium/high finding(s): run  bandit -r . -x ./tests,./dist,./static -ll  and read them. Fix the code, or if it is truly safe add  # nosec BXXX: reason  on that line"; fi
+BANDIT=""
+if "$PY" -m bandit --version >/dev/null 2>&1; then BANDIT="$PY -m bandit"; elif have bandit; then BANDIT="bandit"; fi      # in the panel's virtualenv, or on the PATH
+if [ -n "$BANDIT" ]; then
+    n="$($BANDIT -q -r . -x ./tests,./dist,./static,./.venv -ll -f txt 2>/dev/null | grep -c '^>> Issue')"
+    if [ "$n" = 0 ]; then ok "bandit: no medium or high findings"; else bad "bandit reports $n new medium/high finding(s): run  $BANDIT -r . -x ./tests,./dist,./static,./.venv -ll  and read them. Fix the code, or if it is truly safe add  # nosec BXXX: reason  on that line"; fi
 else wn "bandit is not installed (pip install bandit), so no security scan was run"; fi
 
 if [ "$BUILD" = 1 ]; then
