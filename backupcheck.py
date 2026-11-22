@@ -77,7 +77,7 @@ def jump_alert(b, last, now):
     return [{"id": "backup-grew", "severity": "warning", "kind": "backup", "title": "The newest backup is much bigger than usual",
              "detail": f"It is {mb(g['newest'])}, about {g['ratio']:g} times the usual {mb(g['typical'])}. Something large may have been added to a saved folder. "
                        "On the Backups page, \"What makes a backup big\" shows where; leave out what you do not need.",
-             "link": "/backup.html"}]
+             "link": "/backups.html"}]
 
 
 def missing_alert(b):
@@ -95,7 +95,7 @@ def missing_alert(b):
              "title": "Some backups are missing" if miss > 1 else "A backup is missing",
              "detail": f"{miss} of the last {exp} backups that should still be kept can no longer be found in the backup folder. "
                        "Someone may have deleted them, or the folder was cleaned or replaced. The Backups page shows the copies that are left.",
-             "link": "/backup.html"}]
+             "link": "/backups.html"}]
 
 
 def extra_alerts(b, last, now):
@@ -109,7 +109,7 @@ def evaluate(b, now=None):
         return []
     now = now or time.time()
     last = b.get("last") if isinstance(b.get("last"), dict) else None
-    link = "/backup.html"
+    link = "/backups.html"
     if b.get("schedule") not in MAX_AGE:             # scheduled backups are off: only a recent manual failure or jump matters
         if last and last.get("ok") and now - int(last.get("t") or 0) <= MANUAL_FAIL_FOR:
             return extra_alerts(b, last, now)

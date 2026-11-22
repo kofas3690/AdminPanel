@@ -11,7 +11,7 @@ def brief(expected, missing, schedule="daily", last_ok=True, **kw):
 def ev(b): return B.evaluate(b, T0 + 3600)
 # one of the last seven is gone: a warning, in plain words
 a = ev(brief(7, 1))
-assert [x["id"] for x in a] == ["backup-copies-missing"] and a[0]["severity"] == "warning" and a[0]["title"] == "A backup is missing" and a[0]["link"] == "/backup.html"
+assert [x["id"] for x in a] == ["backup-copies-missing"] and a[0]["severity"] == "warning" and a[0]["title"] == "A backup is missing" and a[0]["link"] == "/backups.html"
 assert "1 of the last 7" in a[0]["detail"]
 # several gone: plural; all but one or all gone: critical
 assert ev(brief(7, 3))[0]["title"] == "Some backups are missing" and ev(brief(7, 3))[0]["severity"] == "warning"

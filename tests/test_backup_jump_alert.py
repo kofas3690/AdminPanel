@@ -12,7 +12,7 @@ def brief(h, schedule="daily", last_ok=True, **kw):
 def ev(b): return B.evaluate(b, ((b.get('last') or {'t': T0})['t']) + 3600)       # an hour after the latest run, so "overdue" never fires
 # the case from the test server
 a = ev(brief(hist(105, 108, 110, 601)))
-assert [x["id"] for x in a] == ["backup-grew"] and a[0]["severity"] == "warning" and a[0]["kind"] == "backup" and a[0]["link"] == "/backup.html"
+assert [x["id"] for x in a] == ["backup-grew"] and a[0]["severity"] == "warning" and a[0]["kind"] == "backup" and a[0]["link"] == "/backups.html"
 assert "601 MB" in a[0]["detail"] and "5.6 times" in a[0]["detail"] and "108 MB" in a[0]["detail"] and "What makes a backup big" in a[0]["detail"]
 # the same with scheduled backups off (a manual run)
 assert [x["id"] for x in ev(brief(hist(105, 108, 110, 601), schedule="off"))] == ["backup-grew"]
