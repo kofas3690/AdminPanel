@@ -293,3 +293,15 @@ Capabilities: `features.freespace` is true. Any phone that may view can read it.
 | `GET /freespace` | `{disk, ideas, removable_error}`. `disk` is `{total, free, used, percent}` for the root file system. `ideas` lists what could give space back, the ones that are `available` first and the biggest first. Each has `id` (`apt_cache`, `unused_packages`, `journal` or `grow_root`), `title`, `bytes`, `available`, `detail`, `where` (the web page to use) and, for `unused_packages`, `examples` (at most 8 package names). `removable_error` is a short reason when apt could not say what is unused, otherwise `null`. |
 
 The answer is kept for 30 seconds on the server because the root helper asks apt. A helper that fails answers 400, 500 or 504 with a reason in the usual error envelope.
+
+## 22. Browsing and restoring backups from the phone (since 6.31.0)
+Capabilities: `capabilities.restore` and `features.restore`. Restoring reads what is inside the backups, so it is **off by default**. An administrator turns it on in the web panel (Backups, "Let administrators browse and restore copies from the phone app"). Only an administrator on a full phone gets it, and an unreadable switch means off. Nothing here can put a file back over a live file: a restore copies files into a protected restored folder that only root can open, and the phone cannot download them. Putting a file back is done on the server's console (see the Backups page).
+
+| Call | Meaning |
+|---|---|
+| `GET /backups/{name}/files?q=` | `{name, total, matched, truncated, files}`. `name` is the copy's file name (`adminpanel-backup-YYYYMMDD-HHMMSS.tar.gz`, 404 for anything else). `q` is an optional plain-text filter (200 characters). `files` has at most 1000 entries `{name, size, kind}` (`kind` is `f`, `d`, `l` or `o`). Reading a big copy can take a while |
+| `POST /backups/{name}/restore` | Body `{paths}`: up to 50 paths inside the copy, or an empty list for the whole copy. Needs an Idempotency-Key. 200 `{folder, restored, skipped}`; 400 with the helper's reason (nothing matched, no room, already restored, three restored folders already exist); 409 when another restore is running |
+| `GET /restores` | `{restores: [{name, files, size, t}], where}`, at most 10 |
+| `POST /restores/{folder}/delete` | Deletes one restored folder. Needs an Idempotency-Key. 200 `{deleted}` |
+
+The root helper checks every name and path again (no `..`, no links out of the folder, set-uid bits removed, free space checked first). A restore runs inside the request and can take minutes on a big copy: if the connection drops, look at `GET /restores` before trying again. Audit: `backup_restore` and `backup_restore_delete` (each with phone and request ID), and `backup_phone_restore` when the switch is changed in the web panel.

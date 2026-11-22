@@ -211,3 +211,20 @@ async function loadRestores() {
     ac.append(b); tr.append(ac); tb.append(tr);
   }
 }
+
+async function loadPhoneSwitch() {
+  try {
+    const r = await api("/api/backup/phone");
+    if (r.ok) $("phonerestore").checked = !!(await r.json()).enabled;
+  } catch (e) { /* the box stays unticked */ }
+}
+$("phonerestore").onchange = async () => {
+  const box = $("phonerestore"), want = box.checked;
+  box.disabled = true;
+  try {
+    const r = await send("PUT", "/api/backup/phone", { enabled: want });
+    if (!r.ok) { box.checked = !want; $("err").textContent = await errText(r); }
+  } catch (e) { box.checked = !want; $("err").textContent = "Could not reach the panel."; }
+  box.disabled = false;
+};
+loadPhoneSwitch();

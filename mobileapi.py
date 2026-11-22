@@ -121,7 +121,7 @@ PROBES = {
     "audit_view": ("GET", "/api/auditlog"),
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "restore": True, "server_status": False}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 
@@ -139,6 +139,11 @@ def capabilities_for(role, phone):
         out["presets_edit"] = role == "admin" and presetsphone.enabled()     # admin on a full phone, and only when switched on in the web panel
     except Exception:
         out["presets_edit"] = False
+    try:
+        import backupphone
+        out["restore"] = role == "admin" and backupphone.enabled()         # admin on a full phone, and only when switched on in the web panel
+    except Exception:
+        out["restore"] = False
     out["temp_access"] = role == "admin"                          # handing out read-only access is an admin decision, from a full phone only
     out["push_info"] = role == "admin"                            # the topic works like a password for reading alerts: admin on a full phone only
     try:
