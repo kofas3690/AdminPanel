@@ -305,3 +305,12 @@ Capabilities: `capabilities.restore` and `features.restore`. Restoring reads wha
 | `POST /restores/{folder}/delete` | Deletes one restored folder. Needs an Idempotency-Key. 200 `{deleted}` |
 
 The root helper checks every name and path again (no `..`, no links out of the folder, set-uid bits removed, free space checked first). A restore runs inside the request and can take minutes on a big copy: if the connection drops, look at `GET /restores` before trying again. Audit: `backup_restore` and `backup_restore_delete` (each with phone and request ID), and `backup_phone_restore` when the switch is changed in the web panel.
+
+## 23. Checking a backup copy from the phone (since 6.34.0)
+`features.backup_check`. The right is the one for starting a backup (`capabilities.backup_run`: operators and administrators on a full phone). A check reads one copy right through to see that it can still be restored; nothing is extracted and nothing is sent to the phone.
+
+| Call | Meaning |
+|---|---|
+| `POST /backups/{name}/check` | Needs an Idempotency-Key. 200 `{name, ok, entries, checked_t}` for a good copy, or `{name, ok: false, error, checked_t}` for a damaged one (a damaged copy is an answer, not an error). 404 no such copy (or a name that is not a backup copy), 409 another check is running or the destination is not connected. A big copy can take minutes |
+
+Every copy in `GET /backups/copies`, `GET /backups/copies/{name}`, and the `last`, `last_success` and history entries now carries `checked`: `{t, ok}` from the latest check (the daily scheduled check of the panel, the web page's Check button or this call), or `null` when it was never checked. A damaged copy also raises the alert `backup-copy-damaged` (event type `backup_damaged`, since 6.33.0). Audit: `backup_check`, with the phone and request ID.

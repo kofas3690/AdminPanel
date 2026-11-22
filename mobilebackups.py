@@ -8,7 +8,7 @@ progress while one runs) into a few safe answers. Rules:
   * the answers never contain credentials, share passwords or what is inside a copy (copies are root-only and the
     panel cannot read them); host paths are replaced by a short label
   * every start and cancel is written to the audit log with the phone and the request ID"""
-import json, re, time
+import json, re, threading, time
 from fastapi import Depends, HTTPException, Path, Query, Request
 import backup, backupcheck
 from audit import audit
@@ -18,6 +18,7 @@ from mobileapi import router, reply, require, idempotent
 NAME_RE = re.compile(backup.NAME)
 START_GRACE = 20                 # seconds a just-accepted run may take to grab the helper's lock
 MAX_SOURCES = 20
+_check_lock = threading.Lock()   # one copy check at a time (a check reads the whole copy)
 _pending = {"t": 0.0}            # when the last start was accepted (so "starting" is a real state, not a blank)
 
 
@@ -48,15 +49,23 @@ def _entry(e, now, names=()):
     return {"t": t, "age_seconds": max(0, now - t), "ok": bool(e.get("ok")), "cancelled": bool(e.get("cancelled")),
             "name": _txt(e.get("name"), 80), "size": _int(e.get("size")), "started": _int(e.get("started")), "seconds": _int(e.get("seconds")),
             "error": _txt(e.get("error")), "warning": _txt(e.get("warning")), "pruned": _int(e.get("pruned")),
-            "destination": dest_label(e.get("dest")) if e.get("dest") else None, "available": e.get("name") in names if e.get("name") else False}
+            "destination": dest_label(e.get("dest")) if e.get("dest") else None, "available": e.get("name") in names if e.get("name") else False,
+            "checked": names.get(e.get("name")) if isinstance(names, dict) and e.get("name") else None}
 
 
 def _copies(st):
     out = []
     for a in st.get("archives") or []:
         if isinstance(a, dict) and NAME_RE.fullmatch(str(a.get("name", ""))):
-            out.append({"name": a["name"], "size": _int(a.get("size")) or 0, "t": _int(a.get("t")) or 0})
+            ct, ok = _int(a.get("checked_t")), a.get("checked_ok")
+            out.append({"name": a["name"], "size": _int(a.get("size")) or 0, "t": _int(a.get("t")) or 0,
+                        "checked": {"t": ct, "ok": ok} if ct and isinstance(ok, bool) else None})
     return sorted(out, key=lambda c: c["t"], reverse=True)
+
+
+def _checks(copies):
+    """{copy name: {t, ok} or None}: lets _entry say whether a copy was checked, and when ("in" still tells whether it exists)."""
+    return {c["name"]: c["checked"] for c in copies}
 
 
 def _starting(st, now):
@@ -105,7 +114,7 @@ def snapshot(st, hist, now=None):
     cfg = st.get("config") if isinstance(st.get("config"), dict) else {}
     last = st.get("last") if isinstance(st.get("last"), dict) else None
     copies = _copies(st)
-    names = {c["name"] for c in copies}
+    names = _checks(copies)
     running = bool(st.get("running"))
     starting = _starting(st, now)
     state = "running" if running else "starting" if starting else "idle"
@@ -172,7 +181,7 @@ def history(request: Request, user: str = Depends(current_user), limit: int = Qu
     now = int(time.time())
     st, hist = _status(), _hist()
     copies = _copies(st)
-    names = {c["name"] for c in copies}
+    names = _checks(copies)
     seen = {h.get("name") for h in hist if h.get("name")}
     rows = [_entry(h, now, names) for h in hist]
     rows += [_entry({"t": c["t"], "ok": True, "name": c["name"], "size": c["size"]}, now, names) for c in copies if c["name"] not in seen]
@@ -205,13 +214,48 @@ def copy_detail(name: str = Path(...), request: Request = None, user: str = Depe
     run = next((h for h in reversed(hist) if h.get("name") == name), None)
     return reply(request, {**c, "age_seconds": max(0, now - c["t"]), "position": pos + 1, "of": len(cs),
                            "removed_by_next_run": bool(keep and pos == len(cs) - 1 and len(cs) >= keep),
-                           "run": _entry(run, now, {name}) if run else None,
+                           "run": _entry(run, now, {name: c["checked"]}) if run else None,
                            "destination": dest_label((st.get("config") or {}).get("dest"))})
 
 
 def _who(request):
     ph = getattr(request.state, "phone", None)
     return {"via": "phone" if ph else "browser", "phone": ph["id"] if ph else None, "request_id": request.state.request_id}
+
+
+@router.post("/backups/{name}/check")
+def check_copy(request: Request, name: str = Path(max_length=64), user: str = Depends(current_user)):
+    """Reads one copy right through to see that it can still be restored (nothing is extracted or sent back). Same right as starting
+    a backup. Needs an Idempotency-Key. 200 {name, ok, entries | error, checked_t}: a damaged copy is an answer (ok false), not an
+    error. 404 no such copy, 409 another check is running or the destination is not connected. Can take minutes on a big copy."""
+    require(request, user, "backup_run")
+    if not NAME_RE.fullmatch(name):
+        raise HTTPException(404, "No such backup.")
+
+    def make():
+        if not _check_lock.acquire(blocking=False):
+            raise HTTPException(409, "Another check is running. Try again in a moment.")
+        try:
+            r = backup.run("verify", name, timeout=3700)
+        finally:
+            _check_lock.release()
+        err = (r.stderr or r.stdout or "").strip()
+        if r.returncode == 0:
+            try:
+                entries = _int(json.loads(r.stdout).get("entries")) or 0
+            except ValueError:
+                raise HTTPException(502, "The backup helper returned something unexpected.")
+            audit(user, request.client.host, "backup_check", target=name, ok=True, **_who(request))
+            return 200, {"name": name, "ok": True, "entries": entries, "checked_t": int(time.time())}
+        if "damaged" in err:
+            audit(user, request.client.host, "backup_check", target=name, ok=False, **_who(request))
+            return 200, {"name": name, "ok": False, "error": err[:200], "checked_t": int(time.time())}
+        if "no such backup" in err:
+            raise HTTPException(404, "No such backup.")
+        if "not connected" in err:
+            raise HTTPException(409, "The backup destination is not connected.")
+        raise HTTPException(502, (err or "The backup helper failed")[:200])
+    return idempotent(request, user, "backup_check:" + name, {}, make)
 
 
 @router.post("/backups/run")

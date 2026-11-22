@@ -34,7 +34,7 @@ LABELS = dict(auditview.LABELS, **{
     "approval_refused": "Approval refused", "approval_policy": "Approval policy changed",
     "preset_run": "Preset run", "preset_refused": "Preset refused", "presets_save": "Command presets changed", "presets_save_refused": "Command presets change refused",
     "presets_phone_edit": "Preset editing on the phone switched", "backup_phone_restore": "Restoring from the phone switched",
-    "backup_restore": "Backup restored", "backup_restore_delete": "Restored folder deleted",
+    "backup_restore": "Backup restored", "backup_restore_delete": "Restored folder deleted", "backup_check": "Backup copy checked",
     "freespace_apt_clean": "Package cache cleaned", "freespace_autoremove": "Unused packages removed", "freespace_grow_root": "Root volume grown",
     "push_view": "Push alerts viewed", "push_test": "Push test sent", "push_test_failed": "Push test failed",
     "phone_paired": "Phone paired", "phone_revoked": "Phone removed", "phone_pair_started": "Phone pairing started", "phone_pair_failed": "Phone pairing failed",
@@ -45,7 +45,7 @@ LABELS = dict(auditview.LABELS, **{
 # What the timeline includes from the audit log (everything else is available in the audit screen but would drown a chronology).
 TIMELINE_AUDIT = {"service_action", "unit_action", "apt_started", "reboot_schedule", "reboot_schedule_cancel", "backup_start", "backup_cancel", "power_action",
                   "power_refused", "net_apply", "net_revert", "net_confirm", "login_failed", "phone_paired", "phone_revoked", "role_denied", "service_denied",
-                  "preset_run", "preset_refused", "presets_save", "presets_phone_edit", "backup_phone_restore", "backup_restore", "backup_restore_delete", "approval_request", "approval_approve", "approval_reject", "approval_refused", "panel_admin_added", "panel_admin_removed", "panel_role_changed", "terminal_open"}
+                  "preset_run", "preset_refused", "presets_save", "presets_phone_edit", "backup_phone_restore", "backup_restore", "backup_restore_delete", "backup_check", "approval_request", "approval_approve", "approval_reject", "approval_refused", "panel_admin_added", "panel_admin_removed", "panel_role_changed", "terminal_open"}
 
 _cache = {"key": None, "rows": [], "capped": False}
 
