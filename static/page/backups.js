@@ -48,7 +48,9 @@ function drawCopies(d) {
   if (!list.length) { const tr = el("tr"), td = el("td", "No copies yet.", "muted"); td.colSpan = 4; tr.append(td); tb.append(tr); }
   for (const a of list) {
     const tr = el("tr");
-    tr.append(el("td", when(a.t)), el("td", fmtBytes(a.size)), el("td", a.name));
+    const nm = el("td", a.name);
+    if (a.checked_t) nm.append(el("div", (a.checked_ok ? "Checked fine " : "DAMAGED when checked ") + when(a.checked_t), a.checked_ok ? "muted" : "pill bad"));
+    tr.append(el("td", when(a.t)), el("td", fmtBytes(a.size)), nm);
     const td = el("td"), v = el("button", "Check"), x = el("button", "Delete");
     v.onclick = async () => {
       v.disabled = true; v.textContent = "Checking…"; $("err").textContent = "";

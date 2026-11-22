@@ -1,8 +1,8 @@
 """Is the backup healthy? Turns the backup helper's short report into alerts.
 
-Four things are worth a message: the last backup failed, backups are switched on but the last good one is older than
+Five things are worth a message: the last backup failed, backups are switched on but the last good one is older than
 the schedule allows (a day and a half for daily, eight days for weekly), and backups are switched on but none has ever
-run, and copies that the "keep N" rule should still hold are gone (deleted by hand, the folder cleaned). Nothing is said while a backup is running. With backups off, only a failed backup you started by hand is reported (for a
+run, copies that the "keep N" rule should still hold are gone (deleted by hand, the folder cleaned), and a check found a copy damaged (checks are run one copy a day by the scheduled run, and by the Check button). Nothing is said while a backup is running. With backups off, only a failed backup you started by hand is reported (for a
 week, or until one succeeds), because a manual backup that failed is still a copy you thought you had. The report comes from the root helper
 (`adminpanel-backup brief`, which does not connect any share), and is kept for two minutes because the Alerts list is
 asked for often.
@@ -98,15 +98,41 @@ def missing_alert(b):
              "link": "/backups.html"}]
 
 
+def damaged_alert(b):
+    """A check (the daily scheduled one, or the Check button) could not read a copy that is in the backup folder. A damaged copy
+    cannot be restored, so this is critical. It clears when the copy is deleted, pushed out by newer ones, or checked again
+    and found fine."""
+    v = b.get("verify")
+    if not isinstance(v, dict):
+        return []
+    bad, copies = v.get("bad"), v.get("copies")
+    if not (isinstance(bad, int) and isinstance(copies, int) and not isinstance(bad, bool) and not isinstance(copies, bool)
+            and 1 <= bad <= copies):
+        return []
+    t = v.get("bad_t")
+    when = ""
+    if isinstance(t, int) and not isinstance(t, bool) and t > 0 and isinstance(b.get("now"), int) and b["now"] >= t:
+        when = f" (checked {ago(b['now'] - t)} ago)"
+    return [{"id": "backup-copy-damaged", "severity": "critical", "kind": "backup",
+             "title": "Some backup copies are damaged" if bad > 1 else "A backup copy is damaged",
+             "detail": f"A check could not read {bad} of the {copies} copies in the backup folder{when}. A damaged copy cannot be restored. "
+                       "Make a new backup now, then press Check on the Backups page to test the others, and delete the damaged one.",
+             "link": "/backups.html"}]
+
+
 def extra_alerts(b, last, now):
     """What is worth saying when the last backup itself was fine."""
     return jump_alert(b, last, now) + missing_alert(b)
 
 
 def evaluate(b, now=None):
-    """Alerts for one report."""
+    """Alerts for one report: the backup's own state, and any copy a check found damaged."""
     if not b or b.get("running"):
         return []
+    return evaluate_state(b, now) + damaged_alert(b)
+
+
+def evaluate_state(b, now=None):
     now = now or time.time()
     last = b.get("last") if isinstance(b.get("last"), dict) else None
     link = "/backups.html"

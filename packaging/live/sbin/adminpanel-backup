@@ -23,6 +23,8 @@ LOCK = STATE + "/backup.lock"
 HIST = STATE + "/backup-history.json"          # the last results, newest last (added in 6.7.0 for the phone app)
 RUNNING = STATE + "/backup-running.json"      # when the current run began; only believed while the lock is held
 MAX_HIST = 30
+VERIFY = STATE + "/backup-verify.json"      # what the last check of each copy found (added in 6.33.0)
+VERIFY_EVERY = 20 * 3600                    # the scheduled run checks one copy at most this often
 PARTIAL_RE = re.compile(r"adminpanel-backup-\d{8}-\d{6}\.tar\.gz\.partial")
 UNITS = ("adminpanel-backup.service", "adminpanel-backup-check.service")   # the two ways a run is started by systemd
 RESTORE = STATE + "/restore"
@@ -293,6 +295,86 @@ def kept_check(c):
     return {"keep": int(c["keep"]), "expected": len(want), "missing": len(gone), "newest_missing_t": max((int(h.get("t") or 0) for h in gone), default=0)}
 
 
+def read_verify():
+    """{copy name: {"t", "ok", "error"}} for the copies that were checked; anything odd in the file is ignored."""
+    try:
+        with open(VERIFY) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    if isinstance(d, dict):
+        for n, v in d.items():
+            if isinstance(n, str) and NAME_RE.fullmatch(n) and isinstance(v, dict) and isinstance(v.get("ok"), bool) \
+                    and isinstance(v.get("t"), int) and not isinstance(v.get("t"), bool):
+                out[n] = {"t": v["t"], "ok": v["ok"], "error": str(v.get("error") or "")[:150]}
+    return out
+
+
+def verify_note(name, ok, error=""):
+    d = read_verify()
+    d[name] = {"t": int(time.time()), "ok": ok, "error": error[:150]}
+    for n in sorted(d, key=lambda k: d[k]["t"])[:-MAX_HIST]:          # the file never grows past the newest MAX_HIST results
+        del d[n]
+    write_json(VERIFY, d)
+
+
+def verify_status(c):
+    """What the checks found, for the copies that are in the backup folder now. None when the folder cannot be looked at
+    (it never connects a destination)."""
+    try:
+        if not use_dest(c):
+            return None
+    except SystemExit:
+        return None
+    names = [a["name"] for a in archives()]
+    v = read_verify()
+    seen = [v[n] for n in names if n in v]
+    return {"copies": len(names), "checked": len(seen), "bad": sum(1 for x in seen if not x["ok"]),
+            "last_t": max((x["t"] for x in seen), default=0),
+            "bad_t": max((x["t"] for x in seen if not x["ok"]), default=0)}
+
+
+def verify_one(c):
+    """Scheduled check: reads one copy through (tar -tz, nothing is written or extracted) and records the result. A copy that was
+    never checked goes first (newest first), then the one checked longest ago, so every kept copy is tested in turn. At most one
+    check per VERIFY_EVERY, never while a backup runs, and never on a destination that is not already connected."""
+    try:
+        if not use_dest(c):
+            return
+    except SystemExit:
+        return
+    fd, busy = running()
+    if busy:
+        return
+    os.close(fd)
+    names = [a["name"] for a in archives()]
+    if not names:
+        return
+    v = read_verify()
+    if v and time.time() - max(x["t"] for x in v.values()) < VERIFY_EVERY:
+        return
+    fresh = [n for n in names if n not in v]
+    name = fresh[-1] if fresh else min(names, key=lambda n: v[n]["t"])
+    p = os.path.join(DEST, name)
+    err = ""
+    for attempt in (1, 2):                                   # a second try, so one network hiccup is not called damage
+        try:
+            r = subprocess.run([TAR, "-tzf", p], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=ENV,
+                               stdin=subprocess.DEVNULL, timeout=3600)
+        except subprocess.TimeoutExpired:
+            return                                           # too slow to say anything: no result is recorded
+        if not os.path.isfile(p):
+            return                                           # pruned or deleted while it was read
+        if r.returncode == 0:
+            verify_note(name, True)
+            return
+        err = (r.stderr or "").strip()[:150]
+        if attempt == 1:
+            time.sleep(5)
+    verify_note(name, False, err or "tar could not read the archive")
+
+
 def cmd_brief():
     """The few facts the Alerts page needs to judge whether backups are healthy. Cheap: it never connects a share and only checks
     that a handful of recorded copies still exist."""
@@ -305,7 +387,7 @@ def cmd_brief():
     except OSError:
         ct = None
     print(json.dumps({"schedule": c["schedule"], "hour": c["hour"], "last": last(), "running": busy,
-                      "config_t": ct, "now": int(time.time()), "sizes": recent_sizes(), "kept": kept_check(c)}))
+                      "config_t": ct, "now": int(time.time()), "sizes": recent_sizes(), "kept": kept_check(c), "verify": verify_status(c)}))
 
 
 def cmd_sizes():
@@ -335,6 +417,15 @@ def cmd_sizes():
     print(json.dumps({"folders": rows[:40], "totals": totals, "total": sum(totals.values()), "left_out_bytes": left_out}))
 
 
+def with_checks(arch):
+    v = read_verify()
+    for a in arch:
+        if a["name"] in v:
+            a["checked_t"] = v[a["name"]]["t"]
+            a["checked_ok"] = v[a["name"]]["ok"]
+    return arch
+
+
 def cmd_status():
     fd, busy = running()
     if fd is not None:
@@ -351,7 +442,7 @@ def cmd_status():
     prog = None
     if busy:
         prog = {"since": read_running().get("since"), "partial_bytes": partial_bytes() if ready else None}
-    print(json.dumps({"config": c, "skip_names": list(SKIP_NAMES), "archives": archives() if ready else [], "free": free, "total": total,
+    print(json.dumps({"config": c, "skip_names": list(SKIP_NAMES), "archives": with_checks(archives()) if ready else [], "free": free, "total": total,
                       "last": last(), "running": busy, "progress": prog, "dest_path": DEST, "dest_ready": ready, "targets": targets()}))
 
 
@@ -491,8 +582,10 @@ def cmd_run_scheduled():
     if use_dest(c, connect=True):
         a = archives()
         if a and time.time() - a[-1]["t"] < INTERVAL[c["schedule"]]:
+            verify_one(c)
             return
     make_backup()
+    verify_one(c)
 
 
 def cmd_start():
@@ -566,7 +659,9 @@ def cmd_verify(name):
     r = subprocess.run([TAR, "-tzf", p], capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL,
                        timeout=3600)
     if r.returncode != 0:
+        verify_note(os.path.basename(p), False, (r.stderr or "").strip())
         die("this archive is damaged: " + (r.stderr or "").strip()[:150])
+    verify_note(os.path.basename(p), True)
     print(json.dumps({"ok": True, "entries": len(r.stdout.splitlines())}))
 
 
