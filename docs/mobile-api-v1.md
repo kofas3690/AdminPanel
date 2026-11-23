@@ -314,3 +314,12 @@ The root helper checks every name and path again (no `..`, no links out of the f
 | `POST /backups/{name}/check` | Needs an Idempotency-Key. 200 `{name, ok, entries, checked_t}` for a good copy, or `{name, ok: false, error, checked_t}` for a damaged one (a damaged copy is an answer, not an error). 404 no such copy (or a name that is not a backup copy), 409 another check is running or the destination is not connected. A big copy can take minutes |
 
 Every copy in `GET /backups/copies`, `GET /backups/copies/{name}`, and the `last`, `last_success` and history entries now carries `checked`: `{t, ok}` from the latest check (the daily scheduled check of the panel, the web page's Check button or this call), or `null` when it was never checked. A damaged copy also raises the alert `backup-copy-damaged` (event type `backup_damaged`, since 6.33.0). Audit: `backup_check`, with the phone and request ID.
+
+## 24. Deleting a backup copy from the phone (since 6.35.0)
+Capabilities: `capabilities.backup_delete` and `features.backup_delete`. A deleted copy is gone for good, so the right is **off by default**. An administrator turns it on in the web panel (Backups, "Let administrators delete backup copies from the phone app"), separately from the restore switch. Only an administrator on a full phone gets it, and an unreadable switch means off.
+
+| Call | Meaning |
+|---|---|
+| `POST /backups/{name}/delete` | Body `{name}`: the copy's name again, so a stray call can never delete by accident (400 when it differs from the one in the path). Needs an Idempotency-Key. 200 `{deleted, remaining}`. 404 no such copy (or a name that is not a backup copy). 409 when it is the only copy (make a new backup first), a backup or a check is running, or the destination is not connected |
+
+The panel refuses to delete the last remaining copy from the phone; the web page and the server's console are still free to. Deleting a damaged copy clears the "backup copy is damaged" alert once no damaged copy is left. Audit: `backup_delete` (with phone and request ID), and `backup_phone_delete` when the switch is changed in the web panel.

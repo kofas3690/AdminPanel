@@ -229,4 +229,20 @@ $("phonerestore").onchange = async () => {
   } catch (e) { box.checked = !want; $("err").textContent = "Could not reach the panel."; }
   box.disabled = false;
 };
+async function loadDeleteSwitch() {
+  try {
+    const r = await api("/api/backup/phone/delete");
+    if (r.ok) $("phonedelete").checked = !!(await r.json()).enabled;
+  } catch (e) { /* the box stays unticked */ }
+}
+$("phonedelete").onchange = async () => {
+  const box = $("phonedelete"), want = box.checked;
+  box.disabled = true;
+  try {
+    const r = await send("PUT", "/api/backup/phone/delete", { enabled: want });
+    if (!r.ok) { box.checked = !want; $("err").textContent = await errText(r); }
+  } catch (e) { box.checked = !want; $("err").textContent = "Could not reach the panel."; }
+  box.disabled = false;
+};
 loadPhoneSwitch();
+loadDeleteSwitch();

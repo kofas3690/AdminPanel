@@ -7,9 +7,11 @@ progress while one runs) into a few safe answers. Rules:
   * only one backup can run: a second request while one is running or just starting is 409, never a second job
   * the answers never contain credentials, share passwords or what is inside a copy (copies are root-only and the
     panel cannot read them); host paths are replaced by a short label
-  * every start and cancel is written to the audit log with the phone and the request ID"""
+  * every start and cancel is written to the audit log with the phone and the request ID
+  * since 6.35.0 an administrator on a full phone can delete one copy (never the last one), only when switched on in the web panel"""
 import json, re, threading, time
 from fastapi import Depends, HTTPException, Path, Query, Request
+from pydantic import BaseModel, Field
 import backup, backupcheck
 from audit import audit
 from auth import current_user
@@ -256,6 +258,44 @@ def check_copy(request: Request, name: str = Path(max_length=64), user: str = De
             raise HTTPException(409, "The backup destination is not connected.")
         raise HTTPException(502, (err or "The backup helper failed")[:200])
     return idempotent(request, user, "backup_check:" + name, {}, make)
+
+
+class DeleteBody(BaseModel):
+    name: str = Field(max_length=64)       # must repeat the copy's name: a stray call can never delete by accident
+
+
+@router.post("/backups/{name}/delete")
+def delete_copy(body: DeleteBody, request: Request, name: str = Path(max_length=64), user: str = Depends(current_user)):
+    """Deletes one backup copy for good (6.35.0). Needs the capability `backup_delete` (an administrator on a full phone, and only
+    after an administrator switched it on in the web panel), an Idempotency-Key, and the copy's name repeated in the body.
+    404 no such copy, 400 name mismatch, 409 when it is the only copy, a backup or a check is running, or the destination is not
+    connected. 200 {deleted, remaining}."""
+    require(request, user, "backup_delete")
+    if not NAME_RE.fullmatch(name):
+        raise HTTPException(404, "No such backup.")
+    if body.name != name:
+        raise HTTPException(400, "The name in the body must match the copy.")
+
+    def make():
+        st = _status()
+        if st.get("running") or _starting(st, time.time()):
+            raise HTTPException(409, "A backup is running. Wait for it to finish.")
+        if _check_lock.locked():
+            raise HTTPException(409, "A copy is being checked. Try again in a moment.")
+        if not st.get("dest_ready"):
+            raise HTTPException(409, "The backup destination is not connected.")
+        cs = _copies(st)
+        if name not in {c["name"] for c in cs}:
+            raise HTTPException(404, "No such backup.")
+        if len(cs) <= 1:
+            raise HTTPException(409, "This is the only backup copy, so it cannot be deleted from the phone. Make a new backup first.")
+        r = backup.run("delete", name)
+        audit(user, request.client.host, "backup_delete", target=name, ok=(r.returncode == 0), **_who(request))
+        if r.returncode != 0 and "no such backup" in ((r.stderr or "") + (r.stdout or "")):
+            raise HTTPException(404, "No such backup.")
+        backup.must(r)
+        return 200, {"deleted": name, "remaining": len(cs) - 1}
+    return idempotent(request, user, "backup_delete:" + name, {"name": body.name}, make)
 
 
 @router.post("/backups/run")

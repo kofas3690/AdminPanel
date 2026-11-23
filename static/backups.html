@@ -65,6 +65,8 @@ It can take a minute on a big folder.</p>
 <h2>Phone</h2>
 <p><label><input type="checkbox" id="phonerestore"> Let administrators browse and restore copies from the phone app</label><br>
 <span class="muted">Off by default. A restore only copies files into a protected restored folder on this server, never over live files, and the phone cannot download them. It still reads what is inside your backups, so turn it on only if you trust the phones paired as administrators. Phones on read-only access never get it. Every restore from a phone is written to the audit log with the phone.</span></p>
+<p><label><input type="checkbox" id="phonedelete"> Let administrators delete backup copies from the phone app</label><br>
+<span class="muted">Off by default. A deleted copy is gone for good. The phone asks for confirmation, refuses to delete the only copy and refuses while a backup is running. Every deletion from a phone is written to the audit log with the phone.</span></p>
 
 <h2>Settings</h2>
 <form id="form">
