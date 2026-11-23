@@ -291,7 +291,7 @@ def kept_check(c):
     want = ok[-max(1, int(c["keep"])):]
     if len(want) < 2:
         return None
-    gone = [h for h in want if not os.path.isfile(os.path.join(DEST, h["name"]))]
+    gone = [h for h in want if not h.get("removed") and not os.path.isfile(os.path.join(DEST, h["name"]))]
     return {"keep": int(c["keep"]), "expected": len(want), "missing": len(gone), "newest_missing_t": max((int(h.get("t") or 0) for h in gone), default=0)}
 
 
@@ -667,6 +667,16 @@ def cmd_verify(name):
 
 def cmd_delete(name):
     os.unlink(known(name))
+    # Remember that it went on purpose (web page or phone): "a backup is missing" is for copies that vanished by themselves.
+    try:
+        h = read_history()
+        if any(x.get("name") == name for x in h):
+            for x in h:
+                if x.get("name") == name:
+                    x["removed"] = True
+            write_json(HIST, h)
+    except OSError:
+        pass
     print("deleted")
 
 

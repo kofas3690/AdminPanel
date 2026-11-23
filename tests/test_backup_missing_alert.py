@@ -58,5 +58,15 @@ os.remove(D + "/" + nm(1)); k3 = run_brief(h); assert k3["missing"] == 1, k3    
 # copies recorded for another destination, cancelled and failed runs, and odd names do not count
 mixed = rows(6, dest="somewhere") + [{"t": 300, "ok": False, "error": "x"}, {"t": 301, "ok": True, "name": "../etc/passwd", "dest": "local"}, {"t": 302, "ok": True, "name": nm(12), "dest": "local"}]
 assert run_brief(mixed) is None                                    # only one usable record: not enough to judge
+# a copy deleted on purpose (web page or phone) is not "missing"; one that vanished by itself still is
+for i in range(1, 13): open(D + "/" + nm(i), "w").write("x")
+json.dump(rows(12), open(hp, "w"))
+def kept_now(): return json.loads(subprocess.run([sys.executable, H, "brief"], capture_output=True, text=True).stdout)["kept"]
+r = subprocess.run([sys.executable, H, "delete", nm(12)], capture_output=True, text=True)
+assert r.returncode == 0 and not os.path.exists(D + "/" + nm(12)), r.stderr
+k4 = kept_now(); assert k4 and k4["missing"] == 0, k4
+assert [x for x in json.load(open(hp)) if x.get("name") == nm(12)][0]["removed"] is True
+os.remove(D + "/" + nm(11)); k5 = kept_now(); assert k5["missing"] == 1, k5
+r = subprocess.run([sys.executable, H, "delete", "adminpanel-backup-20990101-020000.tar.gz"], capture_output=True, text=True); assert r.returncode != 0   # still refuses an unknown name
 shutil.rmtree(T)
 print("backup missing alert ok")
