@@ -421,6 +421,20 @@ def firewall_view(port, subnet, panel_port):
         return None
 
 
+def vpnonly_view(net):
+    """Is the panel's port open to the VPN only (6.42.0)? None when the firewall cannot be read."""
+    try:
+        r = fw.run("vpnonly-status", str(net))
+        if r.returncode != 0:
+            return None
+        s = json.loads(r.stdout)
+        return {"on": bool(s.get("vpn_rule")) and not s.get("outside"), "pending": bool(s.get("pending")),
+                "outside": [str(x)[:200] for x in (s.get("outside") or [])][:20], "port": s.get("port"),
+                "closed_by_default": bool(s.get("closed_by_default"))}
+    except Exception:
+        return None
+
+
 def forwarding_on():
     try:
         return Path(f"/proc/sys/net/ipv4/conf/{EASY_IFACE}/forwarding").read_text().strip() == "1"
@@ -483,7 +497,8 @@ def easy_view(request, user, panel_port=None):
                rules_ok=rules_view(it) if it.get("isolate") else None,
                relay=bool(it.get("relay")), forwarding=forwarding_on() if it.get("relay") else None,
                # the sign-in address list is an administrator-only setting, so only they learn about it here
-               signin=signin_view(net) if my_role(user) == "admin" else None)
+               signin=signin_view(net) if my_role(user) == "admin" else None,
+               vpn_only=vpnonly_view(net))
     if role == "member":
         hub = it.get("peers", [{}])[0] if it.get("peers") else {}
         hv = views[0] if views else {"online": False, "handshake_ago": None}
@@ -860,6 +875,57 @@ def easy_disable(body: EasyDisable, request: Request, user: str = Depends(curren
     if body.panel_port:
         result["panel"] = fw_delete(body.panel_port, "tcp", str(ai.network))
     return {"ok": True, "firewall": result, **pend}
+
+
+class EasyVpnOnly(Step):
+    on: bool
+
+
+def _vpn_here(request, need_via=True):
+    """The Quick VPN's network, refusing unless it is running (and, when asked, unless this request came through it)."""
+    d = net_state()
+    it = d["state"].get("wireguard", {}).get(EASY_IFACE)
+    if it is None:
+        raise HTTPException(400, "Quick VPN is off on this server.")
+    net = ipaddress.ip_interface(it["addresses"][0]).network
+    if need_via:
+        try:
+            via = ipaddress.ip_address(request.client.host) in net
+        except ValueError:
+            via = False
+        if not via:
+            raise HTTPException(400, f"Open this page through the VPN first (from a device on the VPN, at this server's address in {net}). "
+                                     "That proves you can still reach the panel once it is open to the VPN only.")
+    return net
+
+
+@router.post("/vpn/easy/vpnonly")
+def easy_vpnonly(body: EasyVpnOnly, request: Request, user: str = Depends(current_user)):
+    """Open the panel's port to the VPN only, or to everyone again. Closing it is undone after 2 minutes unless this
+    browser, through the VPN, says to keep it; reopening is immediate."""
+    step_up(request, user, body)            # who may reach the panel at all: prove it is really you
+    with _easy_lock:
+        net = _vpn_here(request, need_via=body.on)
+        r = fw.run("vpnonly-on", str(net)) if body.on else fw.run("vpnonly-off")
+        ok = r.returncode == 0
+        audit(user, request.client.host, "vpn_only_on" if body.on else "vpn_only_off", network=str(net), ok=ok,
+              removed=len(json.loads(r.stdout).get("removed") or []) if ok and body.on else None)
+        if not ok:
+            raise HTTPException(400, (r.stderr or r.stdout).strip()[:500] or "The firewall could not be changed.")
+        out = json.loads(r.stdout)
+    return {"ok": True, **out, "waiting": bool(body.on and out.get("changed"))}      # not "pending": that word means a network change to keep
+
+
+@router.post("/vpn/easy/vpnonly/keep")
+def easy_vpnonly_keep(request: Request, user: str = Depends(current_user)):
+    """Keep the VPN-only change. Only a request through the VPN may keep it: that is the proof the panel can still be reached."""
+    with _easy_lock:
+        net = _vpn_here(request)
+        r = fw.run("vpnonly-keep", str(net))
+        audit(user, request.client.host, "vpn_only_keep", network=str(net), ok=(r.returncode == 0))
+        if r.returncode != 0:
+            raise HTTPException(400, (r.stderr or r.stdout).strip()[:500] or "Could not keep the change.")
+    return {"ok": True, **json.loads(r.stdout)}
 
 
 @router.post("/vpn/easy/protect")

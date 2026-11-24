@@ -368,6 +368,7 @@ class Fake:
     def reset(self):
         self.wg, self.pending, self.calls, self.fail_apply, self.n = {}, False, [], None, 0
         self.fwrules, self.fwactive, self.local = [], True, []
+        self.vo_pending = False
         self.live = {}                     # public key -> latest handshake (seconds ago)
 
     def pubs(self):
@@ -421,6 +422,29 @@ class Fake:
             return ok("Status: active\n" if self.fwactive else "Status: inactive\n")
         if args[0] == "added":
             return ok("\n".join(self.fwrules) + "\n")
+        if args[0].startswith("vpnonly-"):                 # 6.42.0: the helper's own logic is tested in test_vpn_only.py
+            net = args[1] if len(args) > 1 else None
+            outside = [r for r in self.fwrules if " 8443" in r and (net is None or f"from {net} " not in r)]
+            vpn = any(net and f"from {net} " in r and " 8443 " in r + " " for r in self.fwrules)
+            if args[0] == "vpnonly-status":
+                return ok(json.dumps({"port": 8443, "pending": self.vo_pending, "outside": outside, "vpn_rule": vpn, "closed_by_default": True}))
+            if args[0] == "vpnonly-on":
+                self.vo_pending = True
+                for r in outside:
+                    self.fwrules.remove(r)
+                if not vpn:
+                    self.fwrules.append(f"ufw allow from {net} to any port 8443 proto tcp")
+                return ok(json.dumps({"changed": True, "removed": outside, "port": 8443, "seconds": 120}))
+            if args[0] == "vpnonly-keep":
+                if not self.vo_pending:
+                    return subprocess.CompletedProcess(args, 2, "", "Nothing is waiting to be kept: the change was already undone.")
+                self.vo_pending = False
+                return ok(json.dumps({"kept": True, "closed": 1}))
+            if args[0] == "vpnonly-off":
+                self.vo_pending = False
+                if "ufw allow 8443/tcp" not in self.fwrules:
+                    self.fwrules.append("ufw allow 8443/tcp")
+                return ok(json.dumps({"open": True, "port": 8443}))
         port, proto = args[1], args[2]
         rule = f"ufw allow from {args[3]} to any port {port} proto {proto}" if len(args) > 3 else f"ufw allow {port}/{proto}"
         if args[0] == "allow":
@@ -808,6 +832,42 @@ check(F.wg["adminvpn"]["addresses"] == ["10.77.0.1/24"], "and its network is not
 post(A, "/disable"); keep()
 check(list(F.wg) == ["other"], "turning off removes only the quick VPN")
 
+# ---------------------------------------------------------------- 6.42.0: the panel reachable only through the VPN
+F.reset(); F.fwrules = ["ufw allow 22/tcp", "ufw allow 8443/tcp"]
+posts(A, "/enable", panel_port=8443); keep()
+st = A.get(BASE).json()
+check(st["vpn_only"] == {"on": False, "pending": False, "outside": ["ufw allow 8443/tcp"], "port": 8443, "closed_by_default": True}, f"open to everyone: {st['vpn_only']}")
+V = cli("10.77.0.2"); login(V, "boss", "Boss!pass123")
+check(V.get(BASE).json()["via_vpn"] is True, "this browser comes through the VPN")
+r = posts(A, "/vpnonly", on=True)
+check(r.status_code == 400 and "through the VPN first" in r.json()["detail"] and "ufw allow 8443/tcp" in F.fwrules, "closing it from outside the VPN is refused (you could not check you still get in)")
+check(post(V, "/vpnonly", on=True).status_code == 422, "closing it needs the password and code")
+r = V.post(BASE + "/vpnonly", json={"on": True, "password": "wrong", "code": "123456"})
+check(r.status_code == 401 and "ufw allow 8443/tcp" in F.fwrules, "a wrong password changes nothing")
+check(O.post(BASE + "/vpnonly", json={"on": True, **S}).status_code == 403, "an operator cannot change it")
+import roles
+check(roles.decide("admin", "POST", BASE + "/vpnonly", phone=True) is not None and roles.decide("admin", "POST", BASE + "/vpnonly/keep", phone=True) is not None,
+      "a phone cannot change it")
+r = posts(V, "/vpnonly", on=True); j = r.json()
+check(r.status_code == 200 and j["waiting"] is True and j["removed"] == ["ufw allow 8443/tcp"] and "pending" not in j, f"closed, waiting to be kept: {j}")
+check("ufw allow 8443/tcp" not in F.fwrules and "ufw allow from 10.77.0.0/24 to any port 8443 proto tcp" in F.fwrules and "ufw allow 22/tcp" in F.fwrules,
+      f"only the VPN's rule is left, and SSH: {F.fwrules}")
+check(A.get(BASE).json()["vpn_only"]["pending"] is True, "the status says it is waiting")
+r = A.post(BASE + "/vpnonly/keep")
+check(r.status_code == 400 and "through the VPN first" in r.json()["detail"] and F.vo_pending, "only a browser on the VPN can keep it")
+r = V.post(BASE + "/vpnonly/keep")
+check(r.status_code == 200 and r.json()["kept"] is True and r.json()["closed"] == 1 and not F.vo_pending, f"kept through the VPN: {r.text}")
+check(V.post(BASE + "/vpnonly/keep").status_code == 400, "nothing left to keep")
+st = A.get(BASE).json()
+check(st["vpn_only"]["on"] is True and st["vpn_only"]["outside"] == [], "the status says VPN only")
+check(post(V, "/disable", panel_port=8443).status_code == 400 and "adminvpn" in F.wg, "turning the VPN off through the VPN is still refused (that is what keeps you from locking yourself out)")
+r = posts(A, "/vpnonly", on=False)
+check(r.status_code == 200 and "ufw allow 8443/tcp" in F.fwrules and "waiting" in r.json() and r.json()["waiting"] is False, "opening it again needs no VPN, and is at once")
+audit = open(os.path.join(d, "audit.log")).read()
+check('"vpn_only_on"' in audit and '"vpn_only_keep"' in audit and '"vpn_only_off"' in audit, "every step is in the audit log")
+post(A, "/disable", panel_port=8443); keep()
+check(F.wg == {}, "with the panel open again, the VPN can be turned off")
+
 # ---------------------------------------------------------------- the page
 html = (ROOT / "static/vpn.html").read_text()
 js = (ROOT / "static/page/vpneasy.js").read_text()
@@ -826,6 +886,9 @@ check("/vpn/easy/server" in js and "/vpn/easy/join" in js and "renderMember" in 
 check('rel: "noopener noreferrer"' in js, "links to a server's panel open without access to this page")
 check('accept: ".conf,text/plain"' in js and "readAsText" in js and "f.size > 4000" in js and "Choose a .conf file" in js, "the join form can read a .conf file")
 check("or the downloaded WireGuard config" in html, "the add-server window says the config works for joining too")
+check("panelAccess(d)" in js and js.count("...panelAccess(d)") == 2 and "/vpn/easy/vpnonly/keep" in js and "adminpanel-setup vpnonly off" in js,
+      "the hub and a joined server both show Panel access, keep the change themselves and say how to undo it from the console")
+check("r.waiting" in js and "if (!d.via_vpn) { go.disabled = true" in js, "the page waits for its own keep, and only offers the switch through the VPN")
 ch = js[js.index("async function change("):]
 check("await reachable()" in ch and ch.index("await reachable()") < ch.index('method: "POST"') and "Nothing was changed" in js and "ctl.abort()" in js,
       "every change first checks the panel can be reached, and says nothing was changed when it cannot")

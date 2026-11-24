@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-import ipaddress, re, subprocess, sys
+import ipaddress, json, os, re, shlex, subprocess, sys, time
 
 UFW = "/usr/sbin/ufw"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
@@ -7,6 +7,14 @@ SSH_LINE = re.compile(r"(^|[\s/])22(/tcp|\s|$)|OpenSSH|\bssh\b")
 BLOCK_COMMENT = "adminpanel block"
 BLOCK_LINE = re.compile(r"^ufw (?:insert \d+ |prepend )?deny from (\S+)(?: to any)? comment ['\"]?" + BLOCK_COMMENT + r"['\"]?$")
 MAX_BLOCKS = 200
+# "Only through the VPN" (6.42.0): the panel's port open to the VPN's network and nothing else
+PORT_FILE = "/var/lib/adminpanel/port"
+UNDO_FILE = "/var/lib/adminpanel/vpnonly-undo.json"
+UNDO_UNIT = "adminpanel-vpnonly-undo"
+UNDO_SECONDS = 120
+SELF = "/usr/local/sbin/adminpanel-ufw"
+SYSTEMCTL, SYSTEMD_RUN, SS = "/usr/bin/systemctl", "/usr/bin/systemd-run", "/usr/bin/ss"
+COMMENT_TAIL = re.compile(r"\s+comment\s+(['\"]).*\1$")
 
 
 def die(msg):
@@ -104,6 +112,175 @@ def current_blocks():
     return out
 
 
+def run(*args):
+    try:
+        return subprocess.run(list(args), capture_output=True, text=True, env=ENV, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(args, 1, "", str(e))
+
+
+def panel_port():
+    """The panel's own port, as adminpanel-setup recorded it (never taken from the caller)."""
+    try:
+        p = int(open(PORT_FILE, encoding="ascii").read().strip())
+    except (OSError, ValueError):
+        p = 8443
+    if not 1 <= p <= 65535 or p == 22:
+        die("the panel's port is not valid")
+    return p
+
+
+def vpn_net(text):
+    try:
+        net = ipaddress.ip_network(text, strict=True)
+    except ValueError:
+        die("invalid VPN network")
+    if net.version != 4 or net.prefixlen != 24 or not net.is_private:
+        die("the VPN network must be a private /24")
+    return net
+
+
+def port_rules(port):
+    """Rules from 'ufw show added' that let something reach PORT over TCP: [(line, source or None)]."""
+    out = []
+    for line in ufw("show", "added").stdout.splitlines():
+        line = line.strip()
+        bare = COMMENT_TAIL.sub("", line)
+        if re.fullmatch(rf"ufw (?:allow|limit) (?:in )?{port}(?:/tcp)?", bare):
+            out.append((line, None))
+            continue
+        m = re.fullmatch(rf"ufw (?:allow|limit) (?:in )?(?:proto tcp )?from (\S+) to any port {port}(?: proto tcp)?", bare)
+        if m:
+            out.append((line, m.group(1)))
+    return out
+
+
+def inside(source, net):
+    try:
+        return source is not None and ipaddress.ip_network(source, strict=False).subnet_of(net)
+    except (ValueError, TypeError):
+        return False
+
+
+def outside_rules(port, net):
+    return [line for line, src in port_rules(port) if not inside(src, net)]
+
+
+def load_undo():
+    try:
+        with open(UNDO_FILE, encoding="utf-8") as f:
+            u = json.load(f)
+        return u if isinstance(u, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def save_undo(u):
+    fd = os.open(UNDO_FILE + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(u, f)
+    os.replace(UNDO_FILE + ".tmp", UNDO_FILE)
+
+
+def stop_timer():
+    run(SYSTEMCTL, "stop", UNDO_UNIT + ".timer")
+    run(SYSTEMCTL, "reset-failed", UNDO_UNIT + ".timer", UNDO_UNIT + ".service")
+
+
+def ufw_line(line, delete=False):
+    """Run a line from 'ufw show added' again, or delete what it added."""
+    args = shlex.split(COMMENT_TAIL.sub("", line) if delete else line)[1:]
+    return ufw("delete", *args) if delete else ufw(*args)
+
+
+def closed_by_default():
+    return re.search(r"^Default:\s*(deny|reject) \(incoming\)", ufw("status", "verbose").stdout, re.M) is not None
+
+
+def vpnonly_status(net):
+    port = panel_port()
+    rules = port_rules(port)
+    print(json.dumps({"port": port, "pending": load_undo() is not None,
+                      "outside": [l for l, s in rules if not inside(s, net)], "vpn_rule": any(inside(s, net) for _, s in rules),
+                      "closed_by_default": closed_by_default()}))
+
+
+def vpnonly_on(net):
+    port = panel_port()
+    if not re.search(r"^Status:\s*active", ufw("status").stdout, re.M):
+        die("The firewall (ufw) is off, so closing the panel's port would change nothing. Turn the firewall on first.")
+    if not closed_by_default():
+        die("The firewall lets everything in by default (ufw default incoming is allow), so closing the panel's port would change "
+            "nothing. Run: sudo ufw default deny incoming")
+    if load_undo() is not None:
+        die("A change to the panel's access is already waiting to be kept or undone.")
+    have_vpn = any(inside(s, net) for _, s in port_rules(port))
+    outside = outside_rules(port, net)
+    if have_vpn and not outside:
+        print(json.dumps({"changed": False, "removed": [], "port": port}))
+        return
+    add = f"ufw allow proto tcp from {net} to any port {port}"
+    # the undo is set up before anything changes: if this server cannot be reached afterwards, it reopens by itself
+    save_undo({"port": port, "net": str(net), "removed": outside, "t": int(time.time())})
+    stop_timer()
+    r = run(SYSTEMD_RUN, "--quiet", f"--unit={UNDO_UNIT}", f"--on-active={UNDO_SECONDS}s", "--timer-property=AccuracySec=1s", SELF, "vpnonly-undo")
+    if r.returncode != 0:
+        os.unlink(UNDO_FILE)
+        die("could not set up the automatic undo, so nothing was changed: " + (r.stderr or r.stdout).strip()[:300])
+    if not have_vpn and ufw_line(add).returncode != 0:
+        undo()
+        die("could not add the VPN's rule for the panel, so nothing was changed")
+    for line in outside:
+        if ufw_line(line, delete=True).returncode != 0:
+            undo()
+            die("could not remove the rule '" + line + "', so everything was put back")
+    print(json.dumps({"changed": True, "removed": outside, "port": port, "seconds": UNDO_SECONDS}))
+
+
+def undo():
+    """Put back the rules the last change removed (the automatic undo, or a failed change)."""
+    u = load_undo()
+    if u is None:
+        return []
+    stop_timer()
+    back = []
+    have = {l for l, _ in port_rules(int(u.get("port") or panel_port()))}
+    for line in u.get("removed") or []:
+        if isinstance(line, str) and line.startswith("ufw ") and line not in have:
+            if ufw_line(line).returncode == 0:
+                back.append(line)
+    try:
+        os.unlink(UNDO_FILE)
+    except OSError:
+        pass
+    return back
+
+
+def vpnonly_keep(net):
+    if load_undo() is None:
+        die("Nothing is waiting to be kept: the change was already undone.")
+    stop_timer()
+    os.unlink(UNDO_FILE)
+    port = panel_port()
+    # connections opened before the port closed stay open (the firewall lets established connections through): end them
+    r = run(SS, "-K", "-H", "-tn", "state", "established", f"( sport = :{port} and not dst {net} )")
+    closed = len([l for l in r.stdout.splitlines() if l.strip()]) if r.returncode == 0 else 0
+    print(json.dumps({"kept": True, "closed": closed}))
+
+
+def vpnonly_off():
+    """Open the panel's port to everyone again (also the way back from the console: adminpanel-setup vpnonly off)."""
+    if load_undo() is not None:
+        stop_timer()
+        os.unlink(UNDO_FILE)
+    port = panel_port()
+    if not any(s is None for _, s in port_rules(port)):
+        r = ufw("allow", f"{port}/tcp")
+        if r.returncode != 0:
+            die((r.stderr or r.stdout).strip() or "ufw failed")
+    print(json.dumps({"open": True, "port": port}))
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -154,6 +331,21 @@ def main():
         if r.returncode != 0:
             die((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "ufw failed")
         print("ok")
+        return
+    if cmd == "vpnonly-status" and len(rest) == 1:
+        vpnonly_status(vpn_net(rest[0]))
+        return
+    if cmd == "vpnonly-on" and len(rest) == 1:
+        vpnonly_on(vpn_net(rest[0]))
+        return
+    if cmd == "vpnonly-keep" and len(rest) == 1:
+        vpnonly_keep(vpn_net(rest[0]))
+        return
+    if cmd == "vpnonly-undo" and not rest:
+        print(json.dumps({"restored": undo()}))
+        return
+    if cmd == "vpnonly-off" and not rest:
+        vpnonly_off()
         return
     die("unknown or malformed command")
 

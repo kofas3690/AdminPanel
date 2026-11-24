@@ -14,6 +14,7 @@
 #   sudo adminpanel-setup remove-host NAME         remove a machine from the list
 #   sudo adminpanel-setup list-hosts               show the listed machines
 #   sudo adminpanel-setup ipallow [show|off]       show, or switch off, the list of addresses allowed to reach the panel
+#   sudo adminpanel-setup vpnonly [show|off]       show, or undo, "only through the VPN" (opens the panel's port to everyone again)
 set -euo pipefail
 # `su` without the dash keeps a PATH that lacks /usr/sbin, where nginx and other system programs live.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -412,6 +413,15 @@ if not rows: print('no machines listed')
 for hid, name, addr, port in rows: print(f'{hid}  {name:<20} {addr}:{port}')"
 }
 
+step_vpnonly() {
+    case "${1:-show}" in
+        off) /usr/local/sbin/adminpanel-ufw vpnonly-off >/dev/null || die "could not open the panel's port"
+             echo "The panel's port $(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT") is open to everyone again (ufw). Open it in your cloud provider's firewall too if you closed it there." ;;
+        show) ufw status | grep -E "^($(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT"))(/tcp)?[[:space:]]" || echo "No firewall rule mentions the panel's port." ;;
+        *) die "usage: adminpanel-setup vpnonly [show|off]" ;;
+    esac
+}
+
 step_ipallow() {
     local f="$APP/data/ipallow.json"
     case "${1:-show}" in
@@ -451,5 +461,6 @@ case "$cmd" in
     remove-host)    step_remove_host "$@" ;;
     list-hosts)     step_list_hosts ;;
     ipallow)        step_ipallow "$@" ;;
-    *)          sed -n '2,17p' "$0"; exit 2 ;;
+    vpnonly)        step_vpnonly "$@" ;;
+    *)          sed -n '2,18p' "$0"; exit 2 ;;
 esac

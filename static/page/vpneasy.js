@@ -222,6 +222,7 @@
       out.push(warn("\"Where people may sign in from\" (Accounts, Panel access) is on and does not include " + d.subnet +
         ", so this panel will refuse devices that come through the VPN. Add " + d.subnet + " to that list."));
     }
+    out.push(...panelAccess(d));
     const leave = btn("Leave the VPN", turnOff, "danger");
     if (d.via_vpn) { leave.disabled = true; leave.title = "You are connected through the VPN right now"; }
     out.push(muted("Devices and other servers are added on the server that runs the VPN."), h("div", { class: "row" }, leave));
@@ -266,6 +267,7 @@
         btn("Repair", protect)));
     }
     out.push(cloudNote(d.port));
+    out.push(...panelAccess(d));
 
     const table = (list, kind) => {
       const head = h("tr", {}, ...[kind === "server" ? "Server" : "Device", "Status", ""].map((t) => h("th", { text: t })));
@@ -298,6 +300,69 @@
     const off = btn("Turn off the VPN", turnOff, "danger");
     if (d.via_vpn) { off.disabled = true; off.title = "You are connected through the VPN right now"; }
     out.push(h("div", { class: "row" }, off));
+    return out;
+  }
+
+  // "Only through the VPN" (6.42.0): who can reach this panel's port at all
+  async function keepVpnOnly() {
+    for (let i = 0; i < 8; i++) {
+      try {
+        const r = await api("/api/network/vpn/easy/vpnonly/keep", { method: "POST" });
+        if (r.ok) return ["", await r.json()];
+        if (r.status === 400) return [await errText(r), null];
+      } catch (e) { /* try again: the change itself never touches the VPN's own rule */ }
+      await new Promise((res) => setTimeout(res, 3000));
+    }
+    return ["The panel could not be reached to keep the change, so the port reopens by itself within two minutes.", null];
+  }
+  function panelAccess(d) {
+    const v = d.vpn_only;
+    const out = [h("h3", { text: "Panel access" })];
+    if (!v) { out.push(muted("The firewall could not be read, so who can reach this panel is not known.")); return out; }
+    const port = v.port || PANEL_PORT;
+    const [pw, code] = stepFields();
+    if (v.pending) {
+      out.push(warn("A change to who can reach this panel is waiting to be kept. If nobody keeps it from a device on the VPN, port " + port + " reopens by itself within two minutes."));
+      return out;
+    }
+    if (v.on) {
+      out.push(h("p", {}, h("span", { class: "dot on" }), "Only through the VPN. Port " + port + " is closed to everyone outside " + d.subnet + "."));
+      out.push(muted("If you ever lose the VPN, sign in to the server's console (for Lightsail: Connect using SSH in the browser) and run: sudo adminpanel-setup vpnonly off"));
+      const go = btn("Open to everyone again", async () => {
+        if (!pw.value || code.value.trim().length < 6) { alert("Enter your panel password and the code from your authenticator app."); return; }
+        if (!confirm("Open port " + port + " to everyone again?\n\nAnyone on the internet can then reach this panel's sign-in page.")) return;
+        busy = true; go.disabled = true;
+        const [r, msg] = await change("/api/network/vpn/easy/vpnonly", { on: false, ...stepUp(pw, code) });
+        busy = false; pw.value = ""; code.value = "";
+        if (!r) { go.disabled = false; alert(msg); return; }
+        load();
+      });
+      out.push(h("div", { class: "row" }, pw, code, go));
+      return out;
+    }
+    out.push(h("p", {}, h("span", { class: "dot" }), "Open to everyone: anyone who can reach port " + port + " sees the sign-in page."));
+    if (v.outside.length) out.push(muted("Rules that open it now: " + v.outside.join("; ")));
+    const go = btn("Allow only the VPN", async () => {
+      if (!pw.value || code.value.trim().length < 6) { alert("Enter your panel password and the code from your authenticator app."); return; }
+      if (!confirm("Close port " + port + " to everyone outside the VPN?\n\nThis page then has two minutes to confirm, through the VPN, that it can still reach the panel. If it cannot, the port reopens by itself.")) return;
+      busy = true; go.disabled = true; go.textContent = "Closing…";
+      const [r, msg] = await change("/api/network/vpn/easy/vpnonly", { on: true, ...stepUp(pw, code) });
+      pw.value = ""; code.value = "";
+      if (!r) { busy = false; go.disabled = false; go.textContent = "Allow only the VPN"; alert(msg); return; }
+      if (r.waiting) {
+        const [err, kept] = await keepVpnOnly();
+        if (err) alert("The change was not kept: " + err);
+        else if (kept && kept.closed) alert("Done. " + kept.closed + (kept.closed === 1 ? " connection from outside the VPN was ended." : " connections from outside the VPN were ended."));
+      }
+      busy = false;
+      load();
+    }, "primary");
+    if (!d.via_vpn) { go.disabled = true; go.title = "Open this page through the VPN first, so you know you can still reach it"; }
+    else if (!v.closed_by_default) { go.disabled = true; go.title = "The firewall lets everything in by default, so closing one port changes nothing"; }
+    out.push(h("div", { class: "row" }, pw, code, go));
+    if (!d.via_vpn) out.push(muted("To switch this on, open the panel through the VPN, at " + location.protocol + "//" + d.address + ":" + port + "/ from a device on the VPN."));
+    else if (!v.closed_by_default) out.push(warn("The firewall lets everything in by default (ufw default incoming is allow). Run sudo ufw default deny incoming first."));
+    out.push(muted("This changes this server's own firewall (ufw). If your cloud provider has its own firewall (Lightsail: Networking, IPv4 firewall), remove port " + port + " there too."));
     return out;
   }
 
