@@ -76,6 +76,19 @@ def call(fn, req):
 k = call("cmd_wg_key", {"op": "generate", "name": "adminvpn"})
 kf = ns["WG_DIR"] / f"adminvpn.{k['id']}.key"
 check(kf.is_file() and stat.S_IMODE(kf.stat().st_mode) == 0o640, "wg-key still stores a key, mode 640")
+_old_umask = os.umask(0o077)                     # what the panel's service runs with (UMask=0077)
+try:
+    k_um = call("cmd_wg_key", {"op": "generate", "name": "umasktest"})
+finally:
+    os.umask(_old_umask)
+kum = ns["WG_DIR"] / f"umasktest.{k_um['id']}.key"
+check(stat.S_IMODE(kum.stat().st_mode) == 0o640, f"with the service's umask 077 a key is still 0640, not {oct(stat.S_IMODE(kum.stat().st_mode))}")
+kum.chmod(0o600)                                  # a key stored by 6.38.1 or older
+ns["fix_key_modes"]()
+check(stat.S_IMODE(kum.stat().st_mode) == 0o640, "fix_key_modes repairs a 0600 key")
+_h = (ROOT / "packaging/live/sbin/adminpanel-net").read_text()
+check(_h.count("fix_key_modes()\n") >= 2 and _h.index("fix_key_modes()\n            reload_and_reconfigure") > 0, "apply and rollback repair key modes before networkd reads them")
+kum.unlink()
 check(k["public"] == pub_of(kf.read_text()), "wg-key returns the matching public key")
 imp = call("cmd_wg_key", {"op": "import-psk", "name": "adminvpn", "value": base64.b64encode(b"p" * 32).decode()})
 check((ns["WG_DIR"] / f"adminvpn.{imp['id']}.psk").is_file() and imp["public"] == "", "wg-key import-psk still works")

@@ -721,6 +721,7 @@ def _rollback_locked():
         STATE_FILE.unlink(missing_ok=True)
     for n in sorted((virtual_names(cur) - virtual_names(snap)) | stale):
         run("ip", "link", "delete", n)
+    fix_key_modes()
     reload_and_reconfigure(all_names(cur) | all_names(snap))
     wait_for_devices(virtual_names(snap))
     sync_relay(load_state())
@@ -850,6 +851,7 @@ def cmd_apply():
                 run("ip", "link", "delete", n)
             for n in changed:
                 run("ip", "link", "delete", n)
+            fix_key_modes()
             reload_and_reconfigure(all_names(old) | all_names(new))
             missing = wait_for_devices(virtual_names(new))
             need(not missing, "these interfaces were not created: " + ", ".join(sorted(missing))
@@ -932,10 +934,30 @@ def store_secret(name, secret, ext):
     fd = os.open(WG_DIR / f"{name}.{kid}.{ext}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
     try:
         os.fchown(fd, 0, gid)
+        os.fchmod(fd, 0o640)         # set it outright: the panel's service runs with UMask=0077, which made it 0600
         os.write(fd, (secret + "\n").encode())
     finally:
         os.close(fd)
     return kid
+
+
+def fix_key_modes():
+    """Keys must be readable by systemd-networkd (group systemd-network, mode 0640). Before 6.38.2 they could be
+    stored as 0600, which networkd cannot read ("Failed to read private key ... Permission denied")."""
+    if not WG_DIR.is_dir():
+        return
+    try:
+        gid = grp.getgrnam("systemd-network").gr_gid
+    except KeyError:
+        return
+    os.chown(WG_DIR, 0, gid)
+    os.chmod(WG_DIR, 0o750)
+    for f in WG_DIR.iterdir():
+        if KEYFILE_RE.fullmatch(f.name) and f.is_file() and not f.is_symlink():
+            st = f.stat()
+            if st.st_gid != gid or (st.st_mode & 0o777) != 0o640:
+                os.chown(f, 0, gid)
+                os.chmod(f, 0o640)
 
 
 def cmd_wg_key():
