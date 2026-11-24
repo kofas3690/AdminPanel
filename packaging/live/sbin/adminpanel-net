@@ -32,6 +32,9 @@ BOND_MODES = ("active-backup", "802.3ad", "balance-rr", "balance-xor",
 KINDS = ("ethernet", "vlan", "bridge", "bond")
 MAX_INPUT = 256 * 1024
 KEEP_DAYS = 7
+SPARE_KEYS = 40                 # keys per interface name that no applied setting uses (drafts, abandoned devices)
+ISOLATE_TABLE = 7077            # routing table and rule priority for an isolated VPN (Quick VPN's adminvpn)
+ISOLATE_PRIORITY = 77           # before other software's rules (Tailscale uses 5210 and up); "local" (0) still wins
 HEADER = "# Managed by the admin panel. Changes made by hand will be overwritten.\n"
 ENV_BEGIN = "# BEGIN adminpanel proxy (managed by the admin panel)"
 ENV_END = "# END adminpanel proxy"
@@ -220,7 +223,7 @@ def norm_endpoint(s):
     if not s:
         return "", None
     ip = None
-    m = re.fullmatch(r"\[([0-9A-Fa-f:]+)\]:(\d{1,5})", s)
+    m = re.fullmatch(r"\[([0-9A-Fa-f:]+)\]:([0-9]{1,5})", s)
     if m:
         try:
             ip = ipaddress.ip_address(m[1])
@@ -230,7 +233,7 @@ def norm_endpoint(s):
         host, port = f"[{ip}]", m[2]
     else:
         host, _, port = s.rpartition(":")
-        need(host != "" and port.isdigit(), "an endpoint looks like host:port, or [IPv6]:port")
+        need(host != "" and re.fullmatch(r"[0-9]{1,5}", port) is not None, "an endpoint looks like host:port, or [IPv6]:port")
         try:
             ip = ipaddress.ip_address(host)
         except ValueError:
@@ -264,6 +267,8 @@ def validate_wg(wg_in, items_out, old, admin_ip):
             need(name not in existing or name in old_virtual,
                  "an interface with that name already exists on this system")
             need(isinstance(it, dict), "invalid settings")
+            isolate = it.get("isolate", False)
+            need(isinstance(isolate, bool), "invalid isolate setting")
             gw = it.get("gateway")
             need(not (isinstance(gw, dict) and any(gw.get(k) for k in ("forward", "nat", "forward_in"))),
                  "the gateway options (forwarding and NAT) are not available yet")
@@ -353,9 +358,10 @@ def validate_wg(wg_in, items_out, old, admin_ip):
                          f"the endpoint {ep} lies inside the allowed network {s}, which would send the tunnel's own traffic into itself")
             claimed += [(name, n) for n in own] + [(name, ipaddress.ip_network(s)) for s in seen_allowed]
             out[name] = {"kind": "wireguard", "key_id": kid, "listen_port": port, "addresses": addrs,
-                         "dns": dns, "mtu": mtu, "peers": peers}
+                         "dns": dns, "mtu": mtu, "peers": peers, "isolate": isolate}
         except Bad as e:
             raise Bad(f"{name}: {e}")
+    need(sum(1 for it in out.values() if it["isolate"]) <= 1, "only one VPN interface can be isolated")
     for i, (a, na) in enumerate(claimed):
         for b, nb in claimed[i + 1:]:
             need(a == b or na.version != nb.version or not na.overlaps(nb),
@@ -517,6 +523,11 @@ def render_wg_network(name, it):
                 continue
             seen.add(a)
             text += f"\n[Route]\nDestination={a}\n"
+    if it.get("isolate"):
+        text += (f"\n# Devices on {name} reach this server only. Anything else that arrives on it is refused,\n"
+                 f"# even if IP forwarding is on. Addresses of this server itself are found first (table local).\n"
+                 f"[RoutingPolicyRule]\nIncomingInterface={name}\nTable={ISOLATE_TABLE}\nPriority={ISOLATE_PRIORITY}\n"
+                 f"\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable={ISOLATE_TABLE}\n")
     return text
 
 
@@ -644,7 +655,9 @@ def referenced_keys(state):
     return refs
 
 
-def cleanup_keys(state, drop):
+def cleanup_keys(state, drop, unused=frozenset()):
+    """Delete key files nothing uses any more: those of removed interfaces (drop), those the change that was
+    just kept stopped using (unused), and drafts older than KEEP_DAYS."""
     if not WG_DIR.is_dir():
         return
     refs = referenced_keys(state)
@@ -654,7 +667,7 @@ def cleanup_keys(state, drop):
         if m is None or p.name in refs:
             continue
         try:
-            if m[1] in drop or now - p.stat().st_mtime > KEEP_DAYS * 86400:
+            if m[1] in drop or p.name in unused or now - p.stat().st_mtime > KEEP_DAYS * 86400:
                 p.unlink()
         except OSError:
             pass
@@ -762,10 +775,11 @@ def cmd_confirm():
             drop = set(json.loads(PENDING.read_text()).get("drop", []))
         except (OSError, ValueError, AttributeError):
             drop = set()
+        old_refs = referenced_keys(load_state(SNAP_DIR / "network.json"))
         PENDING.unlink()
         run("systemctl", "stop", f"{TIMER}.timer")
         shutil.rmtree(SNAP_DIR, ignore_errors=True)
-        cleanup_keys(load_state(), drop)
+        cleanup_keys(load_state(), drop, old_refs)
     print(json.dumps({"ok": True}))
 
 
@@ -817,8 +831,9 @@ def store_secret(name, secret, ext):
     WG_DIR.mkdir(parents=True, exist_ok=True)
     os.chown(WG_DIR, 0, gid)
     os.chmod(WG_DIR, 0o750)
-    need(len(list(WG_DIR.glob(f"{name}.*"))) < 40,
-         "too many stored keys for this name; apply or discard some first")
+    refs = referenced_keys(load_state())
+    spare = [p for p in WG_DIR.glob(f"{name}.*") if p.name not in refs]
+    need(len(spare) < SPARE_KEYS, "too many stored keys for this name that are not in use; apply or discard some first")
     kid = secrets.token_hex(4)
     fd = os.open(WG_DIR / f"{name}.{kid}.{ext}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
     try:

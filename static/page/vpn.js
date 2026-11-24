@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const JSON_H = { "Content-Type": "application/json" };
 const NAME_RE = /^[a-z][a-z0-9_.-]{0,14}$/;
+const QUICK = "adminvpn";        // Quick VPN's interface: the server ignores what this editor's draft says about it
 const split = (s) => String(s).split(/[\s,]+/).filter(Boolean);
 const broad = (a) => { const m = String(a).match(/^(.*)\/(\d+)$/); return !!m && Number(m[2]) < (m[1].includes(":") ? 16 : 8); };
 
@@ -83,7 +84,9 @@ function renderItems() {
     if (it.peers.some((p) => p.full_tunnel)) tags.push("full tunnel");
     for (const t of tags) { const s = document.createElement("span"); s.className = "tag"; s.textContent = t; mode.appendChild(s); }
     const act = document.createElement("td");
-    act.append(btn("Edit", () => openForm(n)),
+    if (n === QUICK) {
+      const s = document.createElement("span"); s.className = "muted"; s.textContent = "Managed by Quick VPN above"; act.appendChild(s);
+    } else act.append(btn("Edit", () => openForm(n)),
       btn("Remove", () => {
         if (!confirm(`Remove ${n}? Its private key is deleted once you keep the change.`)) return;
         delete draft[n]; renderItems();
@@ -210,6 +213,7 @@ function saveForm() {
   syncForm();
   const it = F.item;
   if (!NAME_RE.test(F.name)) { alert("Use a short lowercase name such as wg0"); return; }
+  if (F.name === QUICK) { alert("The name " + QUICK + " is reserved for Quick VPN. Choose another, such as wg0."); return; }
   if (!F.editing && draft[F.name]) { alert("That name is already in the list"); return; }
   if (!it.key_id) { alert("Generate or import a private key first"); return; }
   if (!it.addresses.length) { alert("Enter at least one address, for example 10.8.0.2/24"); return; }
@@ -326,6 +330,7 @@ $("pdl").onclick = () => {
   a.href = URL.createObjectURL(new Blob([peerConf], { type: "text/plain" }));
   a.download = (F && F.name ? F.name : "wg") + "-client.conf";
   document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 $("pgen").onclick = async () => {
   syncForm();
@@ -378,6 +383,7 @@ $("impbtn").onclick = async () => {
   const name = $("impname").value.trim(), c = parseConf($("imptext").value);
   $("imperr").textContent = "";
   if (!NAME_RE.test(name)) { $("imperr").textContent = "Enter a short lowercase interface name such as wg0"; return; }
+  if (name === QUICK) { $("imperr").textContent = "The name " + QUICK + " is reserved for Quick VPN"; return; }
   if (draft[name]) { $("imperr").textContent = "That name is already in the list"; return; }
   if (!c.iface.privatekey) { $("imperr").textContent = "No PrivateKey was found in the [Interface] section"; return; }
   $("impbtn").disabled = true;

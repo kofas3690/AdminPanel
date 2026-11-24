@@ -122,6 +122,15 @@ class ApplyBody(BaseModel):
 
 @router.post("/apply")
 def apply(body: ApplyBody, request: Request, user: str = Depends(current_user)):
+    if body.scope == "vpn" and isinstance(body.state.get("wireguard"), dict):
+        # Quick VPN's interface belongs to Quick VPN. A draft in the advanced editor may be older than its last
+        # change (it could bring back a device that was just removed), so what the draft says about it is ignored.
+        incoming = body.state["wireguard"]
+        current = json.loads(must(run("state")).stdout)["state"].get("wireguard", {}).get("adminvpn")
+        if current is None and "adminvpn" in incoming:
+            raise HTTPException(400, "The name adminvpn is reserved for Quick VPN. Choose another name, such as wg0.")
+        if current is not None:
+            incoming["adminvpn"] = current
     payload = {"state": body.state, "timeout": body.timeout, "scope": body.scope,
                "admin_ip": request.client.host}
     r = run("apply", stdin=json.dumps(payload), timeout=100)
@@ -271,8 +280,10 @@ import ipaddress
 import threading
 
 import firewall as fw
+from paneladmin import Step, step_up, my_role
 
 EASY_IFACE = "adminvpn"
+EASY_TIMEOUT = 120              # seconds the browser has to confirm a change before it undoes itself
 EASY_PORT = 51820
 EASY_DEVICES = 60
 EASY_SUBNETS = [f"10.{n}.0.0/24" for n in range(77, 100)]
@@ -339,15 +350,13 @@ def pick_subnet(st):
     raise HTTPException(400, "No free private network was found for the VPN: 10.77.0.0/24 to 10.99.0.0/24 are all in use here")
 
 
-def apply_and_keep(wg, request, timeout=60):
-    """Apply a new list of VPN interfaces and keep it. Everything the helper checks for the advanced editor is
-    checked here too, and a change that fails is rolled back by the helper."""
-    payload = {"state": {"wireguard": wg}, "timeout": timeout, "scope": "vpn", "admin_ip": request.client.host}
+def apply_change(wg, request):
+    """Apply a new list of VPN interfaces with the panel's usual safety net: the change undoes itself after
+    EASY_TIMEOUT seconds unless the browser confirms it (POST /api/network/confirm), which proves the browser can
+    still reach the panel. Everything the helper checks for the advanced editor is checked here too."""
+    payload = {"state": {"wireguard": wg}, "timeout": EASY_TIMEOUT, "scope": "vpn", "admin_ip": request.client.host}
     must(run("apply", stdin=json.dumps(payload), timeout=100))
-    c = run("confirm")
-    if c.returncode != 0:
-        raise HTTPException(400, "The change was applied but could not be kept, so it may have been undone: "
-                            + ((c.stderr or c.stdout).strip() or "no details"))
+    return {"pending": True, "seconds": EASY_TIMEOUT}
 
 
 def fw_allow(port, proto, source=None):
@@ -388,7 +397,7 @@ def signin_view(subnet):
         return None
 
 
-def easy_view(request, panel_port=None):
+def easy_view(request, user, panel_port=None):
     d = net_state()
     it = d["state"].get("wireguard", {}).get(EASY_IFACE)
     out = {"available": bool(d["wg"]["available"]), "kernel": kernel_has_wg(), "pending": d.get("pending"),
@@ -416,22 +425,25 @@ def easy_view(request, panel_port=None):
     out.update(address=str(ai.ip), subnet=str(ai.network), port=it.get("listen_port") or EASY_PORT,
                public_key=d["wg"]["public"].get(it.get("key_id"), ""), up=iface is not None,
                devices=devices, via_vpn=via, firewall=firewall_view(it.get("listen_port") or EASY_PORT, ai.network, panel_port),
-               signin=signin_view(ai.network))
+               isolated=bool(it.get("isolate")),
+               # the sign-in address list is an administrator-only setting, so only they learn about it here
+               signin=signin_view(ai.network) if my_role(user) == "admin" else None)
     return out
 
 
 @router.get("/vpn/easy")
 def easy_status(request: Request, panel_port: int | None = None, user: str = Depends(current_user)):
-    return JSONResponse(easy_view(request, panel_port), headers={"Cache-Control": "no-store"})
+    return JSONResponse(easy_view(request, user, panel_port), headers={"Cache-Control": "no-store"})
 
 
-class EasyEnable(BaseModel):
+class EasyEnable(Step):
     port: int = Field(default=EASY_PORT, ge=1024, le=65535)
     panel_port: int | None = Field(default=None, ge=1, le=65535)
 
 
 @router.post("/vpn/easy/enable")
 def easy_enable(body: EasyEnable, request: Request, user: str = Depends(current_user)):
+    step_up(request, user, body)            # opening a way into the server: prove it is really you, as pairing a phone does
     with _easy_lock:
         d = net_state()
         if not d["wg"]["available"]:
@@ -445,21 +457,21 @@ def easy_enable(body: EasyEnable, request: Request, user: str = Depends(current_
         r = run("wg-key", stdin=json.dumps({"op": "generate", "name": EASY_IFACE}))
         audit(user, request.client.host, "wg_key", op="generate", name=EASY_IFACE, ok=(r.returncode == 0))
         key = json.loads(must(r).stdout)
-        wg[EASY_IFACE] = {"key_id": key["id"], "listen_port": body.port,
+        wg[EASY_IFACE] = {"key_id": key["id"], "listen_port": body.port, "isolate": True,
                           "addresses": [f"{subnet[1]}/{subnet.prefixlen}"], "dns": [], "mtu": None, "peers": []}
         ok = False
         try:
-            apply_and_keep(wg, request)
+            pend = apply_change(wg, request)
             ok = True
         finally:
             audit(user, request.client.host, "vpn_easy_enable", port=body.port, subnet=str(subnet), ok=ok)
     result = {"udp": fw_allow(body.port, "udp")}
     if body.panel_port:
         result["panel"] = fw_allow(body.panel_port, "tcp", str(subnet))
-    return {"ok": True, "subnet": str(subnet), "address": str(subnet[1]), "firewall": result}
+    return {"ok": True, "subnet": str(subnet), "address": str(subnet[1]), "firewall": result, **pend}
 
 
-class EasyDevice(BaseModel):
+class EasyDevice(Step):
     label: str = Field(min_length=1, max_length=40)
     endpoint: str = Field(min_length=1, max_length=300)
 
@@ -478,6 +490,7 @@ def easy_add_device(body: EasyDevice, request: Request, user: str = Depends(curr
     label = body.label.strip()
     if LABEL_RE.fullmatch(label) is None:
         raise HTTPException(400, "A device name may use letters, digits, spaces and . _ - (40 characters at most), and must start with a letter or digit")
+    step_up(request, user, body)            # a new device is a new way into the server
     with _easy_lock:
         d = net_state()
         wg = copy.deepcopy(d["state"].get("wireguard", {}))
@@ -512,13 +525,14 @@ def easy_add_device(body: EasyDevice, request: Request, user: str = Depends(curr
         dev = json.loads(must(r).stdout)
         peers.append({"label": label, "public_key": dev["public_key"], "psk_id": dev["psk_id"], "endpoint": "",
                       "allowed_ips": [dev["address"]], "keepalive": None})
+        it["isolate"] = True                # VPNs made by 6.37.0 get the protection with their next change
         ok = False
         try:
-            apply_and_keep(wg, request)
+            pend = apply_change(wg, request)
             ok = True
         finally:
             audit(user, request.client.host, "vpn_easy_device_added", label=label, address=str(free), ok=ok)
-    return JSONResponse({"label": label, "address": str(free), "conf": dev["conf"], "qr": qr_rows(dev["conf"])},
+    return JSONResponse({"label": label, "address": str(free), "conf": dev["conf"], "qr": qr_rows(dev["conf"]), **pend},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -543,13 +557,14 @@ def easy_revoke(body: EasyRevoke, request: Request, user: str = Depends(current_
         if addr and addr == request.client.host:
             raise HTTPException(400, "This is the device you are using right now. Remove it from a connection outside the VPN, so you don't cut yourself off.")
         it["peers"] = [p for p in it["peers"] if p["public_key"] != body.public_key]
+        it["isolate"] = True
         ok = False
         try:
-            apply_and_keep(wg, request)
+            pend = apply_change(wg, request)
             ok = True
         finally:
             audit(user, request.client.host, "vpn_easy_device_removed", label=gone.get("label", ""), address=addr, ok=ok)
-    return {"ok": True}
+    return {"ok": True, **pend}
 
 
 class EasyDisable(BaseModel):
@@ -577,11 +592,34 @@ def easy_disable(body: EasyDisable, request: Request, user: str = Depends(curren
         del wg[EASY_IFACE]
         ok = False
         try:
-            apply_and_keep(wg, request)
+            pend = apply_change(wg, request)
             ok = True
         finally:
             audit(user, request.client.host, "vpn_easy_disable", port=port, ok=ok)
     result = {"udp": fw_delete(port, "udp")}
     if body.panel_port:
         result["panel"] = fw_delete(body.panel_port, "tcp", str(ai.network))
-    return {"ok": True, "firewall": result}
+    return {"ok": True, "firewall": result, **pend}
+
+
+@router.post("/vpn/easy/protect")
+def easy_protect(request: Request, user: str = Depends(current_user)):
+    """Give a VPN made by 6.37.0 the rule that keeps its devices from reaching anything but this server."""
+    with _easy_lock:
+        d = net_state()
+        wg = copy.deepcopy(d["state"].get("wireguard", {}))
+        it = wg.get(EASY_IFACE)
+        if it is None:
+            raise HTTPException(400, "The VPN is off")
+        if d.get("pending"):
+            raise HTTPException(400, "A network change is waiting to be kept or reverted. Deal with that first.")
+        if it.get("isolate"):
+            return {"ok": True, "pending": False}
+        it["isolate"] = True
+        ok = False
+        try:
+            pend = apply_change(wg, request)
+            ok = True
+        finally:
+            audit(user, request.client.host, "vpn_easy_protect", ok=ok)
+    return {"ok": True, **pend}

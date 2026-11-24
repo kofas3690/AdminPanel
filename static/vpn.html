@@ -131,6 +131,9 @@
     <label>This server's address, as the device will reach it
       <input id="devHost" type="text" placeholder="203.0.113.10 or vpn.example.com" autocomplete="off"></label>
     <p class="muted">Use the server's public IP address or a domain name that points to it. The device connects to this address.</p>
+    <label>Your panel password <input id="devPw" type="password" autocomplete="current-password"></label>
+    <label>Code from your authenticator app <input id="devCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+    <p class="muted">Asked again because a new device is a new way into the server.</p>
     <p><button id="devGo" class="primary">Create</button><button id="devCancel">Cancel</button> <span id="devErr" class="crit"></span></p>
   </div>
   <div id="dres" hidden>

@@ -133,6 +133,81 @@ check(ok["adminvpn"]["peers"][0]["allowed_ips"] == ["198.18.77.2/32"], "a peer m
 raises(lambda: ns["validate_wg"]({"adminvpn": {**item, "peers": [{**peer, "full_tunnel": "ipv4"}]}}, {}, old, None),
        "not available yet", "full tunnel")
 
+
+# ---------------------------------------------------------------- 6.37.1: isolation, key limits, key cleanup, port digits
+plain = ns["validate_wg"]({"adminvpn": item}, {}, old, None)["adminvpn"]
+iso = ns["validate_wg"]({"adminvpn": {**item, "isolate": True}}, {}, old, None)["adminvpn"]
+check(plain["isolate"] is False and iso["isolate"] is True, "isolate defaults to off and is kept when on")
+raises(lambda: ns["validate_wg"]({"adminvpn": {**item, "isolate": "yes"}}, {}, old, None), "invalid isolate", "isolate must be true or false")
+k1 = call("cmd_wg_key", {"op": "generate", "name": "wg1"})
+other = {**item, "key_id": k1["id"], "addresses": ["198.18.78.1/24"], "listen_port": 51821, "isolate": True}
+raises(lambda: ns["validate_wg"]({"adminvpn": {**item, "isolate": True}, "wg1": other}, {}, old, None), "only one", "two isolated interfaces")
+net_iso, net_plain = ns["render_wg_network"]("adminvpn", iso), ns["render_wg_network"]("adminvpn", plain)
+check("\n[RoutingPolicyRule]\nIncomingInterface=adminvpn\nTable=7077\nPriority=77\n" in net_iso
+      and "\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable=7077\n" in net_iso, "an isolated VPN gets the routing rule and the unreachable route")
+check("RoutingPolicyRule" not in net_plain and "unreachable" not in net_plain, "a VPN without isolate gets neither")
+check(all(l == "" or l.startswith(("#", "[")) or re.fullmatch(r"[A-Za-z]+=\S+", l) for l in net_iso.splitlines()), "the .network file has only plain Key=value lines")
+check(ns["norm_endpoint"]("203.0.113.10:51820")[0] == "203.0.113.10:51820", "a normal endpoint is unchanged")
+for bad in ("203.0.113.10:²", "203.0.113.10:٥١", "[2001:db8::1]:٥", "h.example:١٢"):
+    raises(lambda bad=bad: ns["norm_endpoint"](bad), "host:port", f"a port with non-ASCII digits {bad!r} is refused cleanly")
+
+# 60 devices fit: keys in use do not count towards the limit, unused ones still do
+st_file = tmp / "state.json"
+orig_load = ns["load_state"]
+ns["load_state"] = lambda path=None: orig_load(path or st_file)       # load_state's default path is fixed when the helper loads
+ns["WG_DIR"] = tmp / "wg3"
+k3 = call("cmd_wg_key", {"op": "generate", "name": "adminvpn"})
+state = {"version": 1, "items": {}, "wireguard": {"adminvpn": {"key_id": k3["id"], "listen_port": 51820, "addresses": ["10.77.0.1/24"],
+                                                               "dns": [], "mtu": None, "peers": []}}}
+st_file.write_text(json.dumps(state))
+made = 0
+try:
+    for i in range(2, 62):
+        rr = call("cmd_wg_peer", {**spec, "key_id": k3["id"], "address": f"10.77.0.{i}/32"})
+        state["wireguard"]["adminvpn"]["peers"].append({"label": f"d{i}", "public_key": rr["public_key"], "psk_id": rr["psk_id"],
+                                                        "endpoint": "", "allowed_ips": [rr["address"]], "keepalive": None})
+        st_file.write_text(json.dumps(state))             # applied: its preshared key is now in use
+        made += 1
+except Bad as e:
+    print("stopped:", e)
+check(made == 60, f"60 devices fit (made {made})")
+spare = 0
+try:
+    for _ in range(45):
+        call("cmd_wg_peer", {**spec, "key_id": k3["id"], "address": "10.77.0.200/32"})     # made but never applied
+        spare += 1
+except Bad as e:
+    check("not in use" in str(e), "the limit message says it is about unused keys")
+check(spare == ns["SPARE_KEYS"], f"unused keys are still capped at {ns['SPARE_KEYS']} (made {spare})")
+for f in ns["WG_DIR"].glob("adminvpn.*.psk"):           # tidy up the unused ones before the next part
+    if f.name not in ns["referenced_keys"](state):
+        f.unlink()
+
+# keeping a change deletes the keys it stopped using; drafts and keys in use stay
+snap = tmp / "snap"
+snap.mkdir()
+(snap / "network.json").write_text(json.dumps(state))
+removed = state["wireguard"]["adminvpn"]["peers"][:5]
+state["wireguard"]["adminvpn"]["peers"] = state["wireguard"]["adminvpn"]["peers"][5:]
+st_file.write_text(json.dumps(state))
+draft = call("cmd_wg_key", {"op": "import-psk", "name": "adminvpn", "value": base64.b64encode(b"d" * 32).decode()})
+ns["PENDING"] = tmp / "net-pending"
+ns["PENDING"].write_text(json.dumps({"drop": []}))
+ns["SNAP_DIR"] = snap
+orig_run = ns["run"]
+ns["run"] = lambda *a: subprocess.CompletedProcess(a, 0, "", "")   # systemctl stop
+try:
+    call("cmd_confirm", {})
+finally:
+    ns["run"] = orig_run
+gone = [ns["WG_DIR"] / f"adminvpn.{q['psk_id']}.psk" for q in removed]
+kept = [ns["WG_DIR"] / f"adminvpn.{q['psk_id']}.psk" for q in state["wireguard"]["adminvpn"]["peers"]]
+check(not any(g.exists() for g in gone), "removed devices' preshared keys are deleted when the change is kept")
+check(all(x.exists() for x in kept) and (ns["WG_DIR"] / f"adminvpn.{k3['id']}.key").exists(), "keys still in use are kept")
+check((ns["WG_DIR"] / f"adminvpn.{draft['id']}.psk").exists(), "a recent draft key is kept")
+check(not ns["PENDING"].exists() and not snap.exists(), "confirm clears the pending change and the snapshot")
+ns["load_state"] = orig_load
+
 # ---------------------------------------------------------------- the API, against a stand-in for the helper
 import pyotp
 from fastapi.testclient import TestClient
@@ -183,6 +258,8 @@ class Fake:
         if cmd == "apply":
             if self.fail_apply:
                 return out("", 2, self.fail_apply)
+            if self.pending:
+                return out("", 2, "A previous change is still waiting to be kept or reverted")
             self.wg = json.loads(stdin)["state"]["wireguard"]
             self.pending = True
             return out({"ok": True, "seconds": 60})
@@ -232,88 +309,107 @@ network.kernel_has_wg = lambda: True
 A = cli("203.0.113.7"); login(A, "boss", "Boss!pass123")
 O = cli("203.0.113.8"); login(O, "ops", "Ops!pass1234")
 BASE = "/api/network/vpn/easy"
+S = {"password": "Boss!pass123", "code": "123456"}
 post = lambda c, path, **b: c.post(BASE + path, json=b)
+posts = lambda c, path, **b: c.post(BASE + path, json={**S, **b})          # with the password and code again
+keep = lambda c=A: c.post("/api/network/confirm")                          # what the page does once it has the answer
 
 # off
 r = A.get(BASE); j = r.json()
 check(r.status_code == 200 and j["enabled"] is False and j["available"] is True, "status while off")
 check("no-store" in r.headers.get("cache-control", ""), "status is not cached")
-check(post(A, "/device", label="x", endpoint="1.2.3.4").status_code == 400, "no device before the VPN is on")
+check(posts(A, "/device", label="x", endpoint="1.2.3.4").status_code == 400, "no device before the VPN is on")
 check(post(A, "/revoke", public_key="A" * 44).status_code == 400, "no revoke while off")
 check(post(A, "/disable").status_code == 400, "no disable while off")
+check(post(A, "/protect").status_code == 400, "no protect while off")
 check(O.get(BASE).status_code == 200, "an operator can look")
-for path, body in (("/enable", {}), ("/device", {"label": "x", "endpoint": "1.2.3.4"}), ("/revoke", {"public_key": "A" * 44}), ("/disable", {})):
+for path, body in (("/enable", S), ("/device", {**S, "label": "x", "endpoint": "1.2.3.4"}), ("/revoke", {"public_key": "A" * 44}), ("/disable", {}), ("/protect", {})):
     check(O.post(BASE + path, json=body).status_code == 403, f"an operator cannot change {path}")
 check(len(F.wg) == 0, "nothing changed yet")
 
-# turn on
-check(post(A, "/enable", port=80).status_code == 422, "ports below 1024 are refused")
+# turn on: password and code again
+check(post(A, "/enable").status_code == 422, "turning on without the password and code is refused")
+r = A.post(BASE + "/enable", json={"password": "wrong", "code": "123456"})
+check(r.status_code == 401 and not F.wg and not any(c[0] == "wg-key" for c in F.calls), "a wrong password changes nothing")
+r = A.post(BASE + "/enable", json={"password": "Boss!pass123", "code": "abcdef"})
+check(r.status_code == 401 and not F.wg, "a wrong code changes nothing")
+check(posts(A, "/enable", port=80).status_code == 422, "ports below 1024 are refused")
 F.pending = True
-check(post(A, "/enable").status_code == 400 and not F.wg, "refused while another change is waiting")
+check(posts(A, "/enable").status_code == 400 and not F.wg, "refused while another change is waiting")
 F.pending = False
 F.local = ["10.77.0.55/24"]                        # the first choice is taken by a real network
-r = post(A, "/enable", panel_port=8443); j = r.json()
+r = posts(A, "/enable", panel_port=8443); j = r.json()
 check(r.status_code == 200 and j["subnet"] == "10.78.0.0/24" and j["address"] == "10.78.0.1", f"a free private network is picked: {r.text}")
+check(j["pending"] is True and j["seconds"] == network.EASY_TIMEOUT and F.pending, "the change waits for the browser to keep it")
 it = F.wg["adminvpn"]
-check(it["addresses"] == ["10.78.0.1/24"] and it["listen_port"] == 51820 and it["peers"] == [] and it["key_id"] == "00000001", f"interface settings: {it}")
+check(it["addresses"] == ["10.78.0.1/24"] and it["listen_port"] == 51820 and it["peers"] == [] and it["key_id"] == "00000001"
+      and it["isolate"] is True, f"interface settings, isolated: {it}")
 names = [c[0] for c in F.calls if c[0] in ("wg-key", "apply", "confirm")]
-check(names == ["wg-key", "apply", "confirm"] and not F.pending, f"key, apply, then keep: {names}")
+check(names == ["wg-key", "apply"], f"the server does not keep its own change: {names}")
 ap = next(c[1] for c in F.calls if c[0] == "apply")
-check(ap["scope"] == "vpn" and ap["admin_ip"] == "203.0.113.7" and 30 <= ap["timeout"] <= 600, "apply uses the VPN scope and the admin's address")
+check(ap["scope"] == "vpn" and ap["admin_ip"] == "203.0.113.7" and ap["timeout"] == network.EASY_TIMEOUT, "apply uses the VPN scope, the admin's address and the safety timer")
+check(keep().status_code == 200 and not F.pending, "the page keeps it")
 check("ufw allow 51820/udp" in F.fwrules and "ufw allow from 10.78.0.0/24 to any port 8443 proto tcp" in F.fwrules, f"firewall rules: {F.fwrules}")
 check(j["firewall"] == {"udp": "ok", "panel": "ok"}, "firewall results are reported")
-check(post(A, "/enable").status_code == 400, "turning on twice is refused")
+check(posts(A, "/enable").status_code == 400, "turning on twice is refused")
 audit = [json.loads(l) for l in open(os.path.join(d, "audit.log"))]
 check(any(a["event"] == "vpn_easy_enable" and a["ok"] for a in audit), "turning on is audited")
+check(any(a["event"] == "panel_stepup_failed" for a in audit), "a failed password or code check is audited")
 
 # a failed apply is reported and nothing is kept
 F.reset(); F.fail_apply = "the change failed and was rolled back: boom"
-r = post(A, "/enable")
+r = posts(A, "/enable")
 check(r.status_code == 400 and "rolled back: boom" in r.json()["detail"] and not F.wg, f"failure is shown: {r.text}")
 check("confirm" not in [c[0] for c in F.calls], "nothing is confirmed after a failed apply")
 check(F.fwrules == [], "no firewall rule is added after a failed apply")
 F.fail_apply = None
-F.reset(); post(A, "/enable", panel_port=8443)
+F.reset(); posts(A, "/enable", panel_port=8443); keep()
 
 # devices
 bad_labels = ["", " ", "-lead", "a" * 41, "semi;colon", "new\nline", "<b>x</b>"]
 for lab in bad_labels:
-    r = post(A, "/device", label=lab, endpoint="203.0.113.10")
+    r = posts(A, "/device", label=lab, endpoint="203.0.113.10")
     check(r.status_code in (400, 422), f"bad label {lab!r} refused ({r.status_code})")
-check(post(A, "/device", label="Phone", endpoint="").status_code == 422, "an empty address is refused")
-r = post(A, "/device", label="Kofis phone", endpoint="203.0.113.10"); j = r.json()
-check(r.status_code == 200 and j["address"] == "10.77.0.2" and "SECRET" in j["conf"], f"first device: {r.text[:200]}")
+check(posts(A, "/device", label="Phone", endpoint="").status_code == 422, "an empty address is refused")
+check(post(A, "/device", label="Phone", endpoint="203.0.113.10").status_code == 422, "adding a device without the password and code is refused")
+r = A.post(BASE + "/device", json={"label": "Phone", "endpoint": "203.0.113.10", "password": "nope", "code": "123456"})
+check(r.status_code == 401 and not F.wg["adminvpn"]["peers"] and not any(c[0] == "wg-peer" for c in F.calls), "a wrong password makes no device and no keys")
+r = posts(A, "/device", label="Kofis phone", endpoint="203.0.113.10"); j = r.json()
+check(r.status_code == 200 and j["address"] == "10.77.0.2" and "SECRET" in j["conf"] and j["pending"] is True, f"first device: {r.text[:200]}")
 check("no-store" in r.headers.get("cache-control", ""), "the config is never cached")
 check(isinstance(j["qr"], list) and j["qr"] and all(set(x) <= {"0", "1"} and len(x) == len(j["qr"]) for x in j["qr"]), "a square QR code comes back")
+check(posts(A, "/device", label="Second", endpoint="203.0.113.10").status_code == 400, "a second device waits until the first is kept")
+check(keep().status_code == 200, "the page keeps the new device")
 spec = next(c[1] for c in F.calls if c[0] == "wg-peer")
 check(spec["address"] == "10.77.0.2/32" and spec["allowed"] == ["10.77.0.0/24"] and spec["endpoint"] == "203.0.113.10:51820"
       and spec["keepalive"] == 25 and spec["psk"] is True and spec["dns"] == [] and spec["name"] == "adminvpn", f"wg-peer request: {spec}")
 peers = F.wg["adminvpn"]["peers"]
 check(len(peers) == 1 and peers[0]["label"] == "Kofis phone", "the device name is stored")
 check(peers[0]["allowed_ips"] == ["10.77.0.2/32"] and peers[0]["psk_id"] and peers[0]["keepalive"] is None and not F.pending, f"peer stored and kept: {peers}")
-r = post(A, "/device", label="Laptop", endpoint="vpn.example.com:4000"); j2 = r.json()
+r = posts(A, "/device", label="Laptop", endpoint="vpn.example.com:4000"); j2 = r.json(); keep()
 check(j2["address"] == "10.77.0.3", "second device gets the next address")
 check(next(c[1] for c in F.calls[::-1] if c[0] == "wg-peer")["endpoint"] == "vpn.example.com:4000", "an explicit port is kept")
-check(post(A, "/device", label="laptop", endpoint="1.2.3.4").status_code == 400, "a duplicate name (any case) is refused")
-post(A, "/device", label="V6", endpoint="2001:db8::1")
+check(posts(A, "/device", label="laptop", endpoint="1.2.3.4").status_code == 400, "a duplicate name (any case) is refused")
+posts(A, "/device", label="V6", endpoint="2001:db8::1"); keep()
 check(next(c[1] for c in F.calls[::-1] if c[0] == "wg-peer")["endpoint"] == "[2001:db8::1]:51820", "a bare IPv6 address gets brackets and a port")
 check(network.with_port("[2001:db8::1]:99", 51820) == "[2001:db8::1]:99" and network.with_port("1.2.3.4", 5) == "1.2.3.4:5"
       and network.with_port("host.example:8", 5) == "host.example:8" and network.with_port(" host ", 5) == "host:5", "with_port cases")
 audit = open(os.path.join(d, "audit.log")).read()
-check("SECRET" not in audit and "PrivateKey" not in audit, "the audit log never holds a config or key")
+check("SECRET" not in audit and "PrivateKey" not in audit and "Boss!pass123" not in audit, "the audit log never holds a config, a key or a password")
 check(any(json.loads(l)["event"] == "vpn_easy_device_added" for l in audit.splitlines()), "adding a device is audited")
 
 # a full list
 F.wg["adminvpn"]["peers"] = [{"label": f"d{i}", "public_key": "A" * 43 + "=", "psk_id": "", "endpoint": "", "allowed_ips": [f"10.77.0.{i + 2}/32"], "keepalive": None}
                              for i in range(network.EASY_DEVICES)]
-check(post(A, "/device", label="one-too-many", endpoint="1.2.3.4").status_code == 400, "the device limit is enforced")
-F.wg["adminvpn"]["peers"] = F.wg["adminvpn"]["peers"][:0] + peers + [
+check(posts(A, "/device", label="one-too-many", endpoint="1.2.3.4").status_code == 400, "the device limit is enforced")
+F.wg["adminvpn"]["peers"] = peers + [
     {"label": "Laptop", "public_key": base64.b64encode(hashlib.sha256(b"laptop").digest()).decode(), "psk_id": "", "endpoint": "", "allowed_ips": ["10.77.0.3/32"], "keepalive": None}]
 
 # status with devices
 F.live = {peers[0]["public_key"]: 20}
 j = A.get(BASE + "?panel_port=8443").json()
-check(j["enabled"] and j["address"] == "10.77.0.1" and j["subnet"] == "10.77.0.0/24" and j["port"] == 51820 and j["up"] is True, f"status when on: {j}")
+check(j["enabled"] and j["address"] == "10.77.0.1" and j["subnet"] == "10.77.0.0/24" and j["port"] == 51820 and j["up"] is True
+      and j["isolated"] is True, f"status when on: {j}")
 dv = {x["label"]: x for x in j["devices"]}
 check(dv["Kofis phone"]["online"] is True and dv["Kofis phone"]["handshake_ago"] == 20, "a recent handshake shows as connected")
 check(dv["Laptop"]["online"] is False and dv["Laptop"]["handshake_ago"] is None, "no handshake shows as never connected")
@@ -327,14 +423,24 @@ F.fwactive = False
 check(A.get(BASE).json()["firewall"]["active"] is False, "an inactive firewall is reported")
 F.fwactive = True
 
-# sign-in list
+# sign-in list: administrators only
 ipallow.FILE.write_text(json.dumps({"enabled": True, "entries": ["203.0.113.0/24"]}))
 j = A.get(BASE).json()
 check(j["signin"] == {"enabled": True, "covered": False}, f"sign-in list without the VPN: {j['signin']}")
+check(O.get(BASE).json().get("signin") is None, "an operator is not told about the admin-only sign-in list")
 ipallow.FILE.write_text(json.dumps({"enabled": True, "entries": ["203.0.113.0/24", "10.77.0.0/16"]}))
 check(A.get(BASE).json()["signin"] == {"enabled": True, "covered": True}, "sign-in list that covers the VPN")
 os.remove(ipallow.FILE)
 check(A.get(BASE).json()["signin"] == {"enabled": False, "covered": True}, "sign-in list off")
+
+# a VPN made by 6.37.0 (no isolate) gets the protection
+F.wg["adminvpn"].pop("isolate")
+check(A.get(BASE).json()["isolated"] is False, "a VPN without the rule is reported")
+r = post(A, "/protect")
+check(r.status_code == 200 and r.json()["pending"] is True and F.wg["adminvpn"]["isolate"] is True, "protect adds it")
+keep()
+r = post(A, "/protect")
+check(r.status_code == 200 and r.json()["pending"] is False and not F.pending, "protecting twice changes nothing")
 
 # revoke
 key = peers[0]["public_key"]
@@ -345,41 +451,63 @@ r = post(me, "/revoke", public_key=key)
 check(r.status_code == 400 and "device you are using" in r.json()["detail"] and len(F.wg["adminvpn"]["peers"]) == 2, "you cannot remove the device you are on")
 check(me.get(BASE).json()["devices"][0]["you"] is True and me.get(BASE).json()["via_vpn"] is True, "the page is told which device is yours")
 r = post(A, "/revoke", public_key=key)
-check(r.status_code == 200 and all(p["public_key"] != key for p in F.wg["adminvpn"]["peers"]) and not F.pending, "a device is removed and the change kept")
+check(r.status_code == 200 and r.json()["pending"] is True and all(p["public_key"] != key for p in F.wg["adminvpn"]["peers"]), "a device is removed")
+keep()
 check(post(A, "/revoke", public_key=key).status_code == 404, "removing twice is a 404")
+
+# the advanced editor can never change, remove, bring back or create Quick VPN's interface
+current = json.loads(json.dumps(F.wg["adminvpn"]))
+stale = json.loads(json.dumps(current)); stale["peers"].append({**peers[0]})            # an older draft that still has the removed device
+wg9 = {"key_id": "0000abcd", "listen_port": 51829, "addresses": ["10.9.9.1/24"], "dns": [], "mtu": None, "peers": []}
+r = A.post("/api/network/apply", json={"scope": "vpn", "timeout": 90, "state": {"version": 1, "items": {}, "wireguard": {"adminvpn": stale, "wg9": wg9}}})
+check(r.status_code == 200 and F.wg["adminvpn"] == current and "wg9" in F.wg, "a stale draft cannot bring back a removed device")
+keep()
+r = A.post("/api/network/apply", json={"scope": "vpn", "timeout": 90, "state": {"version": 1, "items": {}, "wireguard": {"wg9": wg9}}})
+check(r.status_code == 200 and F.wg.get("adminvpn") == current, "a draft without Quick VPN's interface cannot remove it")
+keep()
 
 # turn off
 r = post(me, "/disable")
 check(r.status_code == 400 and "connected through the VPN" in r.json()["detail"] and "adminvpn" in F.wg, "you cannot turn it off from inside it")
 F.fwrules[:] = ["ufw allow 51820/udp", "ufw allow from 10.77.0.0/24 to any port 8443 proto tcp"]
 r = post(A, "/disable", panel_port=8443)
-check(r.status_code == 200 and F.wg == {} and not F.pending, "turning off removes the interface")
+check(r.status_code == 200 and r.json()["pending"] is True and "adminvpn" not in F.wg, "turning off removes the interface")
+keep()
 check(F.fwrules == [], f"the firewall rules go with it: {F.fwrules}")
 check(A.get(BASE).json()["enabled"] is False, "status is off again")
 check(not [a for a in map(json.loads, open(os.path.join(d, "audit.log"))) if a["event"] == "vpn_easy_disable" and not a["ok"]], "turning off is audited as ok")
+r = A.post("/api/network/apply", json={"scope": "vpn", "timeout": 90, "state": {"version": 1, "items": {}, "wireguard": {"adminvpn": wg9}}})
+check(r.status_code == 400 and "reserved for Quick VPN" in r.json()["detail"], "the advanced editor cannot create an interface called adminvpn")
 
 # other VPN interfaces are left alone
 F.reset()
 F.wg = {"other": {"key_id": "0000aaaa", "listen_port": 51821, "addresses": ["10.9.0.1/24"], "dns": [], "mtu": None, "peers": []}}
-post(A, "/enable")
+posts(A, "/enable"); keep()
 check("other" in F.wg and "adminvpn" in F.wg, "an existing VPN interface is kept")
-F.local = []
 check(F.wg["adminvpn"]["addresses"] == ["10.77.0.1/24"], "and its network is not reused")
-post(A, "/disable")
+post(A, "/disable"); keep()
 check(list(F.wg) == ["other"], "turning off removes only the quick VPN")
 
 # ---------------------------------------------------------------- the page
 html = (ROOT / "static/vpn.html").read_text()
 js = (ROOT / "static/page/vpneasy.js").read_text()
+vjs = (ROOT / "static/page/vpn.js").read_text()
 check('id="qv"' in html and 'id="devdlg"' in html, "vpn.html has the Quick VPN card and the device window")
 check(html.index('/page/vpn.js"') < html.index('/page/vpneasy.js"'), "vpneasy.js loads after vpn.js")
 check(not re.search(r"#devdlg\s*\{[^}]*display\s*:", html), "the device window has no display of its own (a closed dialog must stay closed)")
 check("innerHTML" not in js, "device names are shown as text, never as markup")
 check("/api/network/vpn/easy" in js and "wipe()" in js and 'addEventListener("close"' in js, "the page calls the API and wipes the config on close")
-check('value="all"' not in html and 'reach === "all"' not in (ROOT / "static/page/vpn.js").read_text(), "the peer generator no longer offers 'everything'")
+check("/api/network/confirm" in js and "keep()" in js, "the page keeps each change itself")
+check('r.status === 401 && !(opts && opts.method && opts.method !== "GET")' in js, "a wrong password or code is shown, not treated as being signed out")
+check('id="devPw"' in html and 'id="devCode"' in html and 'autocomplete="one-time-code"' in html, "the device window asks for the password and code")
+check(js.count("revokeObjectURL") == 1 and vjs.count("revokeObjectURL") == 1, "downloaded configs are released from memory")
+check("/vpn/easy/protect" in js, "the page offers the protection for older VPNs")
+check('const QUICK = "adminvpn"' in vjs and "Managed by Quick VPN" in vjs and "reserved for Quick VPN" in vjs, "the advanced editor leaves Quick VPN's interface alone")
+check('value="all"' not in html and 'reach === "all"' not in vjs, "the peer generator no longer offers 'everything'")
 check("page/vpneasy.js" in (ROOT / "packaging/build.sh").read_text(), "the build checks the new script is there")
-r = subprocess.run(["node", "--check", str(ROOT / "static/page/vpneasy.js")], capture_output=True, text=True)
-check(r.returncode == 0, "vpneasy.js has a syntax error: " + r.stderr[:200])
+for f in ("static/page/vpneasy.js", "static/page/vpn.js"):
+    r = subprocess.run(["node", "--check", str(ROOT / f)], capture_output=True, text=True)
+    check(r.returncode == 0, f"{f} has a syntax error: " + r.stderr[:200])
 check("wireguard-tools" in (ROOT / "packaging/build.sh").read_text() and "wg:WireGuard" in (ROOT / "packaging/files/usr/sbin/adminpanel-selfcheck").read_text(),
       "wireguard-tools is in the package's dependencies and the self-check")
 

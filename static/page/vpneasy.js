@@ -9,7 +9,8 @@
 
   async function api(path, opts) {
     const r = await fetch(path, opts);
-    if (r.status === 401) { location.href = "/login.html"; throw new Error("not logged in"); }
+    // A 401 on a change is a wrong password or code (step-up), not a lost session: show it (as panel.js does)
+    if (r.status === 401 && !(opts && opts.method && opts.method !== "GET")) { location.href = "/login.html"; throw new Error("not logged in"); }
     return r;
   }
   async function errText(r) {
@@ -47,6 +48,37 @@
     "Cloud servers (AWS, Lightsail, Azure, DigitalOcean and so on) have a second firewall in the provider's own website. " +
     "Open UDP port " + port + " there too, or devices cannot connect.");
 
+  async function keep() {
+    for (let i = 0; i < 8; i++) {
+      try {
+        const r = await api("/api/network/confirm", { method: "POST" });
+        if (r.ok) return "";
+        if (r.status === 400) return await errText(r);          // nothing is waiting: it was already undone
+      } catch (e) { /* the connection is coming back (adding or removing a device restarts the tunnel) */ }
+      await new Promise((res) => setTimeout(res, 3000));
+    }
+    return "The panel could not be reached to keep the change, so it will undo itself.";
+  }
+  const refreshAdvanced = () => { try { if (typeof loadConfig === "function") loadConfig(false); } catch (e) {} };
+  async function change(path, body) {
+    /* POST a change, then keep it. Returns [response JSON or null, error text or ""]. */
+    let r;
+    try { r = await api(path, { method: "POST", headers: JSON_H, body: JSON.stringify(body || {}) }); }
+    catch (e) { return [null, "The connection dropped. If the change went through, it undoes itself in two minutes unless you press Keep changes in the box above."]; }
+    if (!r.ok) return [null, await errText(r)];
+    const j = await r.json();
+    const msg = j.pending ? await keep() : "";
+    refreshAdvanced();
+    return [j, msg];
+  }
+  const stepUp = (pw, code) => ({ password: pw.value, code: code.value.replace(/\s+/g, "") });
+  function stepFields() {
+    const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Your panel password", "aria-label": "Your panel password" });
+    const code = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "8", placeholder: "2FA code",
+      "aria-label": "Code from your authenticator app", style: "width:110px" });
+    return [pw, code];
+  }
+
   async function load() {
     try {
       const r = await api("/api/network/vpn/easy?panel_port=" + PANEL_PORT);
@@ -73,22 +105,27 @@
 
   function renderOff(d) {
     const port = h("input", { type: "number", min: "1024", max: "65535", value: "51820", style: "width:100px" });
+    const [pw, code] = stepFields();
     const go = btn("Turn on the VPN", async () => {
       const p = Number(port.value);
       if (!Number.isInteger(p) || p < 1024 || p > 65535) { alert("The port must be a number from 1024 to 65535."); return; }
+      if (!pw.value || code.value.trim().length < 6) { alert("Enter your panel password and the code from your authenticator app."); return; }
       busy = true; go.disabled = true; go.textContent = "Turning on…";
-      const r = await api("/api/network/vpn/easy/enable", { method: "POST", headers: JSON_H, body: JSON.stringify({ port: p, panel_port: PANEL_PORT }) });
+      const [j, msg] = await change("/api/network/vpn/easy/enable", { port: p, panel_port: PANEL_PORT, ...stepUp(pw, code) });
+      pw.value = ""; code.value = "";
       busy = false;
-      if (!r.ok) { go.disabled = false; go.textContent = "Turn on the VPN"; alert(await errText(r)); return; }
-      const j = await r.json();
-      const bad = Object.entries(j.firewall || {}).filter(([, v]) => v !== "ok");
+      if (!j) { go.disabled = false; go.textContent = "Turn on the VPN"; alert(msg); return; }
       await load();
+      if (msg) { alert("The VPN was not kept: " + msg); return; }
+      const bad = Object.entries(j.firewall || {}).filter(([, v]) => v !== "ok");
       if (bad.length) alert("The VPN is on, but the firewall rule could not be added automatically (" + bad.map(([k, v]) => k + ": " + v).join("; ") + "). Add it on the Firewall page.");
     }, "primary");
     const out = [
       h("p", { class: "big", text: "The VPN is off" }),
-      h("p", {}, "Turning it on creates a private network that only your own devices can join, opens its port in this server's firewall, and starts the tunnel. You can turn it off again at any time."),
-      h("div", { class: "row" }, h("label", {}, "UDP port ", port), go),
+      h("p", {}, "Turning it on creates a private network that only your own devices can join, opens its port in this server's firewall, and starts the tunnel. Devices on it can reach this server only. You can turn it off again at any time."),
+      h("div", { class: "row" }, h("label", {}, "UDP port ", port)),
+      h("div", { class: "row" }, pw, code, go),
+      muted("Your password and 2FA code are asked again because this opens a new way into the server."),
       cloudNote("51820 (or the port you chose)"),
     ];
     if (d.kernel === false) out.push(warn("This server's kernel may not support WireGuard. If turning it on fails, that is why."));
@@ -114,6 +151,10 @@
     if (d.signin && d.signin.enabled && !d.signin.covered) {
       out.push(warn("\"Where people may sign in from\" (Accounts, Panel access) is on and does not include " + d.subnet +
         ", so the panel will refuse devices that connect through the VPN. Add " + d.subnet + " to that list."));
+    }
+    if (!d.isolated) {
+      out.push(h("p", { class: "warn" }, "This VPN was made before the rule that keeps its devices from reaching anything but this server. ",
+        btn("Add the protection", protect)));
     }
     out.push(cloudNote(d.port));
 
@@ -151,18 +192,26 @@
   async function removeDevice(x) {
     if (!confirm("Remove \"" + x.label + "\"?\n\nIt is disconnected at once and can't connect again unless you add it as a new device.")) return;
     busy = true;
-    const r = await api("/api/network/vpn/easy/revoke", { method: "POST", headers: JSON_H, body: JSON.stringify({ public_key: x.public_key }) });
+    const [, msg] = await change("/api/network/vpn/easy/revoke", { public_key: x.public_key });
     busy = false;
-    if (!r.ok) alert(await errText(r));
+    if (msg) alert(msg);
+    load();
+  }
+
+  async function protect() {
+    busy = true;
+    const [, msg] = await change("/api/network/vpn/easy/protect", {});
+    busy = false;
+    if (msg) alert(msg);
     load();
   }
 
   async function turnOff() {
     if (!confirm("Turn the VPN off?\n\nEvery device is disconnected and the VPN's firewall rules are removed. Your device list is deleted; to use the VPN again you add each device again.")) return;
     busy = true;
-    const r = await api("/api/network/vpn/easy/disable", { method: "POST", headers: JSON_H, body: JSON.stringify({ panel_port: PANEL_PORT }) });
+    const [, msg] = await change("/api/network/vpn/easy/disable", { panel_port: PANEL_PORT });
     busy = false;
-    if (!r.ok) alert(await errText(r));
+    if (msg) alert(msg);
     load();
   }
 
@@ -172,6 +221,7 @@
     $("devName").value = "";
     let host = ""; try { host = localStorage.getItem("vpnHost") || ""; } catch (e) {}
     $("devHost").value = host || (data && data.host) || "";
+    $("devPw").value = ""; $("devCode").value = "";
     $("devErr").textContent = ""; $("dres").hidden = true; $("dform").hidden = false;
     dlg.showModal();
     $("devName").focus();
@@ -188,7 +238,7 @@
     rows.forEach((row, y) => { for (let x = 0; x < n; x++) if (row[x] === "1") ctx.fillRect((x + border) * scale, (y + border) * scale, scale, scale); });
   }
   function wipe() {
-    conf = ""; $("devconf").textContent = "";
+    conf = ""; $("devconf").textContent = ""; $("devPw").value = ""; $("devCode").value = "";
     const cv = $("devqr"); cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); cv.width = cv.height = 1;
     $("dres").hidden = true; $("dform").hidden = false;
   }
@@ -201,18 +251,21 @@
     a.href = URL.createObjectURL(new Blob([conf], { type: "text/plain" }));
     a.download = (confName.replace(/[^A-Za-z0-9._-]+/g, "-") || "device") + ".conf";
     document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);           // the file holds the device's private key
   };
   $("devGo").onclick = async () => {
     const label = $("devName").value.trim(), endpoint = $("devHost").value.trim();
     $("devErr").textContent = "";
     if (!label) { $("devErr").textContent = "Give the device a name."; return; }
     if (!endpoint) { $("devErr").textContent = "Enter this server's address."; return; }
-    $("devGo").disabled = true; busy = true;
-    let r;
-    try { r = await api("/api/network/vpn/easy/device", { method: "POST", headers: JSON_H, body: JSON.stringify({ label, endpoint }) }); }
-    finally { $("devGo").disabled = false; busy = false; }
-    if (!r.ok) { $("devErr").textContent = await errText(r); return; }
-    const d = await r.json();
+    if (!$("devPw").value || $("devCode").value.trim().length < 6) { $("devErr").textContent = "Enter your panel password and 2FA code."; return; }
+    $("devGo").disabled = true; busy = true; $("devErr").textContent = "Adding…";
+    let d, msg;
+    try { [d, msg] = await change("/api/network/vpn/easy/device", { label, endpoint, ...stepUp($("devPw"), $("devCode")) }); }
+    finally { $("devGo").disabled = false; busy = false; $("devPw").value = ""; $("devCode").value = ""; }
+    if (!d) { $("devErr").textContent = msg; return; }
+    if (msg) { $("devErr").textContent = "The device was not added: " + msg; return; }   // never show a config that was undone
+    $("devErr").textContent = "";
     try { localStorage.setItem("vpnHost", endpoint.replace(/:\d+$/, "")); } catch (e) {}
     conf = d.conf; confName = d.label;
     $("devTitle").textContent = d.label;

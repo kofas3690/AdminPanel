@@ -39,7 +39,7 @@ LABELS = dict(auditview.LABELS, **{
     "push_view": "Push alerts viewed", "push_test": "Push test sent", "push_test_failed": "Push test failed",
     "phone_paired": "Phone paired", "phone_revoked": "Phone removed", "phone_pair_started": "Phone pairing started", "phone_pair_failed": "Phone pairing failed",
     "power_action": "Power action", "power_refused": "Power action refused", "net_apply": "Network change applied", "net_revert": "Network change reverted",
-    "net_confirm": "Network change confirmed", "vpn_easy_enable": "VPN turned on", "vpn_easy_disable": "VPN turned off", "vpn_easy_device_added": "VPN device added", "vpn_easy_device_removed": "VPN device removed", "notify_prefs": "Alert settings changed", "notify_device_registered": "Phone alerts turned on",
+    "net_confirm": "Network change confirmed", "vpn_easy_enable": "VPN turned on", "vpn_easy_disable": "VPN turned off", "vpn_easy_device_added": "VPN device added", "vpn_easy_device_removed": "VPN device removed", "vpn_easy_protect": "VPN protection added", "notify_prefs": "Alert settings changed", "notify_device_registered": "Phone alerts turned on",
     "notify_device_removed": "Phone alerts turned off", "service_denied": "Service action refused", "terminal_open": "Terminal opened", "terminal_close": "Terminal closed",
 })
 # What the timeline includes from the audit log (everything else is available in the audit screen but would drown a chronology).
