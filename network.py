@@ -305,13 +305,10 @@ def net_state():
 
 
 def kernel_has_wg():
-    if Path("/sys/module/wireguard").exists():
-        return True
-    try:
-        return subprocess.run(["modinfo", "wireguard"], capture_output=True, timeout=10,
-                              env=ENV).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    """True when the WireGuard module is loaded, otherwise None (unknown). The panel's service runs with
+    ProtectKernelModules=yes, so it cannot look into /lib/modules: an Ubuntu kernel has WireGuard as a module that
+    only loads when the first WireGuard interface is made. If it really is missing, turning the VPN on says so."""
+    return True if Path("/sys/module/wireguard").exists() else None
 
 
 def used_networks(st):

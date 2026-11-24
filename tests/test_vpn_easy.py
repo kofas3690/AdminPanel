@@ -388,6 +388,7 @@ F = Fake()
 network.run = F.run
 network.ipj = F.ipj
 network.fw.run = F.ufw
+check(network.kernel_has_wg() in (True, None), "the WireGuard check never claims a missing module it cannot see")
 network.kernel_has_wg = lambda: True
 
 A = cli("203.0.113.7"); login(A, "boss", "Boss!pass123")
@@ -711,6 +712,8 @@ check('id="srvdlg"' in html and 'id="srvJoin"' in html and 'id="srvPw"' in html 
 check("/vpn/easy/server" in js and "/vpn/easy/join" in js and "renderMember" in js and "Leave the VPN" in js, "the page adds servers, joins and shows a member")
 check('rel: "noopener noreferrer"' in js, "links to a server's panel open without access to this page")
 check("d.rules_ok === false" in js, "the page offers Repair when the routing rules are missing")
+check("!busy && !typing()" in js and "function typing()" in js, "the 10-second refresh never wipes a password, code or join code being typed")
+check("modinfo" not in (ROOT / "network.py").read_text(), "no kernel-module guess that the sandboxed service cannot make")
 check(not re.search(r"#srvdlg\s*\{[^}]*display\s*:", html), "the add-server window has no display of its own")
 check("/vpn/easy/protect" in js, "the page offers the protection for older VPNs")
 check('const QUICK = "adminvpn"' in vjs and "Managed by Quick VPN" in vjs and "reserved for Quick VPN" in vjs, "the advanced editor leaves Quick VPN's interface alone")

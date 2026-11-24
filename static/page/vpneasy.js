@@ -85,7 +85,14 @@
     catch (e) { return; }               // a redirect to the sign-in page, or the network dropped: the next refresh tries again
     if (!r.ok) { box.replaceChildren(h("p", { class: "crit", text: await errText(r) })); return; }
     data = await r.json();
-    if (!busy) render();                // a mistake in drawing the card shows up as an error, it is not swallowed
+    if (!busy && !typing()) render();   // a mistake in drawing the card shows up as an error, it is not swallowed
+  }
+
+  // Redrawing the card replaces its inputs, so never redraw while someone is filling one in
+  function typing() {
+    const a = document.activeElement;
+    if (a && box.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName)) return true;
+    return [...box.querySelectorAll('input[type="password"], input[inputmode="numeric"], textarea')].some((e) => e.value);
   }
 
   function render() {
