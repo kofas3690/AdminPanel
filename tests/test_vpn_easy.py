@@ -651,6 +651,21 @@ check(posts(A, "/server", label="PHONE", endpoint="1.2.3.4").status_code == 400,
 st = A.get(BASE).json()
 check([x["label"] for x in st["devices"]] == ["Phone"] and [x["label"] for x in st["servers"]] == ["testserver1", "srv2"]
       and st["role"] == "hub" and st["relay"] is True and st["hub"] is None, f"status splits devices and servers: {st}")
+# 6.41.0: the VPN alerts read this same status, without a signed-in person behind it
+import vpnhealth
+fw_keep = list(F.fwrules)
+F.fwrules = fw_keep + ["ufw route allow in on adminvpn out on adminvpn comment 'adminpanel vpn relay'"]
+vstat = vpnhealth._read()
+check(vstat["role"] == "hub" and vstat["signin"] is None and [x["label"] for x in vstat["servers"]] == ["testserver1", "srv2"], f"the alerts read the page's status: {vstat}")
+check(vpnhealth.problems(vstat) == [], f"servers that never joined yet raise no alert: {vpnhealth.problems(vstat)}")
+srv_key = next(p["public_key"] for p in F.wg["adminvpn"]["peers"] if p["label"] == "testserver1")
+F.live = {srv_key: 900}
+lost = vpnhealth.problems(vpnhealth._read())
+check([x["id"] for x in lost] == ["vpn-server:10.77.0.129"] and "testserver1" in lost[0]["title"], f"a server silent for 15 minutes is reported: {lost}")
+F.live = {}
+F.fwrules = [r for r in fw_keep if "route allow" not in r]
+check([x["id"] for x in vpnhealth.problems(vpnhealth._read())] == ["vpn-relay-rule"], "a missing relay firewall rule is reported")
+F.fwrules = fw_keep
 F.wg["adminvpn"]["peers"] += [{"label": f"s{i}", "public_key": "S" * 43 + "=", "psk_id": "", "endpoint": "", "allowed_ips": [f"10.77.0.{131 + i}/32"], "keepalive": None}
                               for i in range(network.EASY_SERVERS - 2)]
 check(posts(A, "/server", label="one-too-many", endpoint="1.2.3.4").status_code == 400, "the server limit is enforced")

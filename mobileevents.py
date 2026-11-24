@@ -81,6 +81,12 @@ def classify(a):
         return "disk_health", "host", aid.split(":", 1)[-1], None, None
     if kind == "certificate":
         return "certificate_expiring", "host", None, None, None
+    if kind == "vpn":
+        t = {"vpn-down": "vpn_down", "vpn-unprotected": "vpn_unprotected", "vpn-link": "vpn_link_lost", "vpn-never": "vpn_link_lost",
+             "vpn-forwarding": "vpn_relay_broken", "vpn-relay-rule": "vpn_relay_broken", "vpn-udp": "vpn_port_closed"}.get(aid)
+        if aid.startswith("vpn-server:"):
+            return "vpn_server_lost", "vpn_server", aid.split(":", 1)[1], "vpn", None
+        return t or "vpn_problem", "host", None, "vpn", None
     return "alert", "host", None, None, None
 
 
@@ -167,6 +173,13 @@ def _sweep_alerts():
                 held.add(k)
     state["muted_keys"] = sorted(held)
     for k, old in prev.items():
+        if k not in cur and (old.get("type") or "").startswith("vpn_"):
+            if any(k2.split("|")[0] == k.split("|")[0] for k2 in cur):
+                continue                                                        # same alert, other severity
+            back = {"vpn_server_lost": "is back on the VPN", "vpn_link_lost": "VPN link is back", "vpn_down": "The VPN is running again"}.get(old["type"])
+            title = (f"Server {old.get('label') or old.get('name')} {back}" if old["type"] == "vpn_server_lost" else back or "VPN problem cleared")
+            emit("vpn_recovered", "ok", title, "Cleared: " + old["title"], "host", None, "vpn", None)
+            continue
         if k not in cur and old.get("type") in ("service_failed", "backup_failed"):
             still = any(k2.split("|")[0] == k.split("|")[0] for k2 in cur)      # same alert, other severity: not recovered
             if still:
@@ -175,7 +188,9 @@ def _sweep_alerts():
                 emit("service_recovered", "ok", old["title"].replace(" has failed", "") + " is running again", "", "service", old.get("name"), "service", {"name": old.get("name")})
             else:
                 emit("backup_succeeded", "ok", "Backup problem cleared", "", "backup", None, "backups", None)
-    state["active"] = {k: {"title": a["title"], "type": classify(a)[0], "name": classify(a)[2]} for k, a in cur.items()}
+    state["active"] = {k: {"title": a["title"], "type": classify(a)[0], "name": classify(a)[2],
+                           **({"label": a["title"][len("Server "):-len(" lost its VPN link")]} if a.get("id", "").startswith("vpn-server:") else {})}
+                       for k, a in cur.items()}
 
 
 def _sweep_reboot():
