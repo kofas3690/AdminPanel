@@ -166,12 +166,12 @@
     <p class="warn"><strong>Shown once.</strong> It works like a key: whoever has it can join as this server. Closing this window wipes it from the page, and this server does not keep it.</p>
     <ol>
       <li>On the other server, open AdminPanel at <strong>Networking, Configuration, VPN</strong>.</li>
-      <li>Under <strong>Or join another server's VPN</strong>, paste this code, enter your password and code there, and press <strong>Join</strong>.</li>
+      <li>Under <strong>Or join another server's VPN</strong>, paste this code (or the downloaded WireGuard config), enter your password and code there, and press <strong>Join</strong>.</li>
       <li>It shows as connected here within a few seconds. From your devices, its panel is then at <code id="srvUrl"></code> (or its own port, if different).</li>
     </ol>
     <textarea id="srvJoin" readonly spellcheck="false" style="width:100%; height:110px; font: 12px var(--mono)"></textarea>
     <p><button id="srvCopy">Copy</button><button id="srvDl">Download as a WireGuard config</button><button id="srvDone" class="primary">Done</button></p>
-    <p class="muted">The WireGuard config is for a server without AdminPanel: <code>sudo wg-quick up ./name.conf</code></p>
+    <p class="muted">The WireGuard config works in the other panel's join box too, and on a server without AdminPanel: <code>sudo wg-quick up ./name.conf</code></p>
   </div>
 </dialog>
 

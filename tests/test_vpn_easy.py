@@ -741,6 +741,47 @@ audit = open(os.path.join(d, "audit.log")).read()
 check(code["s"] not in audit and code["p"] not in audit and "apvpn1." not in audit, "the audit log never holds the join code or its keys")
 r = post(A, "/disable", panel_port=8443); keep()
 check(r.status_code == 200 and "udp" not in r.json()["firewall"] and F.wg == {} and F.fwrules == [], "leaving removes the interface and the panel rule, and touches no UDP rule")
+
+# 6.40.0: the server's WireGuard config (the file "Add a server" downloads) works instead of the join code
+CONF = ("[Interface]\r\nPrivateKey = " + code["s"] + "\r\nAddress = 10.77.0.129/32\r\n\r\n# the hub\r\n[Peer]\r\nPublicKey = " + code["k"]
+        + "\r\nPresharedKey = " + code["p"] + "\r\nAllowedIPs = 10.77.0.0/24\r\nEndpoint = 203.0.113.10:51820\r\nPersistentKeepalive = 25\r\n")
+check(network.read_conf(CONF) == network.read_join(j["join"]), "the config and the join code give the same join")
+check(network.read_join("  " + CONF.replace("[Interface]", "[interface]").replace("PrivateKey = ", "privatekey=")) == network.read_join(j["join"]),
+      "section and key names in any case, with or without spaces")
+bads = [(CONF.replace("[Peer]", "[Peer]\nPostUp = rm -rf /\n"), "runs commands"),
+        (CONF + "\n[Peer]\nPublicKey = " + "Q" * 43 + "=\nAllowedIPs = 10.9.0.0/24\n", "exactly one [Peer]"),
+        (CONF.replace("[Peer]", "[Peerx]"), "unknown section"),
+        (CONF.replace("PresharedKey = " + code["p"], ""), "PresharedKey"),
+        (CONF.replace("PrivateKey = " + code["s"], "PrivateKey = short"), "PrivateKey"),
+        (CONF.replace("Endpoint = 203.0.113.10:51820", ""), "Endpoint"),
+        (CONF.replace("AllowedIPs = 10.77.0.0/24", "AllowedIPs = 0.0.0.0/0"), "all traffic"),
+        (CONF.replace("AllowedIPs = 10.77.0.0/24", "AllowedIPs = 10.78.0.0/24"), "AllowedIPs must include"),
+        (CONF.replace("10.77.0.129/32", "10.77.0.1/32"), "damaged"),
+        (CONF.replace("10.77.0.129/32", "fd00::5/64"), "exactly one IPv4"),
+        (CONF.replace("10.77.0.129/32", "banana"), "not a valid address"),
+        (CONF.replace("203.0.113.10:51820", "10.77.0.1:51820"), "inside the VPN itself"),
+        ("garbage before\n" + CONF, "is not"),
+        (CONF.replace("AllowedIPs = 10.77.0.0/24", "AllowedIPs = 8.8.8.0/24").replace("10.77.0.129/32", "8.8.8.129/32"), "damaged")]
+n_calls = len(F.calls)
+for bad, why in bads:
+    r = A.post(BASE + "/join", json={**S, "join": bad})
+    check(r.status_code == 400 and why in r.json()["detail"], f"a bad config is refused ({why}): {r.status_code} {r.text[:160]}")
+check(not F.wg and not any(c[0] in ("wg-key", "apply") for c in F.calls[n_calls:]), "nothing was made from bad configs")
+r = A.post(BASE + "/join", json={**S, "join": "apvpn1." + base64.urlsafe_b64encode(json.dumps({**code, "e": "10.77.0.1:51820"}).encode()).decode()})
+check(r.status_code == 400 and "inside the VPN itself" in r.json()["detail"], "a join code pointing at a VPN address is refused too")
+r = A.post(BASE + "/join", json={**S, "join": CONF, "panel_port": 8443}); jj = r.json()
+check(r.status_code == 200 and jj["address"] == "10.77.0.129" and jj["subnet"] == "10.77.0.0/24" and jj["endpoint"] == "203.0.113.10:51820", f"joined with the config: {r.text[:200]}")
+m = F.wg["adminvpn"]
+check(m["quick"] == "member" and m["addresses"] == ["10.77.0.129/24"] and m["peers"][0]["public_key"] == code["k"]
+      and m["peers"][0]["allowed_ips"] == ["10.77.0.0/24"] and m["peers"][0]["keepalive"] == 25, f"the same member as with the code: {m}")
+imports = [c[1] for c in F.calls if c[0] == "wg-key"][-2:]
+check([(x["op"], x["value"]) for x in imports] == [("import-private", code["s"]), ("import-psk", code["p"])], "the config's keys are stored on this server")
+keep()
+audit = open(os.path.join(d, "audit.log")).read()
+check('"source": "config"' in audit or "source=config" in audit or "'source': 'config'" in audit, "the audit log says the join used a config")
+check(code["s"] not in audit and code["p"] not in audit and "[Interface]" not in audit, "the audit log never holds the config or its keys")
+post(A, "/disable", panel_port=8443); keep()
+check(F.wg == {}, "left again")
 F.reset(); F.wg = hub_wg
 
 # other VPN interfaces are left alone
@@ -768,6 +809,8 @@ check(js.count("revokeObjectURL") == 2 and vjs.count("revokeObjectURL") == 1, "d
 check('id="srvdlg"' in html and 'id="srvJoin"' in html and 'id="srvPw"' in html and 'id="srvCode"' in html, "the add-server window asks for the password and code and shows the code")
 check("/vpn/easy/server" in js and "/vpn/easy/join" in js and "renderMember" in js and "Leave the VPN" in js, "the page adds servers, joins and shows a member")
 check('rel: "noopener noreferrer"' in js, "links to a server's panel open without access to this page")
+check('accept: ".conf,text/plain"' in js and "readAsText" in js and "f.size > 4000" in js and "Choose a .conf file" in js, "the join form can read a .conf file")
+check("or the downloaded WireGuard config" in html, "the add-server window says the config works for joining too")
 check("d.rules_ok === false" in js, "the page offers Repair when the routing rules are missing")
 check("publicHost(host)" in js and "function inVpn" in js, "the add windows never prefill a VPN address")
 check("!busy && !typing()" in js and "function typing()" in js, "the 10-second refresh never wipes a password, code or join code being typed")

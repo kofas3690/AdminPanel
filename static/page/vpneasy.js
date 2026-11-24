@@ -145,11 +145,27 @@
       muted("Your password and 2FA code are asked again because this opens a new way into the server."),
       cloudNote("51820 (or the port you chose)"),
     ];
-    const join = h("textarea", { placeholder: "apvpn1.…", spellcheck: "false", "aria-label": "Join code",
-      style: "width:100%; height:70px; font: 12px var(--mono)" });
+    const join = h("textarea", { placeholder: "apvpn1.…  or the WireGuard config ([Interface] …)", spellcheck: "false", "aria-label": "Join code or WireGuard config",
+      style: "width:100%; height:110px; font: 12px var(--mono)" });
+    // The config file that "Add a server" offers to download works too: read here, it only leaves this page in the join call
+    const file = h("input", { type: "file", accept: ".conf,text/plain", "aria-label": "WireGuard config file", style: "display:none" });
+    file.onchange = () => {
+      const f = file.files && file.files[0];
+      file.value = "";
+      if (!f) return;
+      if (f.size > 4000) { alert("That file is too big for a WireGuard config. Choose the .conf that Add a server downloaded."); return; }
+      const rd = new FileReader();
+      rd.onload = () => {
+        const t = String(rd.result || "");
+        if (!/\[interface\]/i.test(t)) { alert("That file is not a WireGuard config (it has no [Interface] section)."); return; }
+        join.value = t;
+      };
+      rd.readAsText(f);
+    };
+    const pick = btn("Choose a .conf file…", () => file.click());
     const [jpw, jcode] = stepFields();
     const jgo = btn("Join", async () => {
-      if (!join.value.trim()) { alert("Paste the join code first."); return; }
+      if (!join.value.trim()) { alert("Paste the join code, or choose the server's WireGuard config file, first."); return; }
       if (!jpw.value || jcode.value.trim().length < 6) { alert("Enter your panel password and the code from your authenticator app."); return; }
       busy = true; jgo.disabled = true; jgo.textContent = "Joining…";
       const [r, msg] = await change("/api/network/vpn/easy/join", { join: join.value, panel_port: PANEL_PORT, ...stepUp(jpw, jcode) });
@@ -161,8 +177,8 @@
       if (msg) alert("Joining was not kept: " + msg);
     }, "primary");
     out.push(h("h3", { text: "Or join another server's VPN" }),
-      h("p", {}, "On the server that runs the VPN, choose ", h("strong", { text: "Add a server" }), " and paste the join code it gives you here. This server then becomes reachable from your devices, without opening any port on it."),
-      join, h("div", { class: "row" }, jpw, jcode, jgo));
+      h("p", {}, "On the server that runs the VPN, choose ", h("strong", { text: "Add a server" }), " and paste the join code it gives you here, or the WireGuard config it lets you download (paste its text, or choose the file). This server then becomes reachable from your devices, without opening any port on it."),
+      join, h("div", { class: "row" }, pick, file), h("div", { class: "row" }, jpw, jcode, jgo));
     if (d.kernel === false) out.push(warn("This server's kernel may not support WireGuard. If turning it on fails, that is why."));
     return out;
   }

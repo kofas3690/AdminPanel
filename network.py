@@ -637,7 +637,67 @@ def make_join(conf, address, net):
     return JOIN_PREFIX + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
+CONF_HOOKS = {"preup", "postup", "predown", "postdown"}
+
+
+def read_conf(text):
+    """A server's WireGuard config, the file "Add a server" offers to download, used instead of the join code.
+    Only what a join code carries is taken from it (the server's private key and address, the hub's public key,
+    preshared key and endpoint, the VPN network); DNS, MTU and keepalive lines are ignored, and nothing in it is ever
+    run. It is checked by the same rules as a join code."""
+    def bad(why):
+        return HTTPException(400, "This WireGuard config cannot be used to join: " + why)
+    sec, iface, peers = None, {}, []
+    for raw in str(text).splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1].strip().lower()
+            if sec == "peer":
+                peers.append({})
+            elif sec != "interface":
+                raise bad(f"it has an unknown section {line[:40]}.")
+            continue
+        k, eq, v = line.partition("=")
+        k, v = k.strip().lower(), v.strip()
+        if not eq or sec is None:
+            raise bad("a line is not \"Name = value\" inside [Interface] or [Peer].")
+        if k in CONF_HOOKS:
+            raise bad(f"it runs commands ({k}). Use the file made by Add a server, which has none.")
+        (iface if sec == "interface" else peers[-1]).setdefault(k, v)
+    if len(peers) != 1:
+        raise bad(f"it must have exactly one [Peer], the server that runs the VPN (it has {len(peers)}).")
+    peer = peers[0]
+    for name, where, key in (("PrivateKey", iface, "privatekey"), ("PublicKey", peer, "publickey"), ("PresharedKey", peer, "presharedkey")):
+        if KEY_RE.fullmatch(where.get(key, "")) is None:
+            raise bad(f"{name} is missing or not a WireGuard key.")
+    e = peer.get("endpoint", "")
+    if not 3 <= len(e) <= 300 or any(c.isspace() for c in e):
+        raise bad("Endpoint (the address of the server that runs the VPN) is missing.")
+    addrs = [x.strip() for x in iface.get("address", "").split(",") if x.strip()]
+    try:
+        ips = [ipaddress.ip_interface(x) for x in addrs]
+        allowed = [ipaddress.ip_network(x.strip(), strict=False) for x in peer.get("allowedips", "").split(",") if x.strip()]
+    except ValueError:
+        raise bad("Address or AllowedIPs is not a valid address.")
+    v4 = [i for i in ips if i.version == 4]
+    if len(v4) != 1:
+        raise bad("it must have exactly one IPv4 Address.")
+    ip = v4[0].ip
+    if any(n.prefixlen == 0 for n in allowed):
+        raise bad("it sends all traffic through the VPN (AllowedIPs 0.0.0.0/0). A joined server only carries the VPN's own network.")
+    n = next((n for n in allowed if n.version == 4 and n.prefixlen == 24 and ip in n), None)
+    if n is None:
+        raise bad("AllowedIPs must include the VPN's network, a /24 that holds this server's Address.")
+    data = {"v": 1, "e": e, "k": peer["publickey"], "p": peer["presharedkey"], "s": iface["privatekey"], "a": f"{ip}/24", "n": str(n)}
+    return read_join(JOIN_PREFIX + base64.urlsafe_b64encode(json.dumps(data).encode()).decode())
+
+
 def read_join(text):
+    """A join code, or (since 6.40.0) the server's WireGuard config file instead."""
+    if "[interface]" in str(text).lower():
+        return read_conf(text)
     bad = HTTPException(400, "The join code is damaged or incomplete. Copy it again, all of it.")
     t = "".join(str(text).split())         # copying can add line breaks and spaces
     if not t.startswith(JOIN_PREFIX):
@@ -663,6 +723,14 @@ def read_join(text):
     if (n.version != 4 or n.prefixlen != 24 or not n.is_private or a.network != n
             or a.ip in (n.network_address, n.broadcast_address, n.network_address + 1)):
         raise bad
+    host = e.rsplit(":", 1)[0].strip("[]") if ":" in e else e
+    try:
+        inside = ipaddress.ip_address(host) in n
+    except ValueError:
+        inside = False
+    if inside:
+        raise HTTPException(400, f"The address of the server that runs the VPN is {host}, an address inside the VPN itself, so this "
+                                 "server could never reach it. Make a new code or config on that server with its public IP or name.")
     return {"e": e, "k": data["k"], "p": data["p"], "s": data["s"], "a": str(a), "n": str(n)}
 
 
@@ -676,7 +744,7 @@ def easy_add_server(body: EasyServer, request: Request, user: str = Depends(curr
 
 
 class EasyJoin(Step):
-    join: str = Field(min_length=10, max_length=2000)
+    join: str = Field(min_length=10, max_length=4000)     # a join code, or the server's WireGuard config
     panel_port: int | None = Field(default=None, ge=1, le=65535)
 
 
@@ -712,7 +780,8 @@ def easy_join(body: EasyJoin, request: Request, user: str = Depends(current_user
             pend = apply_change(wg, request)
             ok = True
         finally:
-            audit(user, request.client.host, "vpn_easy_join", hub=data["e"], address=data["a"], ok=ok)
+            audit(user, request.client.host, "vpn_easy_join", hub=data["e"], address=data["a"],
+                  source="config" if "[interface]" in body.join.lower() else "code", ok=ok)
     result = {}
     if body.panel_port:
         result["panel"] = fw_allow(body.panel_port, "tcp", data["n"])
