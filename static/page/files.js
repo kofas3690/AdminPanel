@@ -52,7 +52,7 @@ function icon(kind) {
   return s;
 }
 const EXT = (n) => { const i = n.lastIndexOf("."); return i > 0 ? n.slice(i + 1).toLowerCase() : ""; };
-const TEXT_EXT = new Set("txt md log conf cfg ini json yaml yml xml html htm css js mjs ts py sh bash zsh service timer socket target path toml csv tsv sql env rc list sources gitignore php rb go rs c h cpp hpp java lua pl properties".split(" "));
+const TEXT_EXT = new Set(("txt md markdown log conf cfg config ini json jsonc yaml yml xml html htm xhtml css scss sass less js mjs cjs jsx ts tsx py pyw sh bash zsh ksh service timer socket mount target path network netdev link desktop toml csv tsv sql env rc list sources repo gitignore gitattributes php rb go rs c h cpp cc hpp java kt swift lua pl pm properties patch diff mk make cmake gradle awk tf hcl vue svelte ps1 bat cmd").split(" "));
 const IMG_EXT = new Set("png jpg jpeg gif webp bmp svg ico".split(" "));
 const ARC_EXT = new Set("zip tar gz tgz xz bz2 7z rar zst deb".split(" "));
 const isDirEntry = (e) => e.type === "dir" || e.link_dir;
@@ -447,7 +447,17 @@ main.addEventListener("drop", (e) => {
   if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); uploadFiles(Array.from(e.dataTransfer.files)); }
 });
 
-/* editor */
+/* editor: the code editor from editor.js, in a dialog */
+let ED = null;                                             // made the first time a file is opened
+function editor() {
+  if (!ED) {
+    ED = CodeEditor.attach($("ehost"), {
+      onSave: saveEditor,
+      onChange: (ed) => { $("edirty").hidden = !ed.dirty; },
+    });
+  }
+  return ED;
+}
 async function openEditor(name) {
   const path = join(S.path, name);
   const r = await A(U("read", { path }));
@@ -460,25 +470,37 @@ async function openEditor(name) {
   const d = await r.json();
   S.editing = { path, version: d.version };
   $("etitle").textContent = path;
-  $("etext").value = d.text;
   $("emsg").textContent = "";
+  $("edirty").hidden = true;
   $("editor").showModal();
-  $("etext").focus();
+  const ed = editor();                                     // attached while the dialog is open, so sizes are real
+  ed.setText(d.text, path);                                // the whole path, so /etc/nginx/... is recognised
+  ed.focus();
 }
 async function saveEditor() {
   const e = S.editing;
-  if (!e) return;
+  if (!e || !ED) return;
+  $("emsg").textContent = "Saving\u2026";
   const r = await A(U("write"), { method: "PUT", headers: JSON_H,
-    body: JSON.stringify({ path: e.path, text: $("etext").value, version: e.version }) });
+    body: JSON.stringify({ path: e.path, text: ED.getText(), version: e.version }) });
   if (!r.ok) { $("emsg").textContent = await errText(r); return; }
   e.version = (await r.json()).version;
+  ED.markSaved();
+  $("edirty").hidden = true;
   $("emsg").textContent = "Saved " + new Date().toLocaleTimeString();
   refresh();
 }
+function closeEditor() {
+  if (ED && ED.dirty && !confirm("This file has changes that are not saved. Close it anyway?")) return;
+  $("editor").close();
+}
 $("esave").onclick = saveEditor;
-$("eclose").onclick = () => $("editor").close();
-$("etext").addEventListener("keydown", (ev) => {
-  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); saveEditor(); }
+$("eclose").onclick = closeEditor;
+$("efind").onclick = () => editor().find(false);
+$("ebig").onclick = () => { $("editor").classList.toggle("big"); editor().focus(); };
+$("editor").addEventListener("cancel", (e) => { e.preventDefault(); closeEditor(); });   // Esc
+addEventListener("beforeunload", (e) => {
+  if (ED && ED.dirty && $("editor").open) { e.preventDefault(); e.returnValue = ""; }
 });
 
 /* properties */
@@ -565,7 +587,7 @@ $("main").addEventListener("contextmenu", (e) => {
     const sel = selected(), one = sel.length === 1;
     const items = [];
     if (one) items.push(["Open", () => openEntry(sel[0])]);
-    if (one && sel[0].type === "file") items.push(["Download", () => download(sel[0].name)]);
+    if (one && sel[0].type === "file") items.push(["Edit", () => openEditor(sel[0].name)], ["Download", () => download(sel[0].name)]);
     items.push("-", ["Cut", () => clipSet("cut")], ["Copy", () => clipSet("copy")]);
     if (S.clip && S.clip.user === S.user && one && isDirEntry(sel[0])) items.push(["Paste into folder", async () => { await go(join(S.path, sel[0].name)); paste(); }]);
     items.push("-");

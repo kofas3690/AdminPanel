@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>File manager</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/editor.css">
 <script src="/theme.js"></script>
 <script src="/shell.js" defer></script>
 <script src="/sshkey-ui.js" defer></script>
@@ -54,7 +55,15 @@
   .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 94vw; }
   dialog::backdrop { background: var(--backdrop); }
-  #editor { width: min(900px, 94vw); }
+  #editor { width: min(1040px, 96vw); height: min(760px, 80vh); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  #editor.big { width: 98vw; height: 94vh; max-width: none; }
+  .edbar { display: flex; align-items: center; gap: 8px; }
+  .edbar button { margin: 0; padding: 5px 12px; }
+  .edname { font-family: var(--mono); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #edirty { color: var(--warn); margin-left: 6px; font-weight: 700; }
+  .edgap { flex: 1; }
+  #ehost { flex: 1; min-height: 0; }
+  .edfoot { min-height: 20px; font-size: 13px; }
   #pdlg { width: min(520px, 94vw); }
   @media (max-width: 900px) { .fx { grid-template-columns: 1fr; } #tree { display: none; } #filter { width: 120px; } }
 </style>
@@ -128,10 +137,17 @@
 <input type="file" id="picker" multiple hidden>
 <div id="ctx" class="ctx" hidden></div>
 
-<dialog id="editor">
-  <h2 id="etitle" style="margin-top:0"></h2>
-  <textarea id="etext" spellcheck="false"></textarea>
-  <p><button id="esave" class="primary">Save</button><button id="eclose">Close</button> <span id="emsg" class="muted"></span></p>
+<dialog id="editor" aria-label="Edit a file">
+  <div class="edbar">
+    <span class="edname"><span id="etitle"></span><span id="edirty" hidden title="Not saved yet">●</span></span>
+    <span class="edgap"></span>
+    <button id="efind" type="button" title="Find and replace (Ctrl+F)">Find</button>
+    <button id="ebig" type="button" title="Use the whole window">Expand</button>
+    <button id="esave" type="button" class="primary" title="Save (Ctrl+S)">Save</button>
+    <button id="eclose" type="button">Close</button>
+  </div>
+  <div id="ehost"></div>
+  <div class="edfoot"><span id="emsg" class="muted"></span></div>
 </dialog>
 
 <dialog id="pdlg">
@@ -140,4 +156,5 @@
   <p><button id="pclose">Close</button></p>
 </dialog>
 
+<script src="/page/editor.js"></script>
 <script src="/page/files.js"></script>

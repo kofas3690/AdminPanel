@@ -35,7 +35,7 @@
 | **Users** | Create, lock, unlock, delete Linux accounts and set passwords |
 | **Themes** | Dark and Light, switched from the top bar and remembered per browser |
 | **Terminal** | Browser terminal (xterm.js) over SSH to this machine, password or **SSH key** |
-| **File manager** | Explorer-style SFTP browser: upload, download, edit, as a chosen non-root account, password or **SSH key** |
+| **File manager** | Explorer-style SFTP browser: upload, download, and a **code editor** with line numbers, colours for Python, JavaScript, HTML, CSS, Java, shell and 20 more, find and replace; as a chosen non-root account, password or **SSH key** |
 | **Storage** | Disks and mounts, partitions, LVM, RAID (mdadm), LUKS encryption, iSCSI initiator and target, secure erase jobs |
 | **Network** | Live activity, IP configuration, bridges, VLANs, bonds, WireGuard VPN (including full tunnel, peer config generator), gateway/NAT, proxies, automatic rollback of risky changes |
 | **Audit trail** | Every administrative action is written to a JSON-lines audit log |
@@ -143,7 +143,7 @@ AdminPanel/
 ├── network.py
 ├── terminal.py, sshkeys.py
 ├── create_user.py, enroll_2fa.py
-├── static/                HTML, CSS and JS (xterm.js bundled in static/vendor)
+├── static/                HTML, CSS and JS (code editor in static/page/editor.js, xterm.js in static/vendor)
 ├── system/                Reference copies of the root helpers
 ├── packaging/             build.sh, collect.sh, debian/ scripts, files/, live/ helpers
 ├── docs/INSTALL.md        Full setup guide
