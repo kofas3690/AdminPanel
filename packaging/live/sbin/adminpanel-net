@@ -35,6 +35,16 @@ KEEP_DAYS = 7
 SPARE_KEYS = 40                 # keys per interface name that no applied setting uses (drafts, abandoned devices)
 ISOLATE_TABLE = 7077            # routing table and rule priority for an isolated VPN (Quick VPN's adminvpn)
 ISOLATE_PRIORITY = 77           # before other software's rules (Tailscale uses 5210 and up); "local" (0) still wins
+LOCAL_PRIORITY = 74             # this server's own traffic to the VPN uses the normal routes
+RELAY_TABLE = 7078              # where traffic from the VPN's servers may go: the VPN network, nothing else
+RELAY_PRIORITY = 76
+GUARD_TABLE = 7079              # traffic to the VPN that came in some other way is refused
+GUARD_PRIORITY = 78
+MAX_PEERS = 250
+SYSCTL_FILE = Path("/etc/sysctl.d/60-adminpanel-vpn.conf")
+UFW = "/usr/sbin/ufw"
+RELAY_COMMENT = "adminpanel vpn relay"
+RELAY_LINE = re.compile(r"ufw route allow in on (\S+) out on (\S+) comment ['\"]?" + RELAY_COMMENT + r"['\"]?")
 HEADER = "# Managed by the admin panel. Changes made by hand will be overwritten.\n"
 ENV_BEGIN = "# BEGIN adminpanel proxy (managed by the admin panel)"
 ENV_END = "# END adminpanel proxy"
@@ -269,6 +279,8 @@ def validate_wg(wg_in, items_out, old, admin_ip):
             need(isinstance(it, dict), "invalid settings")
             isolate = it.get("isolate", False)
             need(isinstance(isolate, bool), "invalid isolate setting")
+            quick = it.get("quick", "")
+            need(quick in ("", "hub", "member"), "invalid Quick VPN role")
             gw = it.get("gateway")
             need(not (isinstance(gw, dict) and any(gw.get(k) for k in ("forward", "nat", "forward_in"))),
                  "the gateway options (forwarding and NAT) are not available yet")
@@ -280,6 +292,20 @@ def validate_wg(wg_in, items_out, old, admin_ip):
             addrs = [fmt_iface(a) for a in as_list(it.get("addresses"), 8, "addresses")]
             need(addrs, "at least one address is required, for example 10.8.0.2/24")
             own = [ipaddress.ip_interface(a).network for a in addrs]
+            relay = it.get("relay")
+            if relay in (None, "", {}):
+                relay = None
+            else:
+                need(isolate, "a relay needs an isolated interface")
+                need(isinstance(relay, dict) and isinstance(relay.get("servers"), str), "invalid relay setting")
+                try:
+                    rnet = ipaddress.ip_network(relay["servers"])
+                except ValueError:
+                    raise Bad("invalid relay network")
+                need(rnet.version == 4 and 25 <= rnet.prefixlen <= 30, "the relay network must be an IPv4 /25 to /30")
+                need(any(o.version == 4 and rnet.subnet_of(o) and rnet != o for o in own),
+                     "the relay network must be part of this interface's network")
+                relay = {"servers": str(rnet)}
             for n in own:
                 for iface, ln in local:
                     need(iface == name or ln.version != n.version or not ln.overlaps(n),
@@ -300,7 +326,7 @@ def validate_wg(wg_in, items_out, old, admin_ip):
                 need(port not in ports, f"port {port} is already used by {ports.get(port)}")
                 ports[port] = name
             peers_in = it.get("peers", [])
-            need(isinstance(peers_in, list) and len(peers_in) <= 64, "too many peers")
+            need(isinstance(peers_in, list) and len(peers_in) <= MAX_PEERS, "too many peers")
             peers, seen_keys, seen_allowed, endpoints = [], set(), set(), []
             for i, p in enumerate(peers_in, 1):
                 try:
@@ -358,7 +384,7 @@ def validate_wg(wg_in, items_out, old, admin_ip):
                          f"the endpoint {ep} lies inside the allowed network {s}, which would send the tunnel's own traffic into itself")
             claimed += [(name, n) for n in own] + [(name, ipaddress.ip_network(s)) for s in seen_allowed]
             out[name] = {"kind": "wireguard", "key_id": kid, "listen_port": port, "addresses": addrs,
-                         "dns": dns, "mtu": mtu, "peers": peers, "isolate": isolate}
+                         "dns": dns, "mtu": mtu, "peers": peers, "isolate": isolate, "quick": quick, "relay": relay}
         except Bad as e:
             raise Bad(f"{name}: {e}")
     need(sum(1 for it in out.values() if it["isolate"]) <= 1, "only one VPN interface can be isolated")
@@ -524,11 +550,76 @@ def render_wg_network(name, it):
             seen.add(a)
             text += f"\n[Route]\nDestination={a}\n"
     if it.get("isolate"):
-        text += (f"\n# Devices on {name} reach this server only. Anything else that arrives on it is refused,\n"
-                 f"# even if IP forwarding is on. Addresses of this server itself are found first (table local).\n"
-                 f"[RoutingPolicyRule]\nIncomingInterface={name}\nTable={ISOLATE_TABLE}\nPriority={ISOLATE_PRIORITY}\n"
-                 f"\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable={ISOLATE_TABLE}\n")
+        text += render_isolation(name, it)
     return text
+
+
+def render_isolation(name, it):
+    """Policy routing for an isolated VPN interface. Rules, first match wins (local addresses, table 0, come first):
+      74  this server's own traffic to the VPN network uses the normal routes
+      76  (relay) traffic from the VPN's servers may go anywhere in the VPN network, nothing beyond
+      77  any other traffic that arrives on the VPN may go to the VPN's servers (relay), nothing else
+      78  traffic to the VPN network that came in some other way (another network card) is refused
+    Without a relay, devices reach this server only. These hold whatever IP forwarding and the firewall say."""
+    v4 = [ipaddress.ip_interface(a) for a in it["addresses"] if ipaddress.ip_interface(a).version == 4]
+    net = str(v4[0].network) if v4 else ""
+    relay = it.get("relay")
+    t = (f"\n# Devices on {name} reach this server{' and the VPN servers listed below' if relay else ' only'}. Anything else that\n"
+         f"# arrives on it is refused, even if IP forwarding is on. Addresses of this server itself are found first.\n")
+    if net:
+        t += f"[RoutingPolicyRule]\nIncomingInterface=lo\nTo={net}\nTable=main\nPriority={LOCAL_PRIORITY}\n\n"
+    if relay:
+        t += (f"[RoutingPolicyRule]\nIncomingInterface={name}\nFrom={relay['servers']}\nTable={RELAY_TABLE}\nPriority={RELAY_PRIORITY}\n"
+              f"\n[Route]\nDestination={net}\nTable={RELAY_TABLE}\n"
+              f"\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable={RELAY_TABLE}\n"
+              f"\n[Route]\nDestination={relay['servers']}\nTable={ISOLATE_TABLE}\n\n")
+    t += (f"[RoutingPolicyRule]\nIncomingInterface={name}\nTable={ISOLATE_TABLE}\nPriority={ISOLATE_PRIORITY}\n"
+          f"\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable={ISOLATE_TABLE}\n")
+    if net:
+        t += (f"\n[RoutingPolicyRule]\nTo={net}\nTable={GUARD_TABLE}\nPriority={GUARD_PRIORITY}\n"
+              f"\n[Route]\nType=unreachable\nDestination=0.0.0.0/0\nTable={GUARD_TABLE}\n")
+    return t
+
+
+def sync_relay(state):
+    """IP forwarding for relaying VPN interfaces only, and the firewall rule that lets relayed traffic through.
+    Best effort: returns warnings rather than failing a network change over it."""
+    warn = []
+    wg = state.get("wireguard", {})
+    names = sorted(n for n, it in wg.items() if it.get("relay"))
+    try:                     # read by systemd-sysctl whenever such an interface is created (at boot, and when recreated)
+        if names:
+            tmp = SYSCTL_FILE.with_suffix(".tmp")
+            tmp.write_text(HEADER + "".join(f"net.ipv4.conf.{n}.forwarding = 1\n" for n in names))
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, SYSCTL_FILE)
+        else:
+            SYSCTL_FILE.unlink(missing_ok=True)
+    except OSError as e:
+        warn.append(f"could not update {SYSCTL_FILE}: {e}")
+    for n, it in wg.items():  # and right now: on for relays, off for the other isolated interfaces
+        f = Path(f"/proc/sys/net/ipv4/conf/{n}/forwarding")
+        if it.get("isolate") and f.exists():
+            try:
+                f.write_text("1\n" if n in names else "0\n")
+            except OSError as e:
+                warn.append(f"could not set forwarding on {n}: {e}")
+    if Path(UFW).exists():   # ufw drops forwarded traffic by default
+        have = set()
+        for line in run(UFW, "show", "added").stdout.splitlines():
+            m = RELAY_LINE.fullmatch(line.strip())
+            if m and m[1] == m[2]:
+                have.add(m[1])
+        for n in names:
+            if n not in have:
+                r = run(UFW, "route", "allow", "in", "on", n, "out", "on", n, "comment", RELAY_COMMENT)
+                if r.returncode != 0:
+                    warn.append(f"could not add the firewall rule for {n}: " + (r.stderr or r.stdout).strip()[:200])
+        for n in sorted(have - set(names)):
+            r = run(UFW, "--force", "route", "delete", "allow", "in", "on", n, "out", "on", n)
+            if r.returncode != 0:
+                warn.append(f"could not remove the firewall rule for {n}: " + (r.stderr or r.stdout).strip()[:200])
+    return warn
 
 
 def render(state):
@@ -631,6 +722,8 @@ def _rollback_locked():
     for n in sorted((virtual_names(cur) - virtual_names(snap)) | stale):
         run("ip", "link", "delete", n)
     reload_and_reconfigure(all_names(cur) | all_names(snap))
+    wait_for_devices(virtual_names(snap))
+    sync_relay(load_state())
     PENDING.unlink(missing_ok=True)
     run("systemctl", "stop", f"{TIMER}.timer")
 
@@ -761,10 +854,11 @@ def cmd_apply():
             missing = wait_for_devices(virtual_names(new))
             need(not missing, "these interfaces were not created: " + ", ".join(sorted(missing))
                  + (" (is the WireGuard kernel module available?)" if missing & set(new["wireguard"]) else ""))
+            warnings = sync_relay(new)
         except Exception as e:
             _rollback_locked()
             raise Bad(f"the change failed and was rolled back: {e}")
-    print(json.dumps({"ok": True, "seconds": timeout}))
+    print(json.dumps({"ok": True, "seconds": timeout, "warnings": warnings}))
 
 
 def cmd_confirm():

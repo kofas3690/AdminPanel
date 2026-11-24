@@ -39,12 +39,12 @@ LABELS = dict(auditview.LABELS, **{
     "push_view": "Push alerts viewed", "push_test": "Push test sent", "push_test_failed": "Push test failed",
     "phone_paired": "Phone paired", "phone_revoked": "Phone removed", "phone_pair_started": "Phone pairing started", "phone_pair_failed": "Phone pairing failed",
     "power_action": "Power action", "power_refused": "Power action refused", "net_apply": "Network change applied", "net_revert": "Network change reverted",
-    "net_confirm": "Network change confirmed", "vpn_easy_enable": "VPN turned on", "vpn_easy_disable": "VPN turned off", "vpn_easy_device_added": "VPN device added", "vpn_easy_device_removed": "VPN device removed", "vpn_easy_protect": "VPN protection added", "notify_prefs": "Alert settings changed", "notify_device_registered": "Phone alerts turned on",
+    "net_confirm": "Network change confirmed", "vpn_easy_enable": "VPN turned on", "vpn_easy_disable": "VPN turned off", "vpn_easy_device_added": "VPN device added", "vpn_easy_device_removed": "VPN device removed", "vpn_easy_protect": "VPN protection repaired", "vpn_easy_server_added": "VPN server added", "vpn_easy_join": "Joined a VPN", "notify_prefs": "Alert settings changed", "notify_device_registered": "Phone alerts turned on",
     "notify_device_removed": "Phone alerts turned off", "service_denied": "Service action refused", "terminal_open": "Terminal opened", "terminal_close": "Terminal closed",
 })
 # What the timeline includes from the audit log (everything else is available in the audit screen but would drown a chronology).
 TIMELINE_AUDIT = {"service_action", "unit_action", "apt_started", "reboot_schedule", "reboot_schedule_cancel", "backup_start", "backup_cancel", "power_action",
-                  "power_refused", "net_apply", "net_revert", "net_confirm", "vpn_easy_enable", "vpn_easy_disable", "vpn_easy_device_added", "vpn_easy_device_removed", "login_failed", "phone_paired", "phone_revoked", "role_denied", "service_denied",
+                  "power_refused", "net_apply", "net_revert", "net_confirm", "vpn_easy_enable", "vpn_easy_disable", "vpn_easy_device_added", "vpn_easy_device_removed", "vpn_easy_server_added", "vpn_easy_join", "login_failed", "phone_paired", "phone_revoked", "role_denied", "service_denied",
                   "preset_run", "preset_refused", "presets_save", "presets_phone_edit", "backup_phone_restore", "backup_restore", "backup_restore_delete", "backup_check", "backup_delete", "backup_phone_delete", "approval_request", "approval_approve", "approval_reject", "approval_refused", "panel_admin_added", "panel_admin_removed", "panel_role_changed", "terminal_open"}
 
 _cache = {"key": None, "rows": [], "capped": False}

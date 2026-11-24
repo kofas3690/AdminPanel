@@ -24,7 +24,7 @@
   #qv .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
   #qv .dot.on { background: var(--ok, #2e9b5a); }
   #qv ul { margin: 6px 0 6px 18px; padding: 0; }
-  #devdlg ol { margin: 8px 0 8px 18px; padding: 0; }
+  #devdlg ol, #srvdlg ol { margin: 8px 0 8px 18px; padding: 0; }
   #devqr { background: #fff; max-width: 100%; image-rendering: pixelated; display: block; margin: 8px 0; }
   #devconf { max-height: 200px; }
   .tag { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12px; background: var(--pill-off-bg); margin-right: 4px; }
@@ -52,7 +52,7 @@
 <p id="cfgerr" class="crit"></p>
 
 <h2>Quick VPN</h2>
-<p class="muted">The simple way. Turn the VPN on, add each phone or laptop by scanning a code, and reach this server's panel from anywhere without leaving it open to the internet. The advanced editor further down is for everything else.</p>
+<p class="muted">The simple way. Turn the VPN on, add each phone or laptop by scanning a code, join your other servers with a join code, and reach their panels from anywhere without leaving them open to the internet. The advanced editor further down is for everything else.</p>
 <div id="qv" class="vcard"><p class="muted">Loading&hellip;</p></div>
 
 <h2>Status</h2>
@@ -147,6 +147,31 @@
     <canvas id="devqr"></canvas>
     <details><summary>Show the config text</summary><pre id="devconf"></pre></details>
     <p><button id="devCopy">Copy</button><button id="devDl">Download .conf</button><button id="devDone" class="primary">Done</button></p>
+  </div>
+</dialog>
+
+<dialog id="srvdlg" style="width:min(640px,94vw)">
+  <div id="sform">
+    <h3 style="margin-top:0">Add a server</h3>
+    <p class="muted">Another server joins this VPN with a one-time join code. Your devices can then reach it, and it can reach the VPN. Devices still never reach each other, and nothing in the VPN reaches anything beyond it.</p>
+    <label>Name <input id="srvName" type="text" placeholder="testserver1" autocomplete="off" maxlength="40"></label>
+    <label>This server's address, as the other server will reach it
+      <input id="srvHost" type="text" placeholder="203.0.113.10 or vpn.example.com" autocomplete="off"></label>
+    <label>Your panel password <input id="srvPw" type="password" autocomplete="current-password"></label>
+    <label>Code from your authenticator app <input id="srvCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+    <p><button id="srvGo" class="primary">Create join code</button><button id="srvCancel">Cancel</button> <span id="srvErr" class="crit"></span></p>
+  </div>
+  <div id="sres" hidden>
+    <h3 style="margin-top:0">Join code for <span id="srvTitle"></span></h3>
+    <p class="warn"><strong>Shown once.</strong> It works like a key: whoever has it can join as this server. Closing this window wipes it from the page, and this server does not keep it.</p>
+    <ol>
+      <li>On the other server, open AdminPanel at <strong>Networking, Configuration, VPN</strong>.</li>
+      <li>Under <strong>Or join another server's VPN</strong>, paste this code, enter your password and code there, and press <strong>Join</strong>.</li>
+      <li>It shows as connected here within a few seconds. From your devices, its panel is then at <code id="srvUrl"></code> (or its own port, if different).</li>
+    </ol>
+    <textarea id="srvJoin" readonly spellcheck="false" style="width:100%; height:110px; font: 12px var(--mono)"></textarea>
+    <p><button id="srvCopy">Copy</button><button id="srvDl">Download as a WireGuard config</button><button id="srvDone" class="primary">Done</button></p>
+    <p class="muted">The WireGuard config is for a server without AdminPanel: <code>sudo wg-quick up ./name.conf</code></p>
   </div>
 </dialog>
 

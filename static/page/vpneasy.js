@@ -80,12 +80,12 @@
   }
 
   async function load() {
-    try {
-      const r = await api("/api/network/vpn/easy?panel_port=" + PANEL_PORT);
-      if (!r.ok) { box.replaceChildren(h("p", { class: "crit", text: await errText(r) })); return; }
-      data = await r.json();
-      if (!busy) render();
-    } catch (e) { /* a redirect to the sign-in page, or the network dropped; the next refresh tries again */ }
+    let r;
+    try { r = await api("/api/network/vpn/easy?panel_port=" + PANEL_PORT); }
+    catch (e) { return; }               // a redirect to the sign-in page, or the network dropped: the next refresh tries again
+    if (!r.ok) { box.replaceChildren(h("p", { class: "crit", text: await errText(r) })); return; }
+    data = await r.json();
+    if (!busy) render();                // a mistake in drawing the card shows up as an error, it is not swallowed
   }
 
   function render() {
@@ -99,7 +99,7 @@
       return;
     }
     if (d.pending) kids.push(warn("A network change is waiting for you to keep or revert it (see the box above). Quick VPN is paused until then."));
-    kids.push(d.enabled ? renderOn(d) : renderOff(d));
+    kids.push(!d.enabled ? renderOff(d) : d.role === "member" ? renderMember(d) : renderOn(d));
     box.replaceChildren(...kids.flat());
   }
 
@@ -122,18 +122,67 @@
     }, "primary");
     const out = [
       h("p", { class: "big", text: "The VPN is off" }),
-      h("p", {}, "Turning it on creates a private network that only your own devices can join, opens its port in this server's firewall, and starts the tunnel. Devices on it can reach this server only. You can turn it off again at any time."),
+      h("h3", { text: "Start a VPN on this server" }),
+      h("p", {}, "Creates a private network that only your own devices and servers can join, opens its port in this server's firewall, and starts the tunnel. Do this on the one server that your devices can reach from the internet. You can turn it off again at any time."),
       h("div", { class: "row" }, h("label", {}, "UDP port ", port)),
       h("div", { class: "row" }, pw, code, go),
       muted("Your password and 2FA code are asked again because this opens a new way into the server."),
       cloudNote("51820 (or the port you chose)"),
     ];
+    const join = h("textarea", { placeholder: "apvpn1.…", spellcheck: "false", "aria-label": "Join code",
+      style: "width:100%; height:70px; font: 12px var(--mono)" });
+    const [jpw, jcode] = stepFields();
+    const jgo = btn("Join", async () => {
+      if (!join.value.trim()) { alert("Paste the join code first."); return; }
+      if (!jpw.value || jcode.value.trim().length < 6) { alert("Enter your panel password and the code from your authenticator app."); return; }
+      busy = true; jgo.disabled = true; jgo.textContent = "Joining…";
+      const [r, msg] = await change("/api/network/vpn/easy/join", { join: join.value, panel_port: PANEL_PORT, ...stepUp(jpw, jcode) });
+      jpw.value = ""; jcode.value = "";
+      busy = false;
+      if (!r) { jgo.disabled = false; jgo.textContent = "Join"; alert(msg); return; }
+      join.value = "";
+      await load();
+      if (msg) alert("Joining was not kept: " + msg);
+    }, "primary");
+    out.push(h("h3", { text: "Or join another server's VPN" }),
+      h("p", {}, "On the server that runs the VPN, choose ", h("strong", { text: "Add a server" }), " and paste the join code it gives you here. This server then becomes reachable from your devices, without opening any port on it."),
+      join, h("div", { class: "row" }, jpw, jcode, jgo));
     if (d.kernel === false) out.push(warn("This server's kernel may not support WireGuard. If turning it on fails, that is why."));
+    return out;
+  }
+
+  function linkText(x) {
+    return x.online ? "connected" : (x.handshake_ago == null ? "never connected" : "last seen " + ago(x.handshake_ago));
+  }
+
+  function renderMember(d) {
+    const out = [];
+    const hub = d.hub || { endpoint: "", online: false, handshake_ago: null };
+    out.push(h("p", { class: "big" }, h("span", { class: "dot " + (hub.online ? "on" : "") }), hub.online ? "Joined a VPN" : "Joined a VPN, not connected"));
+    out.push(muted("This server is " + d.address + " in the private network " + d.subnet + ", which is run by the server at " + hub.endpoint + ". Link to that server: " + linkText(hub) + "."));
+    const url = location.protocol + "//" + d.address + (location.port ? ":" + location.port : "") + "/";
+    out.push(h("p", {}, "From your devices on the VPN, open this panel at ", h("code", { text: url }), " ", btn("Copy", () => copy(url))));
+    if (!hub.online && hub.handshake_ago == null) {
+      out.push(warn("Not connected yet. Check that the address in the join code is right, and that the other server's UDP port is open, in its firewall and in its cloud provider's firewall."));
+    }
+    const f = d.firewall;
+    if (f && f.active && !f.panel_open) {
+      out.push(h("p", { class: "muted" }, "The firewall has no rule letting VPN devices reach this panel (port " + PANEL_PORT + "). ",
+        btn("Add the rule", () => allow(PANEL_PORT, "tcp", d.subnet))));
+    }
+    if (d.signin && d.signin.enabled && !d.signin.covered) {
+      out.push(warn("\"Where people may sign in from\" (Accounts, Panel access) is on and does not include " + d.subnet +
+        ", so this panel will refuse devices that come through the VPN. Add " + d.subnet + " to that list."));
+    }
+    const leave = btn("Leave the VPN", turnOff, "danger");
+    if (d.via_vpn) { leave.disabled = true; leave.title = "You are connected through the VPN right now"; }
+    out.push(muted("Devices and other servers are added on the server that runs the VPN."), h("div", { class: "row" }, leave));
     return out;
   }
 
   function renderOn(d) {
     const out = [];
+    d.devices = d.devices || []; d.servers = d.servers || [];
     out.push(h("p", { class: "big" }, h("span", { class: "dot " + (d.up ? "on" : "") }), d.up ? "The VPN is on" : "The VPN is set up but the tunnel is not running"));
     out.push(h("p", { class: "muted", text: "Private network " + d.subnet + ". This server is " + d.address + " inside it, listening on UDP port " + d.port + "." }));
     const url = location.protocol + "//" + d.address + (location.port ? ":" + location.port : "") + "/";
@@ -156,29 +205,51 @@
       out.push(h("p", { class: "warn" }, "This VPN was made before the rule that keeps its devices from reaching anything but this server. ",
         btn("Add the protection", protect)));
     }
+    if (d.isolated && d.rules_ok === false) {
+      out.push(h("p", { class: "warn" }, "The VPN's protection rules are not active on this server (for example right after upgrading from 6.37). ",
+        btn("Repair", protect)));
+    }
+    if (d.relay && d.forwarding === false) {
+      out.push(h("p", { class: "warn" }, "Forwarding for the VPN is off (other software may have switched it off for the whole server), so your devices cannot reach your servers. ",
+        btn("Repair", protect)));
+    }
+    if (d.relay && f && f.active && !f.relay_rule) {
+      out.push(h("p", { class: "warn" }, "The firewall is missing the rule that lets VPN traffic pass between your devices and your servers. ",
+        btn("Repair", protect)));
+    }
     out.push(cloudNote(d.port));
 
-    out.push(h("h3", { text: "Devices" }));
-    if (!d.devices.length) {
-      out.push(muted("No devices yet. Add your phone or laptop below."));
-    } else {
-      const head = h("tr", {}, ...["Device", "Status", ""].map((t) => h("th", { text: t })));
-      const rows = d.devices.map((x) => {
-        const status = h("td", {}, h("span", { class: "dot " + (x.online ? "on" : "") }),
-          x.online ? "connected" : (x.handshake_ago == null ? "never connected" : "last seen " + ago(x.handshake_ago)),
+    const table = (list, kind) => {
+      const head = h("tr", {}, ...[kind === "server" ? "Server" : "Device", "Status", ""].map((t) => h("th", { text: t })));
+      const rows = list.map((x) => {
+        const status = h("td", {}, h("span", { class: "dot " + (x.online ? "on" : "") }), linkText(x),
           h("br"), h("span", { class: "muted", text: "\u2193 " + fmtBytes(x.tx) + "  \u2191 " + fmtBytes(x.rx) }));
-        const rm = btn("Remove", () => removeDevice(x), "danger");
+        const rm = btn("Remove", () => removeDevice(x, kind), "danger");
         if (x.you) { rm.disabled = true; rm.title = "This is the device you are using right now"; }
-        return h("tr", {}, h("td", {}, h("strong", { text: x.label + (x.you ? " (this device)" : "") }), h("br"), h("span", { class: "muted", text: x.address })),
-          status, h("td", {}, rm));
+        const name = h("td", {}, h("strong", { text: x.label + (x.you ? " (this device)" : "") }), h("br"), h("span", { class: "muted", text: x.address }));
+        if (kind === "server") {
+          const href = location.protocol + "//" + x.address + (location.port ? ":" + location.port : "") + "/";
+          name.append(" ", h("a", { href, target: "_blank", rel: "noopener noreferrer", text: "open its panel" }));
+        }
+        return h("tr", {}, name, status, h("td", {}, rm));
       });
-      out.push(h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows)));
-    }
+      return h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows));
+    };
+    out.push(h("h3", { text: "Devices" }));
+    out.push(d.devices.length ? table(d.devices, "device") : muted("No devices yet. Add your phone or laptop below."));
     const add = btn("Add a device", openDevice, "primary");
     if (d.devices.length >= d.max_devices || d.pending) add.disabled = true;
+    out.push(h("div", { class: "row" }, add));
+    out.push(h("h3", { text: "Servers" }));
+    out.push(d.servers.length ? table(d.servers, "server")
+      : muted("No servers have joined yet. Add one to reach its panel from your devices, even when it sits behind a router with no open ports."));
+    const addSrv = btn("Add a server", openServer);
+    if (d.servers.length >= d.max_servers || d.pending) addSrv.disabled = true;
+    out.push(h("div", { class: "row" }, addSrv));
+    out.push(muted("Devices reach this server and the servers above. Servers reach the whole VPN. Devices never reach each other, and nothing in the VPN reaches anything beyond it."));
     const off = btn("Turn off the VPN", turnOff, "danger");
     if (d.via_vpn) { off.disabled = true; off.title = "You are connected through the VPN right now"; }
-    out.push(h("div", { class: "row" }, add, off));
+    out.push(h("div", { class: "row" }, off));
     return out;
   }
 
@@ -189,8 +260,9 @@
     load();
   }
 
-  async function removeDevice(x) {
-    if (!confirm("Remove \"" + x.label + "\"?\n\nIt is disconnected at once and can't connect again unless you add it as a new device.")) return;
+  async function removeDevice(x, kind) {
+    const what = kind === "server" ? "It leaves the VPN at once. To join again it needs a new join code." : "It is disconnected at once and can't connect again unless you add it as a new device.";
+    if (!confirm("Remove \"" + x.label + "\"?\n\n" + what)) return;
     busy = true;
     const [, msg] = await change("/api/network/vpn/easy/revoke", { public_key: x.public_key });
     busy = false;
@@ -207,7 +279,9 @@
   }
 
   async function turnOff() {
-    if (!confirm("Turn the VPN off?\n\nEvery device is disconnected and the VPN's firewall rules are removed. Your device list is deleted; to use the VPN again you add each device again.")) return;
+    const member = data && data.role === "member";
+    if (!confirm(member ? "Leave the VPN?\n\nThis server is disconnected from it. To join again you need a new join code from the server that runs the VPN."
+      : "Turn the VPN off?\n\nEvery device and server is disconnected and the VPN's firewall rules are removed. Your lists are deleted; to use the VPN again you add each device and server again.")) return;
     busy = true;
     const [, msg] = await change("/api/network/vpn/easy/disable", { panel_port: PANEL_PORT });
     busy = false;
@@ -274,6 +348,53 @@
     $("dform").hidden = true; $("dres").hidden = false;
   };
 
+  /* ---- adding a server ---- */
+  const sdlg = $("srvdlg");
+  let joinText = "", srvConf = "", srvName = "server";
+  function openServer() {
+    $("srvName").value = ""; $("srvPw").value = ""; $("srvCode").value = "";
+    let host = ""; try { host = localStorage.getItem("vpnHost") || ""; } catch (e) {}
+    $("srvHost").value = host || (data && data.host) || "";
+    $("srvErr").textContent = ""; $("sres").hidden = true; $("sform").hidden = false;
+    sdlg.showModal();
+    $("srvName").focus();
+  }
+  function wipeServer() {
+    joinText = ""; srvConf = ""; $("srvJoin").value = ""; $("srvPw").value = ""; $("srvCode").value = "";
+    $("sres").hidden = true; $("sform").hidden = false;
+  }
+  sdlg.addEventListener("close", () => { wipeServer(); load(); });
+  $("srvCancel").onclick = () => sdlg.close();
+  $("srvDone").onclick = () => sdlg.close();
+  $("srvCopy").onclick = () => copy(joinText);
+  $("srvDl").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([srvConf], { type: "text/plain" }));
+    a.download = (srvName.replace(/[^A-Za-z0-9._-]+/g, "-") || "server") + ".conf";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);           // the file holds the server's private key
+  };
+  $("srvGo").onclick = async () => {
+    const label = $("srvName").value.trim(), endpoint = $("srvHost").value.trim();
+    $("srvErr").textContent = "";
+    if (!label) { $("srvErr").textContent = "Give the server a name."; return; }
+    if (!endpoint) { $("srvErr").textContent = "Enter this server's address."; return; }
+    if (!$("srvPw").value || $("srvCode").value.trim().length < 6) { $("srvErr").textContent = "Enter your panel password and 2FA code."; return; }
+    $("srvGo").disabled = true; busy = true; $("srvErr").textContent = "Adding…";
+    let d, msg;
+    try { [d, msg] = await change("/api/network/vpn/easy/server", { label, endpoint, ...stepUp($("srvPw"), $("srvCode")) }); }
+    finally { $("srvGo").disabled = false; busy = false; $("srvPw").value = ""; $("srvCode").value = ""; }
+    if (!d) { $("srvErr").textContent = msg; return; }
+    if (msg) { $("srvErr").textContent = "The server was not added: " + msg; return; }   // never show a code that was undone
+    $("srvErr").textContent = "";
+    try { localStorage.setItem("vpnHost", endpoint.replace(/:\d+$/, "")); } catch (e) {}
+    joinText = d.join; srvConf = d.conf; srvName = d.label;
+    $("srvTitle").textContent = d.label;
+    $("srvUrl").textContent = location.protocol + "//" + d.address + (location.port ? ":" + location.port : "") + "/";
+    $("srvJoin").value = d.join;
+    $("sform").hidden = true; $("sres").hidden = false;
+  };
+
   load();
-  setInterval(() => { if (!document.hidden && !busy && !dlg.open) load(); }, 10000);
+  setInterval(() => { if (!document.hidden && !busy && !dlg.open && !sdlg.open) load(); }, 10000);
 })();

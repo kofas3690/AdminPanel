@@ -37,7 +37,7 @@
 | **Terminal** | Browser terminal (xterm.js) over SSH to this machine, password or **SSH key** |
 | **File manager** | Explorer-style SFTP browser: upload, download, and a **code editor** with line numbers, colours for Python, JavaScript, HTML, CSS, Java, shell and 20 more, find and replace; as a chosen non-root account, password or **SSH key** |
 | **Storage** | Disks and mounts, partitions, LVM, RAID (mdadm), LUKS encryption, iSCSI initiator and target, secure erase jobs |
-| **Network** | Live activity, IP configuration, bridges, VLANs, bonds, WireGuard VPN (Quick VPN: one button, devices added by QR code; plus an advanced editor), proxies, automatic rollback of risky changes |
+| **Network** | Live activity, IP configuration, bridges, VLANs, bonds, WireGuard VPN (Quick VPN: one button, devices added by QR code, other servers join with a code; plus an advanced editor), proxies, automatic rollback of risky changes |
 | **Audit trail** | Every administrative action is written to a JSON-lines audit log |
 
 ---

@@ -208,6 +208,87 @@ check((ns["WG_DIR"] / f"adminvpn.{draft['id']}.psk").exists(), "a recent draft k
 check(not ns["PENDING"].exists() and not snap.exists(), "confirm clears the pending change and the snapshot")
 ns["load_state"] = orig_load
 
+# ---------------------------------------------------------------- 6.38.0: roles, relay, the rule set, forwarding
+ns["WG_DIR"] = tmp / "wg"                       # where the interface key in `item` lives
+v = lambda extra: ns["validate_wg"]({"adminvpn": {**item, "addresses": ["10.77.0.1/24"], **extra}}, {}, old, None)["adminvpn"]
+check(v({})["quick"] == "" and v({})["relay"] is None, "role and relay default to none")
+check(v({"quick": "member", "isolate": True})["quick"] == "member", "a member role is kept")
+raises(lambda: v({"quick": "boss"}), "role", "an unknown role is refused")
+hubv = v({"isolate": True, "quick": "hub", "relay": {"servers": "10.77.0.128/25"}})
+check(hubv["relay"] == {"servers": "10.77.0.128/25"}, "a relay is kept")
+for bad, text in (({"relay": {"servers": "10.77.0.128/25"}}, "isolated"), ({"isolate": True, "relay": {"servers": "10.88.0.128/25"}}, "part of"),
+                  ({"isolate": True, "relay": {"servers": "10.77.0.0/24"}}, "/25 to /30"), ({"isolate": True, "relay": {"servers": "10.77.0.0/23"}}, "/25 to /30"),
+                  ({"isolate": True, "relay": {"servers": "10.77.0.129/25"}}, "invalid relay network"), ({"isolate": True, "relay": "x"}, "invalid relay")):
+    raises(lambda bad=bad: v(bad), text, f"a bad relay {bad} is refused")
+check(ns["MAX_PEERS"] >= 240, "a VPN can hold 120 devices and 120 servers")
+iso_txt = ns["render_wg_network"]("adminvpn", v({"isolate": True}))
+relay_txt = ns["render_wg_network"]("adminvpn", hubv)
+
+
+def rules_of(text):
+    out, sec, cur = [], None, {}
+    for line in text.splitlines() + ["[End]"]:
+        if line.startswith("["):
+            if sec in ("RoutingPolicyRule", "Route") and cur:
+                out.append((sec, cur))
+            sec, cur = line.strip("[]"), {}
+        elif "=" in line and not line.startswith("#"):
+            k, val = line.split("=", 1)
+            cur[k] = val
+    return out
+
+
+ri = rules_of(iso_txt)
+check([(r[1].get("Priority"), r[1].get("IncomingInterface"), r[1].get("Table")) for r in ri if r[0] == "RoutingPolicyRule"]
+      == [("74", "lo", "main"), ("77", "adminvpn", "7077"), ("78", None, "7079")], f"without a relay: rules 74, 77, 78 ({ri})")
+check([r[1] for r in ri if r[0] == "Route" and r[1].get("Table") in ("7077", "7079")]
+      == [{"Type": "unreachable", "Destination": "0.0.0.0/0", "Table": "7077"}, {"Type": "unreachable", "Destination": "0.0.0.0/0", "Table": "7079"}],
+      "without a relay: tables 7077 and 7079 only refuse")
+rr = rules_of(relay_txt)
+check([(r[1].get("Priority"), r[1].get("From"), r[1].get("Table")) for r in rr if r[0] == "RoutingPolicyRule"]
+      == [("74", None, "main"), ("76", "10.77.0.128/25", "7078"), ("77", None, "7077"), ("78", None, "7079")], f"with a relay: rules 74, 76, 77, 78 ({rr})")
+routes = [r[1] for r in rr if r[0] == "Route" and r[1].get("Table")]
+check({"Destination": "10.77.0.0/24", "Table": "7078"} in routes and {"Destination": "10.77.0.128/25", "Table": "7077"} in routes
+      and not any(r.get("Table") == "7077" and r.get("Destination") == "10.77.0.0/24" for r in routes),
+      "with a relay: servers may reach the VPN, anyone may reach the servers, devices never each other")
+check(all(r.get("Type") == "unreachable" for r in routes if r.get("Destination") == "0.0.0.0/0") and
+      sum(1 for r in routes if r.get("Destination") == "0.0.0.0/0") == 3, "every rule table ends in 'unreachable'")
+check("Forwarding" not in relay_txt and "IPForward" not in relay_txt, "the .network sets no forwarding key (per-interface forwarding comes from sysctl)")
+
+# sync_relay: the sysctl file and the firewall rule, against a fake ufw
+fake_ufw = tmp / "fakeufw"
+ufw_log = tmp / "ufw.log"
+fake_ufw.write_text(f"""#!{sys.executable}
+import sys
+args = sys.argv[1:]
+open({str(ufw_log)!r}, "a").write(" ".join(args) + "\\n")
+if args == ["show", "added"]:
+    print(open({str(tmp / 'ufw.rules')!r}).read() if __import__("os").path.exists({str(tmp / 'ufw.rules')!r}) else "")
+""")
+fake_ufw.chmod(0o755)
+ns["UFW"] = str(fake_ufw)
+ns["SYSCTL_FILE"] = tmp / "60-adminpanel-vpn.conf"
+w = ns["sync_relay"]({"wireguard": {"adminvpn": hubv, "wg0": {**item, "isolate": False}}})
+check(w == [], f"sync_relay reports no problems: {w}")
+check(ns["SYSCTL_FILE"].read_text().splitlines()[-1] == "net.ipv4.conf.adminvpn.forwarding = 1", "forwarding is switched on for adminvpn only, at boot too")
+check(oct(ns["SYSCTL_FILE"].stat().st_mode & 0o777) == "0o644", "the sysctl file is 0644")
+log = ufw_log.read_text().splitlines()
+check("route allow in on adminvpn out on adminvpn comment adminpanel vpn relay" in log, f"the firewall gets the relay rule: {log}")
+ufw_log.unlink()
+(tmp / "ufw.rules").write_text("ufw allow 51820/udp\nufw route allow in on adminvpn out on adminvpn comment 'adminpanel vpn relay'\n")
+ns["sync_relay"]({"wireguard": {"adminvpn": hubv}})
+check(ufw_log.read_text().splitlines() == ["show added"], "an existing relay rule is not added twice")
+ufw_log.unlink()
+ns["sync_relay"]({"wireguard": {"adminvpn": v({"isolate": True})}})
+check(not ns["SYSCTL_FILE"].exists(), "without a relay the sysctl file goes")
+check("--force route delete allow in on adminvpn out on adminvpn" in ufw_log.read_text(), "and the relay rule is removed")
+ufw_log.unlink()
+(tmp / "ufw.rules").write_text("ufw route allow in on eth0 out on eth1 comment 'adminpanel vpn relay'\nufw route allow in on adminvpn out on adminvpn\n")
+ns["sync_relay"]({"wireguard": {}})
+check(ufw_log.read_text().splitlines() == ["show added"], "rules that are not exactly ours (other interfaces, no comment) are left alone")
+ns["UFW"] = str(tmp / "no-ufw-here")
+check(ns["sync_relay"]({"wireguard": {"adminvpn": hubv}}) == [], "no ufw installed: forwarding is still set, no error")
+
 # ---------------------------------------------------------------- the API, against a stand-in for the helper
 import pyotp
 from fastapi.testclient import TestClient
@@ -253,8 +334,11 @@ class Fake:
             self.n += 1
             s = json.loads(stdin)
             pk = base64.b64encode(hashlib.sha256(str(self.n).encode()).digest()).decode()
-            return out({"conf": f"[Interface]\nPrivateKey = SECRET{self.n}\nAddress = {s['address']}\n[Peer]\nEndpoint = {s['endpoint']}\n",
-                        "public_key": pk, "psk_id": f"{self.n + 100:08x}", "address": s["address"]})
+            priv = base64.b64encode(hashlib.sha256(f"priv{self.n}".encode()).digest()).decode()
+            psk = base64.b64encode(hashlib.sha256(f"psk{self.n}".encode()).digest()).decode()
+            conf = (f"[Interface]\nPrivateKey = {priv}\nAddress = {s['address']}\n# SECRET{self.n}\n\n[Peer]\nPublicKey = {'H' * 43}=\n"
+                    f"PresharedKey = {psk}\nAllowedIPs = {', '.join(s['allowed'])}\nEndpoint = {s['endpoint']}\nPersistentKeepalive = 25\n")
+            return out({"conf": conf, "public_key": pk, "psk_id": f"{self.n + 100:08x}", "address": s["address"]})
         if cmd == "apply":
             if self.fail_apply:
                 return out("", 2, self.fail_apply)
@@ -323,7 +407,8 @@ check(post(A, "/revoke", public_key="A" * 44).status_code == 400, "no revoke whi
 check(post(A, "/disable").status_code == 400, "no disable while off")
 check(post(A, "/protect").status_code == 400, "no protect while off")
 check(O.get(BASE).status_code == 200, "an operator can look")
-for path, body in (("/enable", S), ("/device", {**S, "label": "x", "endpoint": "1.2.3.4"}), ("/revoke", {"public_key": "A" * 44}), ("/disable", {}), ("/protect", {})):
+for path, body in (("/enable", S), ("/device", {**S, "label": "x", "endpoint": "1.2.3.4"}), ("/revoke", {"public_key": "A" * 44}), ("/disable", {}), ("/protect", {}),
+                   ("/server", {**S, "label": "x", "endpoint": "1.2.3.4"}), ("/join", {**S, "join": "apvpn1.xxxxxxxx"})):
     check(O.post(BASE + path, json=body).status_code == 403, f"an operator cannot change {path}")
 check(len(F.wg) == 0, "nothing changed yet")
 
@@ -413,7 +498,7 @@ check(j["enabled"] and j["address"] == "10.77.0.1" and j["subnet"] == "10.77.0.0
 dv = {x["label"]: x for x in j["devices"]}
 check(dv["Kofis phone"]["online"] is True and dv["Kofis phone"]["handshake_ago"] == 20, "a recent handshake shows as connected")
 check(dv["Laptop"]["online"] is False and dv["Laptop"]["handshake_ago"] is None, "no handshake shows as never connected")
-check(j["firewall"] == {"active": True, "udp_open": True, "panel_open": True}, f"firewall view: {j['firewall']}")
+check(j["firewall"] == {"active": True, "udp_open": True, "panel_open": True, "relay_rule": False}, f"firewall view: {j['firewall']}")
 F.fwrules.clear()
 j = A.get(BASE + "?panel_port=8443").json()
 check(j["firewall"]["udp_open"] is False and j["firewall"]["panel_open"] is False, "a missing firewall rule is noticed")
@@ -479,6 +564,127 @@ check(not [a for a in map(json.loads, open(os.path.join(d, "audit.log"))) if a["
 r = A.post("/api/network/apply", json={"scope": "vpn", "timeout": 90, "state": {"version": 1, "items": {}, "wireguard": {"adminvpn": wg9}}})
 check(r.status_code == 400 and "reserved for Quick VPN" in r.json()["detail"], "the advanced editor cannot create an interface called adminvpn")
 
+# ---------------------------------------------------------------- 6.38.0: servers join with a code
+F.reset(); F.fwrules = []
+posts(A, "/enable", panel_port=8443); keep()
+check(post(A, "/server", label="srv1", endpoint="203.0.113.10").status_code == 422, "adding a server without the password and code is refused")
+r = A.post(BASE + "/server", json={"label": "srv1", "endpoint": "203.0.113.10", "password": "nope", "code": "123456"})
+check(r.status_code == 401 and not F.wg["adminvpn"]["peers"], "a wrong password adds no server")
+r = posts(A, "/server", label="testserver1", endpoint="203.0.113.10"); j = r.json()
+check(r.status_code == 200 and j["address"] == "10.77.0.129" and j["pending"] is True and j["join"].startswith("apvpn1."), f"first server: {r.text[:300]}")
+check("no-store" in r.headers.get("cache-control", ""), "the join code is never cached")
+spec = next(c[1] for c in F.calls[::-1] if c[0] == "wg-peer")
+check(spec["address"] == "10.77.0.129/32" and spec["allowed"] == ["10.77.0.0/24"] and spec["endpoint"] == "203.0.113.10:51820" and spec["psk"] is True,
+      f"the server's keys are made like a device's: {spec}")
+hub = F.wg["adminvpn"]
+check(hub["relay"] == {"servers": "10.77.0.128/25"} and hub["isolate"] is True and hub["quick"] == "hub", f"the hub starts relaying: {hub}")
+keep()
+body = j["join"][len("apvpn1."):]
+code = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+check(code["v"] == 1 and code["a"] == "10.77.0.129/24" and code["n"] == "10.77.0.0/24" and code["e"] == "203.0.113.10:51820", f"the join code: {code}")
+check(code["k"] == "H" * 43 + "=" and len(code["s"]) == 44 and len(code["p"]) == 44, "the code carries the hub's public key and the server's two keys")
+audit = open(os.path.join(d, "audit.log")).read()
+check(j["join"] not in audit and "apvpn1." not in audit, "the audit log never holds a join code")
+r = posts(A, "/device", label="Phone", endpoint="203.0.113.10"); keep()
+check(r.json()["address"] == "10.77.0.2", "devices still start at .2")
+r = posts(A, "/server", label="srv2", endpoint="203.0.113.10:4000"); keep()
+check(r.json()["address"] == "10.77.0.130", "servers fill the upper half")
+check(posts(A, "/server", label="PHONE", endpoint="1.2.3.4").status_code == 400, "a server cannot take a device's name")
+st = A.get(BASE).json()
+check([x["label"] for x in st["devices"]] == ["Phone"] and [x["label"] for x in st["servers"]] == ["testserver1", "srv2"]
+      and st["role"] == "hub" and st["relay"] is True and st["hub"] is None, f"status splits devices and servers: {st}")
+F.wg["adminvpn"]["peers"] += [{"label": f"s{i}", "public_key": "S" * 43 + "=", "psk_id": "", "endpoint": "", "allowed_ips": [f"10.77.0.{131 + i}/32"], "keepalive": None}
+                              for i in range(network.EASY_SERVERS - 2)]
+check(posts(A, "/server", label="one-too-many", endpoint="1.2.3.4").status_code == 400, "the server limit is enforced")
+check(posts(A, "/device", label="still-fine", endpoint="1.2.3.4").status_code == 200, "servers do not use up the devices' places")
+keep()
+F.wg["adminvpn"]["peers"] = [p for p in F.wg["adminvpn"]["peers"] if p["label"] in ("Phone", "testserver1", "srv2", "still-fine")]
+
+# repair: forwarding switched off by other software
+network.forwarding_on = lambda: False
+st = A.get(BASE).json()
+check(st["forwarding"] is False, "the status reports forwarding off")
+r = post(A, "/protect")
+check(r.status_code == 200 and r.json()["pending"] is True, "Repair re-applies the settings")
+keep()
+network.forwarding_on = lambda: True
+F.fwrules = ["ufw route allow in on adminvpn out on adminvpn comment 'adminpanel vpn relay'"]
+check(post(A, "/protect").json()["pending"] is False, "nothing to repair: nothing happens")
+F.fwrules = []
+check(A.get(BASE).json()["firewall"]["relay_rule"] is False and post(A, "/protect").json()["pending"] is True, "a missing firewall relay rule is repaired too")
+keep()
+
+# the routing rules really in the kernel (missing after an upgrade from 6.37, or flushed)
+import roles
+for path in ("/server", "/join"):
+    check(roles.decide("admin", "POST", BASE + path, phone=True) is not None, f"a paired phone may not POST {path}")
+check(A.get(BASE).json()["rules_ok"] is None, "rules that cannot be read are not reported as missing")
+orig_ipj = network.ipj
+network.ipj = lambda *a: [{"priority": p} for p in (0, 74, 76, 77, 32766)] if a[0] == "rule" else orig_ipj(*a)
+check(A.get(BASE).json()["rules_ok"] is False, "a missing rule 78 is noticed")
+r = post(A, "/protect")
+check(r.status_code == 200 and r.json()["pending"] is True, "Repair re-applies when a rule is missing")
+keep()
+network.ipj = lambda *a: [{"priority": p} for p in (0, 74, 76, 77, 78, 32766)] if a[0] == "rule" else orig_ipj(*a)
+F.fwrules = ["ufw route allow in on adminvpn out on adminvpn comment 'adminpanel vpn relay'"]      # the relay's firewall rule is there too
+r = post(A, "/protect")
+check(A.get(BASE).json()["rules_ok"] is True and r.json()["pending"] is False, "all rules there: nothing to repair")
+if F.pending:
+    keep()
+F.fwrules = []
+network.ipj = orig_ipj
+
+# removing the last server switches the relay off
+for lab in ("testserver1", "srv2"):
+    key = next(p["public_key"] for p in F.wg["adminvpn"]["peers"] if p["label"] == lab)
+    post(A, "/revoke", public_key=key); keep()
+check(F.wg["adminvpn"]["relay"] is None and F.wg["adminvpn"]["isolate"] is True, "the last server gone: no relay, still isolated")
+
+# the other side: a fresh server joins with the code
+hub_wg = F.wg
+F.reset(); F.fwrules = []
+for bad, why in (("nonsense", "not a join code"), ("apvpn1.!!!!", "damaged"), ("apvpn1." + base64.urlsafe_b64encode(b'{"v":2}').decode(), "damaged"),
+                 ("apvpn1." + base64.urlsafe_b64encode(json.dumps({**code, "n": "10.0.0.0/16", "a": "10.0.0.129/16"}).encode()).decode(), "damaged"),
+                 ("apvpn1." + base64.urlsafe_b64encode(json.dumps({**code, "n": "8.8.8.0/24", "a": "8.8.8.129/24"}).encode()).decode(), "damaged"),
+                 ("apvpn1." + base64.urlsafe_b64encode(json.dumps({**code, "a": "10.77.0.1/24"}).encode()).decode(), "damaged"),
+                 ("apvpn1." + base64.urlsafe_b64encode(json.dumps({**code, "e": "evil host:1"}).encode()).decode(), "damaged"),
+                 ("apvpn1." + base64.urlsafe_b64encode(json.dumps({**code, "s": "short"}).encode()).decode(), "damaged")):
+    r = A.post(BASE + "/join", json={**S, "join": bad})
+    check(r.status_code in (400, 422) and (r.status_code == 422 or why in r.json()["detail"]), f"a bad join code is refused: {bad[:40]} ({r.status_code} {r.text[:80]})")
+check(not F.wg and not any(c[0] in ("wg-key", "apply") for c in F.calls), "nothing was made from bad codes")
+check(A.post(BASE + "/join", json={"join": j["join"]}).status_code == 422, "joining without the password and code is refused")
+F.local = ["10.77.0.40/24"]
+r = A.post(BASE + "/join", json={**S, "join": j["join"]})
+check(r.status_code == 400 and "overlaps" in r.json()["detail"] and not F.wg, "a server already using that network cannot join")
+F.local = []
+spaced = "\n".join(j["join"][i:i + 60] for i in range(0, len(j["join"]), 60))
+r = A.post(BASE + "/join", json={**S, "join": " " + spaced + " ", "panel_port": 8443}); jj = r.json()
+check(r.status_code == 200 and jj["address"] == "10.77.0.129" and jj["subnet"] == "10.77.0.0/24" and jj["pending"] is True, f"joined (code with line breaks): {r.text[:200]}")
+imports = [c[1] for c in F.calls if c[0] == "wg-key"]
+check([(x["op"], x["value"]) for x in imports] == [("import-private", code["s"]), ("import-psk", code["p"])], "the code's private and preshared keys are stored on this server")
+m = F.wg["adminvpn"]
+check(m["quick"] == "member" and m["isolate"] is True and m.get("relay") is None and m["listen_port"] is None and m["addresses"] == ["10.77.0.129/24"],
+      f"member settings: {m}")
+check(m["peers"] == [{"label": "hub", "public_key": code["k"], "psk_id": m["peers"][0]["psk_id"], "endpoint": "203.0.113.10:51820",
+                      "allowed_ips": ["10.77.0.0/24"], "keepalive": 25}], f"its one peer is the hub: {m['peers']}")
+keep()
+check("ufw allow from 10.77.0.0/24 to any port 8443 proto tcp" in F.fwrules and not any("51820" in x for x in F.fwrules),
+      f"a member opens its panel to the VPN, and no UDP port: {F.fwrules}")
+F.live = {code["k"]: 12}
+st = A.get(BASE + "?panel_port=8443").json()
+check(st["role"] == "member" and st["hub"] == {"endpoint": "203.0.113.10:51820", "online": True, "handshake_ago": 12} and st["devices"] == [] and st["servers"] == [],
+      f"member status: {st}")
+check(posts(A, "/device", label="x", endpoint="1.2.3.4").status_code == 400 and posts(A, "/server", label="x", endpoint="1.2.3.4").status_code == 400,
+      "a member cannot add devices or servers")
+check(post(A, "/revoke", public_key=code["k"]).status_code == 400, "a member cannot remove its hub (it leaves instead)")
+check(A.post(BASE + "/join", json={**S, "join": j["join"]}).status_code == 400, "a server cannot join twice")
+check(posts(A, "/enable").status_code == 400, "a member cannot also start a VPN")
+audit = open(os.path.join(d, "audit.log")).read()
+check(code["s"] not in audit and code["p"] not in audit and "apvpn1." not in audit, "the audit log never holds the join code or its keys")
+r = post(A, "/disable", panel_port=8443); keep()
+check(r.status_code == 200 and "udp" not in r.json()["firewall"] and F.wg == {} and F.fwrules == [], "leaving removes the interface and the panel rule, and touches no UDP rule")
+F.reset(); F.wg = hub_wg
+
 # other VPN interfaces are left alone
 F.reset()
 F.wg = {"other": {"key_id": "0000aaaa", "listen_port": 51821, "addresses": ["10.9.0.1/24"], "dns": [], "mtu": None, "peers": []}}
@@ -500,7 +706,12 @@ check("/api/network/vpn/easy" in js and "wipe()" in js and 'addEventListener("cl
 check("/api/network/confirm" in js and "keep()" in js, "the page keeps each change itself")
 check('r.status === 401 && !(opts && opts.method && opts.method !== "GET")' in js, "a wrong password or code is shown, not treated as being signed out")
 check('id="devPw"' in html and 'id="devCode"' in html and 'autocomplete="one-time-code"' in html, "the device window asks for the password and code")
-check(js.count("revokeObjectURL") == 1 and vjs.count("revokeObjectURL") == 1, "downloaded configs are released from memory")
+check(js.count("revokeObjectURL") == 2 and vjs.count("revokeObjectURL") == 1, "downloaded configs (device and server) are released from memory")
+check('id="srvdlg"' in html and 'id="srvJoin"' in html and 'id="srvPw"' in html and 'id="srvCode"' in html, "the add-server window asks for the password and code and shows the code")
+check("/vpn/easy/server" in js and "/vpn/easy/join" in js and "renderMember" in js and "Leave the VPN" in js, "the page adds servers, joins and shows a member")
+check('rel: "noopener noreferrer"' in js, "links to a server's panel open without access to this page")
+check("d.rules_ok === false" in js, "the page offers Repair when the routing rules are missing")
+check(not re.search(r"#srvdlg\s*\{[^}]*display\s*:", html), "the add-server window has no display of its own")
 check("/vpn/easy/protect" in js, "the page offers the protection for older VPNs")
 check('const QUICK = "adminvpn"' in vjs and "Managed by Quick VPN" in vjs and "reserved for Quick VPN" in vjs, "the advanced editor leaves Quick VPN's interface alone")
 check('value="all"' not in html and 'reach === "all"' not in vjs, "the peer generator no longer offers 'everything'")
