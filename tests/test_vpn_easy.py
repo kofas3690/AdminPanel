@@ -56,6 +56,18 @@ ns["WG_DIR"] = tmp / "wg"
 ns["STATE_DIR"] = tmp
 ns["LOCK_FILE"] = tmp / "net.lock"
 ns["grp"] = types.SimpleNamespace(getgrnam=lambda n: types.SimpleNamespace(gr_gid=os.getgid()))
+# The helper makes its key folder and keys owned by root. Only root may do that, and the test runs as a normal user too
+# (tools/release-check.sh). So the helper gets an `os` whose chown keeps the owner and still sets the group (one of the
+# test user's own, which is allowed), and every owner it asked for is recorded and checked to be root.
+owners = []
+_os = types.ModuleType("os")
+_os.__dict__.update({k: v for k, v in vars(os).items() if not k.startswith("__")})
+def _chown(path, uid, gid, *a, **k):
+    owners.append(uid); return os.chown(path, -1 if os.geteuid() else uid, gid, *a, **k)
+def _fchown(fd, uid, gid):
+    owners.append(uid); return os.fchown(fd, -1 if os.geteuid() else uid, gid)
+_os.chown, _os.fchown = _chown, _fchown
+ns["os"] = _os
 Bad = ns["Bad"]
 ns["local_networks"] = lambda: []          # this machine may have no `ip` program; the checks that use it are not what is tested here
 ns["route_dev"] = lambda ip: ""
@@ -86,6 +98,7 @@ check(stat.S_IMODE(kum.stat().st_mode) == 0o640, f"with the service's umask 077 
 kum.chmod(0o600)                                  # a key stored by 6.38.1 or older
 ns["fix_key_modes"]()
 check(stat.S_IMODE(kum.stat().st_mode) == 0o640, "fix_key_modes repairs a 0600 key")
+check(owners and set(owners) == {0}, f"the helper asks for root as the owner of the key folder and keys, got {sorted(set(owners))}")
 _h = (ROOT / "packaging/live/sbin/adminpanel-net").read_text()
 check(_h.count("fix_key_modes()\n") >= 2 and _h.index("fix_key_modes()\n            reload_and_reconfigure") > 0, "apply and rollback repair key modes before networkd reads them")
 kum.unlink()
