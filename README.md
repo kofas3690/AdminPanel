@@ -37,7 +37,7 @@
 | **Terminal** | Browser terminal (xterm.js) over SSH to this machine, password or **SSH key** |
 | **File manager** | Explorer-style SFTP browser: upload, download, and a **code editor** with line numbers, colours for Python, JavaScript, HTML, CSS, Java, shell and 20 more, find and replace; as a chosen non-root account, password or **SSH key** |
 | **Storage** | Disks and mounts, partitions, LVM, RAID (mdadm), LUKS encryption, iSCSI initiator and target, secure erase jobs |
-| **Network** | Live activity, IP configuration, bridges, VLANs, bonds, WireGuard VPN (including full tunnel, peer config generator), gateway/NAT, proxies, automatic rollback of risky changes |
+| **Network** | Live activity, IP configuration, bridges, VLANs, bonds, WireGuard VPN (Quick VPN: one button, devices added by QR code; plus an advanced editor), proxies, automatic rollback of risky changes |
 | **Audit trail** | Every administrative action is written to a JSON-lines audit log |
 
 ---
@@ -140,7 +140,7 @@ AdminPanel/
 ├── system.py, units.py, userunits.py, services.py, logs.py, journal.py, updates.py
 ├── firewall.py, users.py, security.py
 ├── storage.py, storage_admin.py, fs.py
-├── network.py
+├── network.py             Network, proxy and WireGuard (Quick VPN in static/page/vpneasy.js)
 ├── terminal.py, sshkeys.py
 ├── create_user.py, enroll_2fa.py
 ├── static/                HTML, CSS and JS (code editor in static/page/editor.js, xterm.js in static/vendor)

@@ -264,6 +264,9 @@ def validate_wg(wg_in, items_out, old, admin_ip):
             need(name not in existing or name in old_virtual,
                  "an interface with that name already exists on this system")
             need(isinstance(it, dict), "invalid settings")
+            gw = it.get("gateway")
+            need(not (isinstance(gw, dict) and any(gw.get(k) for k in ("forward", "nat", "forward_in"))),
+                 "the gateway options (forwarding and NAT) are not available yet")
             kid = it.get("key_id")
             need(isinstance(kid, str) and ID_RE.fullmatch(kid) is not None,
                  "no private key yet: generate or import one first")
@@ -297,6 +300,7 @@ def validate_wg(wg_in, items_out, old, admin_ip):
             for i, p in enumerate(peers_in, 1):
                 try:
                     need(isinstance(p, dict), "invalid peer")
+                    need(not p.get("full_tunnel"), "sending all traffic through a peer (full tunnel) is not available yet")
                     pub = check_b64_key(p.get("public_key"))
                     need(pub not in seen_keys, "the same public key is listed twice")
                     seen_keys.add(pub)
@@ -803,6 +807,28 @@ def cmd_wg_status():
     print(json.dumps({"available": True, "now": int(time.time()), "interfaces": list(ifaces.values())}))
 
 
+def store_secret(name, secret, ext):
+    """Keep a key in the panel's key folder (readable by systemd-networkd only) and return its id.
+    The caller holds the lock."""
+    try:
+        gid = grp.getgrnam("systemd-network").gr_gid
+    except KeyError:
+        raise Bad("the systemd-network group does not exist on this system")
+    WG_DIR.mkdir(parents=True, exist_ok=True)
+    os.chown(WG_DIR, 0, gid)
+    os.chmod(WG_DIR, 0o750)
+    need(len(list(WG_DIR.glob(f"{name}.*"))) < 40,
+         "too many stored keys for this name; apply or discard some first")
+    kid = secrets.token_hex(4)
+    fd = os.open(WG_DIR / f"{name}.{kid}.{ext}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    try:
+        os.fchown(fd, 0, gid)
+        os.write(fd, (secret + "\n").encode())
+    finally:
+        os.close(fd)
+    return kid
+
+
 def cmd_wg_key():
     need(Path(WG).exists(), "WireGuard tools are not installed (sudo apt install wireguard-tools)")
     try:
@@ -814,16 +840,8 @@ def cmd_wg_key():
     need(op in ("generate", "import-private", "import-psk"), "unknown operation")
     need(isinstance(name, str) and NAME_RE.fullmatch(name) is not None and name != "lo",
          "invalid interface name")
-    try:
-        gid = grp.getgrnam("systemd-network").gr_gid
-    except KeyError:
-        raise Bad("the systemd-network group does not exist on this system")
+    need(grp_ok(), "the systemd-network group does not exist on this system")
     with Lock():
-        WG_DIR.mkdir(parents=True, exist_ok=True)
-        os.chown(WG_DIR, 0, gid)
-        os.chmod(WG_DIR, 0o750)
-        need(len(list(WG_DIR.glob(f"{name}.*"))) < 40,
-             "too many stored keys for this name; apply or discard some first")
         if op == "generate":
             r = run(WG, "genkey")
             need(r.returncode == 0 and r.stdout.strip(), "key generation failed")
@@ -834,15 +852,87 @@ def cmd_wg_key():
         if op != "import-psk":
             pub = pubkey_of(secret)
             need(pub, "that isn't a valid WireGuard private key")
-        kid = secrets.token_hex(4)
-        path = WG_DIR / f"{name}.{kid}.{'psk' if op == 'import-psk' else 'key'}"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
-        try:
-            os.fchown(fd, 0, gid)
-            os.write(fd, (secret + "\n").encode())
-        finally:
-            os.close(fd)
+        kid = store_secret(name, secret, "psk" if op == "import-psk" else "key")
     print(json.dumps({"id": kid, "public": pub}))
+
+
+def grp_ok():
+    try:
+        grp.getgrnam("systemd-network")
+        return True
+    except KeyError:
+        return False
+
+
+def cmd_wg_peer():
+    """Make a new device: its key pair, an optional preshared key, and the config file the device imports.
+    The device's private key is only printed here, never stored."""
+    need(Path(WG).exists(), "WireGuard tools are not installed (sudo apt install wireguard-tools)")
+    try:
+        req = json.loads(sys.stdin.read(8192))
+    except ValueError:
+        raise Bad("invalid request")
+    need(isinstance(req, dict), "invalid request")
+    name, kid = req.get("name"), req.get("key_id")
+    need(isinstance(name, str) and NAME_RE.fullmatch(name) is not None and name != "lo",
+         "invalid interface name")
+    need(isinstance(kid, str) and ID_RE.fullmatch(kid) is not None and (WG_DIR / f"{name}.{kid}.key").is_file(),
+         "the interface's private key is missing: generate or import it first")
+    raw = req.get("address")
+    need(isinstance(raw, str) and raw.strip(), "enter the device's address, for example 10.8.0.2/32")
+    try:
+        ai = ipaddress.ip_interface(raw.strip())
+    except ValueError:
+        raise Bad(f"invalid device address {raw!r}")
+    need(ai.network.num_addresses == 1, "the device address must be a single address, like 10.8.0.2/32")
+    need(not (ai.ip.is_loopback or ai.ip.is_multicast or ai.ip.is_unspecified or ai.ip.is_link_local),
+         f"{ai.ip} is not a usable address")
+    allowed = []
+    for a in as_list(req.get("allowed"), 16, "allowed networks"):
+        try:
+            net = ipaddress.ip_network(a, strict=False)
+        except ValueError:
+            raise Bad(f"invalid network {a!r}")
+        need(net.prefixlen > 0, "sending all of a device's traffic through this server is not available yet")
+        need(not (net.is_loopback or net.is_multicast or net.is_link_local or net.is_unspecified),
+             f"{net} is not a usable network")
+        need(net.prefixlen >= (8 if net.version == 4 else 16), f"{net} is too broad; list specific networks")
+        allowed.append(str(net))
+    need(allowed, "list at least one network the device should reach")
+    dns = [ip_str(d) for d in as_list(req.get("dns"), 4, "dns")]
+    endpoint, _ = norm_endpoint(req.get("endpoint"))
+    need(endpoint, "enter this server's public address and port, like vpn.example.com:51820")
+    ka = req.get("keepalive")
+    if ka in (None, ""):
+        ka = None
+    else:
+        need(isinstance(ka, int) and not isinstance(ka, bool) and 0 <= ka <= 65535,
+             "keepalive must be 0 to 65535 seconds")
+    need(grp_ok(), "the systemd-network group does not exist on this system")
+    server_pub = pubkey_of((WG_DIR / f"{name}.{kid}.key").read_text())
+    need(server_pub, "the interface's private key is not valid")
+    r = run(WG, "genkey")
+    need(r.returncode == 0 and r.stdout.strip(), "key generation failed")
+    secret = r.stdout.strip()
+    pub = pubkey_of(secret)
+    need(pub, "key generation failed")
+    psk, psk_id = "", ""
+    if req.get("psk", True):
+        r = run(WG, "genpsk")
+        need(r.returncode == 0 and r.stdout.strip(), "key generation failed")
+        psk = check_b64_key(r.stdout.strip())
+        with Lock():
+            psk_id = store_secret(name, psk, "psk")
+    lines = ["[Interface]", f"PrivateKey = {secret}", f"Address = {ai}"]
+    if dns:
+        lines.append("DNS = " + ", ".join(dns))
+    lines += ["", "[Peer]", f"PublicKey = {server_pub}"]
+    if psk:
+        lines.append(f"PresharedKey = {psk}")
+    lines += ["AllowedIPs = " + ", ".join(allowed), f"Endpoint = {endpoint}"]
+    if ka:
+        lines.append(f"PersistentKeepalive = {ka}")
+    print(json.dumps({"conf": "\n".join(lines) + "\n", "public_key": pub, "psk_id": psk_id, "address": str(ai)}))
 
 
 # ---------- commands: proxy ----------
@@ -943,7 +1033,7 @@ def cmd_proxy_set():
 def main():
     table = {"state": cmd_state, "apply": cmd_apply, "confirm": cmd_confirm, "revert": cmd_revert,
              "rollback": cmd_rollback, "connections": cmd_connections, "wg-status": cmd_wg_status,
-             "wg-key": cmd_wg_key, "proxy-get": cmd_proxy_get, "proxy-set": cmd_proxy_set}
+             "wg-key": cmd_wg_key, "wg-peer": cmd_wg_peer, "proxy-get": cmd_proxy_get, "proxy-set": cmd_proxy_set}
     cmd = sys.argv[1] if len(sys.argv) == 2 else ""
     if cmd not in table:
         print("usage: " + " | ".join(table), file=sys.stderr)

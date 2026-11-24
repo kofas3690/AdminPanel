@@ -259,3 +259,329 @@ def wg_peer(body: PeerBody, request: Request, user: str = Depends(current_user))
     d = json.loads(r.stdout)
     d["qr"] = qr_rows(d["conf"])
     return JSONResponse(d, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- quick VPN: one hub, many devices ----------------
+# The simple way to use WireGuard. One interface (adminvpn) with its own private network; every device
+# gets an address in it and a config it imports by scanning a code. It is built from the same helper
+# commands as the advanced editor above (wg-key, wg-peer, apply, confirm), so the safety checks are the same.
+
+import copy
+import ipaddress
+import threading
+
+import firewall as fw
+
+EASY_IFACE = "adminvpn"
+EASY_PORT = 51820
+EASY_DEVICES = 60
+EASY_SUBNETS = [f"10.{n}.0.0/24" for n in range(77, 100)]
+LABEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}")
+_easy_lock = threading.Lock()
+
+
+def net_state():
+    return json.loads(must(run("state")).stdout)
+
+
+def kernel_has_wg():
+    if Path("/sys/module/wireguard").exists():
+        return True
+    try:
+        return subprocess.run(["modinfo", "wireguard"], capture_output=True, timeout=10,
+                              env=ENV).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def used_networks(st):
+    nets = []
+    for link in ipj("addr", "show"):
+        for a in link.get("addr_info", []):
+            try:
+                nets.append(ipaddress.ip_interface(f'{a["local"]}/{a["prefixlen"]}').network)
+            except (KeyError, ValueError):
+                pass
+    for r in ipj("route", "show"):
+        dst = r.get("dst")
+        if dst and dst != "default":
+            try:
+                nets.append(ipaddress.ip_network(dst, strict=False))
+            except ValueError:
+                pass
+    for it in st["state"].get("items", {}).values():
+        for a in it.get("addresses", []) or []:
+            try:
+                nets.append(ipaddress.ip_interface(a).network)
+            except ValueError:
+                pass
+    for it in st["state"].get("wireguard", {}).values():
+        for a in it.get("addresses", []) or []:
+            try:
+                nets.append(ipaddress.ip_interface(a).network)
+            except ValueError:
+                pass
+        for p in it.get("peers", []):
+            for a in p.get("allowed_ips", []) or []:
+                try:
+                    nets.append(ipaddress.ip_network(a, strict=False))
+                except ValueError:
+                    pass
+    return nets
+
+
+def pick_subnet(st):
+    used = used_networks(st)
+    for s in EASY_SUBNETS:
+        n = ipaddress.ip_network(s)
+        if not any(n.version == u.version and n.overlaps(u) for u in used):
+            return n
+    raise HTTPException(400, "No free private network was found for the VPN: 10.77.0.0/24 to 10.99.0.0/24 are all in use here")
+
+
+def apply_and_keep(wg, request, timeout=60):
+    """Apply a new list of VPN interfaces and keep it. Everything the helper checks for the advanced editor is
+    checked here too, and a change that fails is rolled back by the helper."""
+    payload = {"state": {"wireguard": wg}, "timeout": timeout, "scope": "vpn", "admin_ip": request.client.host}
+    must(run("apply", stdin=json.dumps(payload), timeout=100))
+    c = run("confirm")
+    if c.returncode != 0:
+        raise HTTPException(400, "The change was applied but could not be kept, so it may have been undone: "
+                            + ((c.stderr or c.stdout).strip() or "no details"))
+
+
+def fw_allow(port, proto, source=None):
+    try:
+        r = fw.run("allow", str(port), proto, *([source] if source else []))
+        return "ok" if r.returncode == 0 else ((r.stderr or r.stdout).strip() or "failed")
+    except Exception as e:
+        return str(e)[:200]
+
+
+def fw_delete(port, proto, source=None):
+    try:
+        r = fw.run("delete", str(port), proto, *([source] if source else []))
+        return "ok" if r.returncode == 0 else ((r.stderr or r.stdout).strip() or "failed")
+    except Exception as e:
+        return str(e)[:200]
+
+
+def firewall_view(port, subnet, panel_port):
+    try:
+        ov = fw.overview("panel")
+        rules = ov["rules"]
+        return {"active": ov["active"],
+                "udp_open": any(r["port"] == port and r["proto"] == "udp" and not r["source"] for r in rules),
+                "panel_open": bool(panel_port) and any(r["port"] == panel_port and r["proto"] == "tcp"
+                                                      and r["source"] == str(subnet) for r in rules)}
+    except Exception:
+        return None
+
+
+def signin_view(subnet):
+    try:
+        import ipallow
+        cfg = ipallow.load()
+        covered = any(n.version == subnet.version and subnet.subnet_of(n) for n in cfg["nets"])
+        return {"enabled": bool(cfg["enabled"]), "covered": covered or not cfg["enabled"]}
+    except Exception:
+        return None
+
+
+def easy_view(request, panel_port=None):
+    d = net_state()
+    it = d["state"].get("wireguard", {}).get(EASY_IFACE)
+    out = {"available": bool(d["wg"]["available"]), "kernel": kernel_has_wg(), "pending": d.get("pending"),
+           "enabled": it is not None, "name": EASY_IFACE, "host": request.url.hostname or "",
+           "your_ip": request.client.host, "max_devices": EASY_DEVICES}
+    if it is None:
+        return out
+    ai = ipaddress.ip_interface(it["addresses"][0])
+    live = json.loads(must(run("wg-status")).stdout)
+    iface = next((i for i in live.get("interfaces", []) if i["name"] == EASY_IFACE), None)
+    peers = {p["public_key"]: p for p in (iface or {}).get("peers", [])}
+    now = live.get("now", int(time.time()))
+    devices = []
+    for p in it.get("peers", []):
+        lp = peers.get(p["public_key"], {})
+        hs = lp.get("latest_handshake", 0)
+        addr = (p.get("allowed_ips") or [""])[0].split("/")[0]
+        devices.append({"label": p.get("label") or "device", "public_key": p["public_key"], "address": addr,
+                        "handshake_ago": (now - hs) if hs else None, "online": bool(hs) and now - hs < 180,
+                        "rx": lp.get("rx", 0), "tx": lp.get("tx", 0), "you": addr == request.client.host})
+    try:
+        via = ipaddress.ip_address(request.client.host) in ai.network
+    except ValueError:
+        via = False
+    out.update(address=str(ai.ip), subnet=str(ai.network), port=it.get("listen_port") or EASY_PORT,
+               public_key=d["wg"]["public"].get(it.get("key_id"), ""), up=iface is not None,
+               devices=devices, via_vpn=via, firewall=firewall_view(it.get("listen_port") or EASY_PORT, ai.network, panel_port),
+               signin=signin_view(ai.network))
+    return out
+
+
+@router.get("/vpn/easy")
+def easy_status(request: Request, panel_port: int | None = None, user: str = Depends(current_user)):
+    return JSONResponse(easy_view(request, panel_port), headers={"Cache-Control": "no-store"})
+
+
+class EasyEnable(BaseModel):
+    port: int = Field(default=EASY_PORT, ge=1024, le=65535)
+    panel_port: int | None = Field(default=None, ge=1, le=65535)
+
+
+@router.post("/vpn/easy/enable")
+def easy_enable(body: EasyEnable, request: Request, user: str = Depends(current_user)):
+    with _easy_lock:
+        d = net_state()
+        if not d["wg"]["available"]:
+            raise HTTPException(400, "WireGuard is not installed. Run: sudo apt install -y wireguard-tools")
+        if d.get("pending"):
+            raise HTTPException(400, "A network change is waiting to be kept or reverted. Deal with that first.")
+        wg = copy.deepcopy(d["state"].get("wireguard", {}))
+        if EASY_IFACE in wg:
+            raise HTTPException(400, "The VPN is already on")
+        subnet = pick_subnet(d)
+        r = run("wg-key", stdin=json.dumps({"op": "generate", "name": EASY_IFACE}))
+        audit(user, request.client.host, "wg_key", op="generate", name=EASY_IFACE, ok=(r.returncode == 0))
+        key = json.loads(must(r).stdout)
+        wg[EASY_IFACE] = {"key_id": key["id"], "listen_port": body.port,
+                          "addresses": [f"{subnet[1]}/{subnet.prefixlen}"], "dns": [], "mtu": None, "peers": []}
+        ok = False
+        try:
+            apply_and_keep(wg, request)
+            ok = True
+        finally:
+            audit(user, request.client.host, "vpn_easy_enable", port=body.port, subnet=str(subnet), ok=ok)
+    result = {"udp": fw_allow(body.port, "udp")}
+    if body.panel_port:
+        result["panel"] = fw_allow(body.panel_port, "tcp", str(subnet))
+    return {"ok": True, "subnet": str(subnet), "address": str(subnet[1]), "firewall": result}
+
+
+class EasyDevice(BaseModel):
+    label: str = Field(min_length=1, max_length=40)
+    endpoint: str = Field(min_length=1, max_length=300)
+
+
+def with_port(endpoint, port):
+    e = endpoint.strip()
+    if re.fullmatch(r"\[[0-9A-Fa-f:]+\]:\d{1,5}", e) or re.fullmatch(r"[^:\[\]\s]+:\d{1,5}", e):
+        return e
+    if re.fullmatch(r"[0-9A-Fa-f:]*:[0-9A-Fa-f:]+", e) and e.count(":") >= 2:      # a bare IPv6 address
+        return f"[{e.strip('[]')}]:{port}"
+    return f"{e}:{port}"
+
+
+@router.post("/vpn/easy/device")
+def easy_add_device(body: EasyDevice, request: Request, user: str = Depends(current_user)):
+    label = body.label.strip()
+    if LABEL_RE.fullmatch(label) is None:
+        raise HTTPException(400, "A device name may use letters, digits, spaces and . _ - (40 characters at most), and must start with a letter or digit")
+    with _easy_lock:
+        d = net_state()
+        wg = copy.deepcopy(d["state"].get("wireguard", {}))
+        it = wg.get(EASY_IFACE)
+        if it is None:
+            raise HTTPException(400, "Turn the VPN on first")
+        if d.get("pending"):
+            raise HTTPException(400, "A network change is waiting to be kept or reverted. Deal with that first.")
+        peers = it.get("peers", [])
+        if len(peers) >= EASY_DEVICES:
+            raise HTTPException(400, f"This VPN is limited to {EASY_DEVICES} devices")
+        if any((p.get("label") or "").lower() == label.lower() for p in peers):
+            raise HTTPException(400, "A device with that name already exists")
+        ai = ipaddress.ip_interface(it["addresses"][0])
+        taken = {ai.ip}
+        for p in peers:
+            for a in p.get("allowed_ips", []):
+                try:
+                    taken.add(ipaddress.ip_interface(a).ip)
+                except ValueError:
+                    pass
+        free = next((h for h in ai.network.hosts() if h not in taken), None)
+        if free is None:
+            raise HTTPException(400, "The VPN has no free addresses left")
+        spec = {"name": EASY_IFACE, "key_id": it["key_id"], "address": f"{free}/32", "allowed": [str(ai.network)],
+                "dns": [], "endpoint": with_port(body.endpoint, it.get("listen_port") or EASY_PORT),
+                "keepalive": 25, "psk": True}
+        r = run("wg-peer", stdin=json.dumps(spec))
+        # never log the config: it holds the device's private key
+        if r.returncode != 0:
+            audit(user, request.client.host, "vpn_easy_device_added", label=label, ok=False)
+        dev = json.loads(must(r).stdout)
+        peers.append({"label": label, "public_key": dev["public_key"], "psk_id": dev["psk_id"], "endpoint": "",
+                      "allowed_ips": [dev["address"]], "keepalive": None})
+        ok = False
+        try:
+            apply_and_keep(wg, request)
+            ok = True
+        finally:
+            audit(user, request.client.host, "vpn_easy_device_added", label=label, address=str(free), ok=ok)
+    return JSONResponse({"label": label, "address": str(free), "conf": dev["conf"], "qr": qr_rows(dev["conf"])},
+                        headers={"Cache-Control": "no-store"})
+
+
+class EasyRevoke(BaseModel):
+    public_key: str = Field(min_length=44, max_length=44)
+
+
+@router.post("/vpn/easy/revoke")
+def easy_revoke(body: EasyRevoke, request: Request, user: str = Depends(current_user)):
+    with _easy_lock:
+        d = net_state()
+        wg = copy.deepcopy(d["state"].get("wireguard", {}))
+        it = wg.get(EASY_IFACE)
+        if it is None:
+            raise HTTPException(400, "The VPN is off")
+        if d.get("pending"):
+            raise HTTPException(400, "A network change is waiting to be kept or reverted. Deal with that first.")
+        gone = next((p for p in it.get("peers", []) if p["public_key"] == body.public_key), None)
+        if gone is None:
+            raise HTTPException(404, "That device is not in the list (it may already have been removed)")
+        addr = (gone.get("allowed_ips") or [""])[0].split("/")[0]
+        if addr and addr == request.client.host:
+            raise HTTPException(400, "This is the device you are using right now. Remove it from a connection outside the VPN, so you don't cut yourself off.")
+        it["peers"] = [p for p in it["peers"] if p["public_key"] != body.public_key]
+        ok = False
+        try:
+            apply_and_keep(wg, request)
+            ok = True
+        finally:
+            audit(user, request.client.host, "vpn_easy_device_removed", label=gone.get("label", ""), address=addr, ok=ok)
+    return {"ok": True}
+
+
+class EasyDisable(BaseModel):
+    panel_port: int | None = Field(default=None, ge=1, le=65535)
+
+
+@router.post("/vpn/easy/disable")
+def easy_disable(body: EasyDisable, request: Request, user: str = Depends(current_user)):
+    with _easy_lock:
+        d = net_state()
+        wg = copy.deepcopy(d["state"].get("wireguard", {}))
+        it = wg.get(EASY_IFACE)
+        if it is None:
+            raise HTTPException(400, "The VPN is already off")
+        if d.get("pending"):
+            raise HTTPException(400, "A network change is waiting to be kept or reverted. Deal with that first.")
+        ai = ipaddress.ip_interface(it["addresses"][0])
+        try:
+            on_vpn = ipaddress.ip_address(request.client.host) in ai.network
+        except ValueError:
+            on_vpn = False
+        if on_vpn:
+            raise HTTPException(400, "You are connected through the VPN right now. Turn it off from a connection outside it, so you don't cut yourself off.")
+        port = it.get("listen_port") or EASY_PORT
+        del wg[EASY_IFACE]
+        ok = False
+        try:
+            apply_and_keep(wg, request)
+            ok = True
+        finally:
+            audit(user, request.client.host, "vpn_easy_disable", port=port, ok=ok)
+    result = {"udp": fw_delete(port, "udp")}
+    if body.panel_port:
+        result["panel"] = fw_delete(body.panel_port, "tcp", str(ai.network))
+    return {"ok": True, "firewall": result}

@@ -18,6 +18,15 @@
   #pNetworks { height: 70px; }
   #pqr { background: #fff; max-width: 100%; image-rendering: pixelated; display: block; margin: 8px 0; }
   #pconf { max-height: 220px; }
+  #qv .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  #qv .big { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  #qv table { width: 100%; }
+  #qv .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
+  #qv .dot.on { background: var(--ok, #2e9b5a); }
+  #qv ul { margin: 6px 0 6px 18px; padding: 0; }
+  #devdlg ol { margin: 8px 0 8px 18px; padding: 0; }
+  #devqr { background: #fff; max-width: 100%; image-rendering: pixelated; display: block; margin: 8px 0; }
+  #devconf { max-height: 200px; }
   .tag { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12px; background: var(--pill-off-bg); margin-right: 4px; }
 </style>
 
@@ -41,6 +50,10 @@
   <p><button id="keep" class="primary">Keep changes</button><button id="revert">Revert now</button></p>
 </div>
 <p id="cfgerr" class="crit"></p>
+
+<h2>Quick VPN</h2>
+<p class="muted">The simple way. Turn the VPN on, add each phone or laptop by scanning a code, and reach this server's panel from anywhere without leaving it open to the internet. The advanced editor further down is for everything else.</p>
+<div id="qv" class="vcard"><p class="muted">Loading&hellip;</p></div>
 
 <h2>Status</h2>
 <div id="live"><p class="muted">No WireGuard interfaces are up.</p></div>
@@ -90,7 +103,6 @@
       <select id="pReach">
         <option value="subnet">Only the VPN network</option>
         <option value="custom">The VPN network and these networks</option>
-        <option value="all">Everything (all its internet traffic goes through this server)</option>
       </select></label>
     <label id="pNetLabel" hidden>Networks (comma-separated)
       <textarea id="pNetworks" placeholder="192.168.1.0/24, 10.20.0.0/16"></textarea></label>
@@ -112,4 +124,28 @@
   </div>
 </dialog>
 
+<dialog id="devdlg" style="width:min(640px,94vw)">
+  <div id="dform">
+    <h3 style="margin-top:0">Add a device</h3>
+    <label>Name <input id="devName" type="text" placeholder="Kofi's phone" autocomplete="off" maxlength="40"></label>
+    <label>This server's address, as the device will reach it
+      <input id="devHost" type="text" placeholder="203.0.113.10 or vpn.example.com" autocomplete="off"></label>
+    <p class="muted">Use the server's public IP address or a domain name that points to it. The device connects to this address.</p>
+    <p><button id="devGo" class="primary">Create</button><button id="devCancel">Cancel</button> <span id="devErr" class="crit"></span></p>
+  </div>
+  <div id="dres" hidden>
+    <h3 style="margin-top:0">Connect <span id="devTitle"></span></h3>
+    <p class="warn"><strong>Shown once.</strong> Closing this window wipes it from the page, and the server does not keep the device's private key.</p>
+    <ol>
+      <li>Install the free <strong>WireGuard</strong> app on the device (App Store, Google Play, or wireguard.com/install for computers).</li>
+      <li>On a phone: tap <strong>+</strong>, then <strong>Scan from QR code</strong>, and scan this. On a computer: use <strong>Import tunnel(s) from file</strong> with the downloaded file.</li>
+      <li>Turn the tunnel on. This page shows the device as connected within a few seconds.</li>
+    </ol>
+    <canvas id="devqr"></canvas>
+    <details><summary>Show the config text</summary><pre id="devconf"></pre></details>
+    <p><button id="devCopy">Copy</button><button id="devDl">Download .conf</button><button id="devDone" class="primary">Done</button></p>
+  </div>
+</dialog>
+
 <script src="/page/vpn.js"></script>
+<script src="/page/vpneasy.js"></script>

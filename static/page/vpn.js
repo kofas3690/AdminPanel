@@ -129,7 +129,7 @@ function peerCard(p, i) {
     const o = document.createElement("option"); o.value = v; o.textContent = text; sel.appendChild(o);
   }
   sel.value = p.full_tunnel || "";
-  e.ft = labelled(card, "Send all of this server's traffic through this peer (full tunnel; needs an endpoint)", sel);
+  e.ft = labelled(card, "Send all of this server's traffic through this peer (full tunnel). Not available yet: choosing Yes is refused", sel);
   return card;
 }
 
@@ -162,7 +162,7 @@ function renderForm() {
   F.els.mtu = labelled(box, "MTU (optional; 1420 is typical)", mkInput(it.mtu, "1420"));
 
   const gb = document.createElement("div"); gb.className = "vcard";
-  const gh = document.createElement("strong"); gh.textContent = "Gateway (this server routes for its VPN peers)"; gb.appendChild(gh);
+  const gh = document.createElement("strong"); gh.textContent = "Gateway (this server routes for its VPN peers). Not available yet: ticking these is refused"; gb.appendChild(gh);
   const mk = (key, text) => {
     const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox";
     c.checked = !!it.gateway[key]; l.append(c, " " + text); gb.appendChild(l); return c;
@@ -173,7 +173,7 @@ function renderForm() {
     forward_in: mk("forward_in", "Let other networks start connections to VPN peers"),
   };
   const gn = document.createElement("div"); gn.className = "muted";
-  gn.textContent = "Matching routed firewall rules are added for you. IPv4 only. With the firewall off, forwarding is not filtered.";
+  gn.textContent = "Forwarding and NAT between VPN peers and other networks arrive in a later version.";
   gb.appendChild(gn); box.appendChild(gb);
   F.els.bypass = labelled(box, "Networks to keep reachable directly when a peer carries all traffic (comma-separated; your own address is added automatically)",
     mkInput(it.bypass.join(", "), "203.0.113.0/24"));
@@ -332,8 +332,7 @@ $("pgen").onclick = async () => {
   $("perr").textContent = "";
   const reach = $("pReach").value, base = v4Base();
   let allowed;
-  if (reach === "all") allowed = ["0.0.0.0/0", "::/0"];
-  else if (reach === "subnet") allowed = base ? [netOf(base)] : [];
+  if (reach === "subnet") allowed = base ? [netOf(base)] : [];
   else allowed = [...(base ? [netOf(base)] : []), ...split($("pNetworks").value)];
   const ka = $("pKeep").value.trim();
   const body = { name: F.name, key_id: F.item.key_id, address: $("pAddress").value.trim(), allowed,
@@ -351,9 +350,7 @@ $("pgen").onclick = async () => {
   peerConf = d.conf;
   $("pconf").textContent = d.conf;
   drawQr(d.qr);
-  const g = F.item.gateway || {};
-  $("pnote").textContent = reach === "all" && !(g.forward && g.nat)
-    ? "This device sends all its traffic through the server, so turn on forwarding and NAT for this interface (Gateway section) before applying." : "";
+  $("pnote").textContent = "";
   $("pform").hidden = true; $("presult").hidden = false;
 };
 
