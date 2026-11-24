@@ -811,6 +811,9 @@ check("/vpn/easy/server" in js and "/vpn/easy/join" in js and "renderMember" in 
 check('rel: "noopener noreferrer"' in js, "links to a server's panel open without access to this page")
 check('accept: ".conf,text/plain"' in js and "readAsText" in js and "f.size > 4000" in js and "Choose a .conf file" in js, "the join form can read a .conf file")
 check("or the downloaded WireGuard config" in html, "the add-server window says the config works for joining too")
+ch = js[js.index("async function change("):]
+check("await reachable()" in ch and ch.index("await reachable()") < ch.index('method: "POST"') and "Nothing was changed" in js and "ctl.abort()" in js,
+      "every change first checks the panel can be reached, and says nothing was changed when it cannot")
 check("d.rules_ok === false" in js, "the page offers Repair when the routing rules are missing")
 check("publicHost(host)" in js and "function inVpn" in js, "the add windows never prefill a VPN address")
 check("!busy && !typing()" in js and "function typing()" in js, "the 10-second refresh never wipes a password, code or join code being typed")

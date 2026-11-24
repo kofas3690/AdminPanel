@@ -69,9 +69,25 @@
     return "The panel could not be reached to keep the change, so it will undo itself.";
   }
   const refreshAdvanced = () => { try { if (typeof loadConfig === "function") loadConfig(false); } catch (e) {} };
+  // Before a change: is the panel reachable from this page right now? A window left open for a long time (the card does not
+  // refresh meanwhile) can leave the browser holding a dead connection; this quick look also opens a fresh one.
+  const UNREACHABLE = "The panel can't be reached from this page right now (is your VPN connected?). Nothing was changed. Reload the page and try again.";
+  async function reachable() {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch("/api/network/vpn/easy?panel_port=" + PANEL_PORT, { cache: "no-store", signal: ctl.signal });
+      if (r.status === 401) { location.href = "/login.html"; return false; }     // signed out meanwhile
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      clearTimeout(t);
+    }
+  }
   async function change(path, body) {
     /* POST a change, then keep it. Returns [response JSON or null, error text or ""]. */
     let r;
+    if (!(await reachable())) return [null, UNREACHABLE];
     try { r = await api(path, { method: "POST", headers: JSON_H, body: JSON.stringify(body || {}) }); }
     catch (e) { return [null, "The connection dropped. If the change went through, it undoes itself in two minutes unless you press Keep changes in the box above."]; }
     if (!r.ok) return [null, await errText(r)];
