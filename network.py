@@ -582,6 +582,14 @@ def new_peer(request, user, body, label, kind):
             raise HTTPException(400, f"This VPN is limited to {limit} {kind}s")
         if any((p.get("label") or "").lower() == label.lower() for p in peers):
             raise HTTPException(400, "A device or server with that name already exists")
+        host = with_port(body.endpoint, 1).rsplit(":", 1)[0].strip("[]")
+        try:
+            inside = ipaddress.ip_address(host) in net
+        except ValueError:
+            inside = False                  # a name: it is looked up on the device
+        if inside:
+            raise HTTPException(400, f"{host} is this server's address inside the VPN. A {kind} uses the server's public "
+                                     "address to connect, such as its public IP or a domain name pointing to it.")
         taken = {ipaddress.ip_interface(a).ip for p in peers for a in p.get("allowed_ips", []) if "/" in a}
         free = next((h for h in (servers if kind == "server" else devices) if h not in taken), None)
         if free is None:

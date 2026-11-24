@@ -1031,8 +1031,10 @@ def cmd_wg_peer():
         allowed.append(str(net))
     need(allowed, "list at least one network the device should reach")
     dns = [ip_str(d) for d in as_list(req.get("dns"), 4, "dns")]
-    endpoint, _ = norm_endpoint(req.get("endpoint"))
+    endpoint, ep_ip = norm_endpoint(req.get("endpoint"))
     need(endpoint, "enter this server's public address and port, like vpn.example.com:51820")
+    need(ep_ip is None or not any(ep_ip in ipaddress.ip_network(a) for a in allowed),
+         f"{ep_ip} is an address inside the VPN, so a device could never reach it to connect. Use this server's public address")
     ka = req.get("keepalive")
     if ka in (None, ""):
         ka = None

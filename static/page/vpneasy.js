@@ -28,6 +28,15 @@
     for (const c of kids) if (c != null) e.append(c);
     return e;
   }
+  // The address a device connects to: never one inside the VPN (the page may itself be open through the VPN)
+  function inVpn(h) {
+    const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h || ""), s = data && /^(\d+)\.(\d+)\.(\d+)\./.exec(data.subnet || "");
+    return !!(m && s && m[1] === s[1] && m[2] === s[2] && m[3] === s[3]);
+  }
+  function publicHost(saved) {
+    for (const h of [saved, data && data.host]) if (h && !inVpn(h)) return h;
+    return "";
+  }
   const btn = (text, fn, cls) => h("button", { type: "button", text, onclick: fn, class: cls || "" });
   const muted = (text) => h("p", { class: "muted", text });
   const warn = (text) => h("p", { class: "warn", text });
@@ -301,7 +310,7 @@
   function openDevice() {
     $("devName").value = "";
     let host = ""; try { host = localStorage.getItem("vpnHost") || ""; } catch (e) {}
-    $("devHost").value = host || (data && data.host) || "";
+    $("devHost").value = publicHost(host);
     $("devPw").value = ""; $("devCode").value = "";
     $("devErr").textContent = ""; $("dres").hidden = true; $("dform").hidden = false;
     dlg.showModal();
@@ -361,7 +370,7 @@
   function openServer() {
     $("srvName").value = ""; $("srvPw").value = ""; $("srvCode").value = "";
     let host = ""; try { host = localStorage.getItem("vpnHost") || ""; } catch (e) {}
-    $("srvHost").value = host || (data && data.host) || "";
+    $("srvHost").value = publicHost(host);
     $("srvErr").textContent = ""; $("sres").hidden = true; $("sform").hidden = false;
     sdlg.showModal();
     $("srvName").focus();

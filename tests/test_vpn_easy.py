@@ -126,6 +126,7 @@ bad = [({"address": "10.77.0.2/24"}, "single address"), ({"address": ""}, "addre
 for change, text in bad:
     raises(lambda change=change: call("cmd_wg_peer", {**spec, **change}), text, f"wg-peer {change}")
 raises(lambda: call("cmd_wg_peer", ["not", "a", "dict"]), "invalid request", "wg-peer list body")
+raises(lambda: call("cmd_wg_peer", {**spec, "endpoint": "10.77.0.1:51820"}), "inside the VPN", "the helper refuses an endpoint inside the allowed networks")
 ns["WG"] = str(tmp / "missing")
 raises(lambda: call("cmd_wg_peer", spec), "not installed", "wg-peer without wireguard-tools")
 ns["WG"] = str(fake)
@@ -489,6 +490,11 @@ r = posts(A, "/device", label="Laptop", endpoint="vpn.example.com:4000"); j2 = r
 check(j2["address"] == "10.77.0.3", "second device gets the next address")
 check(next(c[1] for c in F.calls[::-1] if c[0] == "wg-peer")["endpoint"] == "vpn.example.com:4000", "an explicit port is kept")
 check(posts(A, "/device", label="laptop", endpoint="1.2.3.4").status_code == 400, "a duplicate name (any case) is refused")
+n_peer_calls = sum(1 for c in F.calls if c[0] == "wg-peer")
+for ep in ("10.77.0.1", "10.77.0.1:51820", "10.77.0.200"):
+    r = posts(A, "/device", label="InsideTry", endpoint=ep)
+    check(r.status_code == 400 and "inside the VPN" in r.json()["detail"], f"a VPN address as the server address is refused: {ep}")
+check(sum(1 for c in F.calls if c[0] == "wg-peer") == n_peer_calls, "no keys are made for it")
 posts(A, "/device", label="V6", endpoint="2001:db8::1"); keep()
 check(next(c[1] for c in F.calls[::-1] if c[0] == "wg-peer")["endpoint"] == "[2001:db8::1]:51820", "a bare IPv6 address gets brackets and a port")
 check(network.with_port("[2001:db8::1]:99", 51820) == "[2001:db8::1]:99" and network.with_port("1.2.3.4", 5) == "1.2.3.4:5"
@@ -725,6 +731,7 @@ check('id="srvdlg"' in html and 'id="srvJoin"' in html and 'id="srvPw"' in html 
 check("/vpn/easy/server" in js and "/vpn/easy/join" in js and "renderMember" in js and "Leave the VPN" in js, "the page adds servers, joins and shows a member")
 check('rel: "noopener noreferrer"' in js, "links to a server's panel open without access to this page")
 check("d.rules_ok === false" in js, "the page offers Repair when the routing rules are missing")
+check("publicHost(host)" in js and "function inVpn" in js, "the add windows never prefill a VPN address")
 check("!busy && !typing()" in js and "function typing()" in js, "the 10-second refresh never wipes a password, code or join code being typed")
 check("modinfo" not in (ROOT / "network.py").read_text(), "no kernel-module guess that the sandboxed service cannot make")
 check(not re.search(r"#srvdlg\s*\{[^}]*display\s*:", html), "the add-server window has no display of its own")
