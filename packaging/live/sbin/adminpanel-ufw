@@ -281,6 +281,201 @@ def vpnonly_off():
     print(json.dumps({"open": True, "port": port}))
 
 
+# ---- connections the rules no longer allow (6.43.0) ----------------------------------------------------------------
+# A firewall only judges new connections: ufw lets established ones through (its before-rules accept ESTABLISHED), so a
+# browser or session that connected before a rule was removed, or before its address was blocked, keeps working until it
+# closes. These commands find such connections and end them. Where the rules cannot be read with certainty, a
+# connection counts as still allowed: this never ends one that the firewall would let in.
+
+def port_covers(spec, port):
+    for part in spec.split(","):
+        a, _, b = part.partition(":")
+        try:
+            lo, hi = int(a), int(b or a)
+        except ValueError:
+            return None
+        if lo <= port <= hi:
+            return True
+    return False
+
+
+_apps = {}
+
+
+def app_ports(name):
+    """The tcp ports of a ufw application profile (OpenSSH, 'Nginx Full', ...), or None if unknown."""
+    if name not in _apps:
+        r = ufw("app", "info", name)
+        ports = None
+        if r.returncode == 0:
+            m = re.search(r"^Ports?:\s*\n((?:\s+\S.*\n?)+)", r.stdout, re.M)
+            if m:
+                ports = []
+                for spec in m.group(1).split():
+                    s, _, proto = spec.partition("/")
+                    if proto in ("", "tcp"):
+                        ports.append(s)
+        _apps[name] = ports
+    return _apps[name]
+
+
+def read_rule(line):
+    """One 'ufw show added' line as {action, src, port spec, proto, unknown}; None for rules that never judge incoming TCP."""
+    try:
+        t = shlex.split(COMMENT_TAIL.sub("", line.strip()))
+    except ValueError:
+        return {"action": "allow", "unknown": True}
+    if len(t) < 2 or t[0] != "ufw":
+        return None
+    t = t[1:]
+    if t[0] in ("insert", "prepend"):
+        t = t[2:] if t[0] == "insert" else t[1:]
+    if not t or t[0] == "route":
+        return None                                   # forwarded traffic, not traffic to this machine
+    action, t = t[0], t[1:]
+    if action not in ("allow", "limit", "deny", "reject"):
+        return {"action": "allow", "unknown": True}
+    r = {"action": "allow" if action in ("allow", "limit") else "deny", "src": None, "dport": None, "proto": None, "unknown": False}
+    if t and t[0] == "out":
+        return None
+    if t and t[0] == "in":
+        t = t[1:]
+    if len(t) >= 2 and t[0] == "on":
+        r["unknown"] = True                           # tied to a network card: which one a connection came in on is not known here
+        t = t[2:]
+    if len(t) == 1 and "from" not in t:              # simple form: PORT[/PROTO], PORTS, or an application profile
+        spec, _, proto = t[0].partition("/")
+        if re.fullmatch(r"[0-9,:]+", spec):
+            r["dport"], r["proto"] = spec, proto or None
+        else:
+            ports = app_ports(t[0])
+            if ports is None:
+                r["unknown"] = True
+            else:
+                r["dport"], r["proto"] = ",".join(ports) or "0", "tcp"
+        return r
+    i, last = 0, None
+    while i < len(t):
+        w = t[i]
+        if w in ("from", "to") and i + 1 < len(t):
+            last = w
+            if w == "from":
+                r["src"] = None if t[i + 1] == "any" else t[i + 1]
+            i += 2
+        elif w == "port" and i + 1 < len(t):
+            if last == "to":
+                r["dport"] = t[i + 1]
+            elif last == "from":
+                r["unknown"] = True                  # a source port: not something a connection list can judge
+            i += 2
+        elif w == "proto" and i + 1 < len(t):
+            r["proto"] = t[i + 1]
+            i += 2
+        elif w == "app" and i + 1 < len(t):
+            ports = app_ports(t[i + 1])
+            if ports is None:
+                r["unknown"] = True
+            else:
+                r["dport"] = ",".join(ports) or "0"
+            i += 2
+        else:
+            r["unknown"] = True
+            i += 1
+    return r
+
+
+def allowed(rules, default_allow, remote, port):
+    """Would the firewall let a new TCP connection from REMOTE to PORT in? The first rule that matches decides, as in ufw.
+    Any doubt counts as yes."""
+    for r in rules:
+        if r.get("proto") not in (None, "tcp"):
+            continue
+        if r.get("dport") is not None:
+            c = port_covers(r["dport"], port)
+            if c is False:
+                continue
+            if c is None:
+                r = {**r, "unknown": True}
+        if r.get("src") is not None:
+            try:
+                net = ipaddress.ip_network(r["src"], strict=False)
+            except ValueError:
+                net = None
+            if net is None:
+                r = {**r, "unknown": True}
+            elif net.version != remote.version or remote not in net:
+                continue
+        if r.get("unknown"):
+            if r["action"] == "allow":
+                return True                           # might be the rule that lets it in: never end it
+            continue                                  # might not block it: do not count it as blocked either
+        return r["action"] == "allow"
+    return default_allow
+
+
+def addr(text):
+    a = ipaddress.ip_address(text.strip("[]").split("%")[0])
+    return a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a
+
+
+def split_hostport(s):
+    host, _, port = s.rpartition(":")
+    return host, int(port)
+
+
+def inbound():
+    """Established TCP connections to a port this machine listens on, from another machine: [(remote, local port)]."""
+    listen = set()
+    for line in run(SS, "-H", "-ltn").stdout.splitlines():
+        f = line.split()
+        if len(f) >= 4:
+            try:
+                listen.add(split_hostport(f[3])[1])
+            except ValueError:
+                pass
+    own = set(own_addresses())
+    out = []
+    for line in run(SS, "-H", "-tn", "state", "established").stdout.splitlines():
+        f = line.split()
+        if len(f) < 4:
+            continue
+        try:
+            lp, ph = split_hostport(f[-2])[1], split_hostport(f[-1])[0]
+            remote = addr(ph)
+        except ValueError:
+            continue
+        if lp in listen and not remote.is_loopback and remote not in own:
+            out.append((remote, lp))
+    return out
+
+
+def stale():
+    st = ufw("status", "verbose").stdout
+    if not re.search(r"^Status:\s*active", st, re.M):
+        return {"active": False, "stale": [], "certain": True}
+    m = re.search(r"^Default:\s*(\w+) \(incoming\)", st, re.M)
+    default_allow = not (m and m.group(1) in ("deny", "reject"))
+    rules = [r for r in (read_rule(l) for l in ufw("show", "added").stdout.splitlines() if l.strip().startswith("ufw ")) if r]
+    counts = {}
+    for remote, port in inbound():
+        if port == 22 or allowed(rules, default_allow, remote, port):
+            continue                                  # SSH sessions are never ended from here
+        counts[(str(remote), port)] = counts.get((str(remote), port), 0) + 1
+    return {"active": True, "stale": [{"remote": k[0], "port": k[1], "count": n} for k, n in sorted(counts.items(), key=lambda kv: (kv[0][1], kv[0][0]))],
+            "certain": not any(r.get("unknown") for r in rules)}
+
+
+def end_stale(keep):
+    ended = 0
+    for s in stale()["stale"]:
+        if s["remote"] == keep or s["port"] == 22:
+            continue
+        r = run(SS, "-K", "-H", "-tn", "state", "established", f"( sport = :{s['port']} and dst {s['remote']} )")
+        if r.returncode == 0:
+            ended += len([l for l in r.stdout.splitlines() if l.strip()])
+    return ended
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -331,6 +526,18 @@ def main():
         if r.returncode != 0:
             die((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "ufw failed")
         print("ok")
+        return
+    if cmd == "stale" and not rest:
+        print(json.dumps(stale()))
+        return
+    if cmd == "end-stale" and len(rest) == 1:
+        keep = rest[0]
+        if keep != "-":
+            try:
+                keep = str(addr(keep))
+            except ValueError:
+                die("invalid address to keep")
+        print(json.dumps({"ended": end_stale(keep)}))
         return
     if cmd == "vpnonly-status" and len(rest) == 1:
         vpnonly_status(vpn_net(rest[0]))

@@ -92,3 +92,41 @@ def enable(request: Request, user: str = Depends(current_user)):
     audit(user, request.client.host, "firewall_enable", ok=(r.returncode == 0))
     must(r)
     return {"ok": True}
+
+
+# ---- connections the rules no longer allow (6.43.0)
+# Removing a rule or blocking an address only stops new connections: ones already open keep working until they close.
+
+def _json(r):
+    import json
+    must(r)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise HTTPException(502, "The firewall helper gave an answer that could not be read.")
+
+
+@router.get("/stale")
+def stale(request: Request, user: str = Depends(current_user)):
+    d = _json(run("stale"))
+    me = request.client.host
+    for s in d.get("stale", []):
+        s["you"] = s.get("remote") == me
+    return d
+
+
+@router.post("/stale/end")
+def end_stale(request: Request, user: str = Depends(current_user)):
+    """End them, except your own (ending it would only cut this page off; it still cannot reconnect)."""
+    me = request.client.host
+    try:
+        ipaddress.ip_address(me)
+        keep = me
+    except ValueError:
+        keep = "-"
+    r = run("end-stale", keep)
+    ok = r.returncode == 0
+    d = _json(r) if ok else None
+    audit(user, request.client.host, "firewall_end_stale", ok=ok, ended=(d or {}).get("ended"))
+    must(r)
+    return {"ok": True, **d}
