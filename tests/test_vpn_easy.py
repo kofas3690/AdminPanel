@@ -222,6 +222,31 @@ check((ns["WG_DIR"] / f"adminvpn.{draft['id']}.psk").exists(), "a recent draft k
 check(not ns["PENDING"].exists() and not snap.exists(), "confirm clears the pending change and the snapshot")
 ns["load_state"] = orig_load
 
+# ---------------------------------------------------------------- 6.38.4: peers change in place (no drop for the others)
+ns["WG_DIR"] = tmp / "wg"                       # where the keys of `item` and `peer` live
+nd1 = ns["render_wg_netdev"]("adminvpn", {**item, "peers": [peer]})
+nd2 = ns["render_wg_netdev"]("adminvpn", {**item, "peers": []})
+nd3 = ns["render_wg_netdev"]("adminvpn", {**item, "listen_port": 51999, "peers": [peer]})
+check(ns["netdev_head"](nd1) == ns["netdev_head"](nd2) and ns["netdev_head"](nd1) != ns["netdev_head"](nd3),
+      "a peer change leaves the interface part alone; a port change does not")
+conf = ns["wg_conf_from_netdev"](nd1)
+check(conf.startswith("[Interface]\nPrivateKey = ") and "ListenPort = 51820" in conf and f"PublicKey = {peer['public_key']}" in conf
+      and "PresharedKey = " in conf and "AllowedIPs = 198.18.77.2/32" in conf and "File" not in conf, "the in-place config has the keys read in")
+check(all(re.fullmatch(r"\[(Interface|Peer)\]|[A-Za-z]+ = [A-Za-z0-9+/=.:,\[\]/ ]+|", l) for l in conf.splitlines()), "and only plain key = value lines")
+texts = {"old": {"wgx": nd1, "wgy": nd1, "wgz": None}, "new": {"wgx": nd2, "wgy": nd3, "wgz": nd1}}
+real_exists = Path.exists
+try:
+    Path.exists = lambda self: True if str(self).startswith("/sys/class/net/") or str(self) == ns["WG"] else real_exists(self)
+    rb, live = ns["split_changes"](["wgx", "wgy", "wgz"], lambda n: texts["old"][n], lambda n: texts["new"][n])
+finally:
+    Path.exists = real_exists
+check(live == ["wgx"] and rb == ["wgy", "wgz"], f"peers only: in place; port changed or new: recreated ({rb}, {live})")
+rb, live = ns["split_changes"](["wgx"], lambda n: texts["old"][n], lambda n: texts["new"][n])
+check(rb == ["wgx"] and live == [], "an interface that is not running is recreated, never patched")
+_h = (ROOT / "packaging/live/sbin/adminpanel-net").read_text()
+check("live_sync(peers_only)" in _h and "for n in rebuild:" in _h and "live_sync([n for n in peers_back" in _h,
+      "apply and rollback both update peers in place and recreate only what must be")
+
 # ---------------------------------------------------------------- 6.38.0: roles, relay, the rule set, forwarding
 ns["WG_DIR"] = tmp / "wg"                       # where the interface key in `item` lives
 v = lambda extra: ns["validate_wg"]({"adminvpn": {**item, "addresses": ["10.77.0.1/24"], **extra}}, {}, old, None)["adminvpn"]

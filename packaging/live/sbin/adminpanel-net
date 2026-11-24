@@ -533,6 +533,53 @@ def render_wg_netdev(name, it):
     return text
 
 
+def netdev_head(text):
+    """A WireGuard .netdev up to its first peer: name, kind, private key and port. When only the part after it
+    changes, the interface can stay and get its new peers in place."""
+    return text.split("\n[WireGuardPeer]")[0]
+
+
+def wg_conf_from_netdev(text):
+    """The same settings as a `wg syncconf` file, with the key files read in (root only, never written to disk)."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line == "[WireGuard]":
+            out.append("[Interface]")
+        elif line == "[WireGuardPeer]":
+            out.append("[Peer]")
+        elif line.startswith(("PrivateKeyFile=", "PresharedKeyFile=")):
+            k, v = line.split("=", 1)
+            out.append(f"{k[:-4]} = " + Path(v).read_text().strip())
+        elif re.match(r"(ListenPort|PublicKey|AllowedIPs|Endpoint|PersistentKeepalive)=", line):
+            k, v = line.split("=", 1)
+            out.append(f"{k} = {v}")
+    return "\n".join(out) + "\n"
+
+
+def live_sync(names):
+    """Give running WireGuard interfaces the peers their .netdev files now list, without recreating them: peers that
+    stay keep their sessions (no drop for everyone else), removed peers and their keys are gone at once."""
+    for n in sorted(names):
+        conf = wg_conf_from_netdev((NETDIR / f"{PREFIX}{n}.netdev").read_text())
+        r = subprocess.run([WG, "syncconf", n, "/dev/stdin"], input=conf, capture_output=True, text=True,
+                           timeout=30, env=ENV)
+        need(r.returncode == 0, f"could not update the peers of {n}: " + (r.stderr or r.stdout).strip()[:200])
+
+
+def split_changes(names, old_text, new_text):
+    """Which changed interfaces must be recreated, and which only need their peers updated in place."""
+    rebuild, peers = [], []
+    for n in names:
+        a, b = old_text(n), new_text(n)
+        if a is not None and b is not None and netdev_head(a) == netdev_head(b) and Path(WG).exists() \
+                and Path(f"/sys/class/net/{n}").exists():
+            peers.append(n)
+        else:
+            rebuild.append(n)
+    return rebuild, peers
+
+
 def render_wg_network(name, it):
     net = ["DHCP=no", "LinkLocalAddressing=no"]
     net += [f"Address={a}" for a in it["addresses"]]
@@ -701,15 +748,17 @@ def schedule_rollback(timeout):
 def _rollback_locked():
     cur = load_state()
     snap = load_state(SNAP_DIR / "network.json")
-    stale = set()
-    for n in set(cur["wireguard"]) | set(snap["wireguard"]):
-        a, b = NETDIR / f"{PREFIX}{n}.netdev", SNAP_DIR / f"{PREFIX}{n}.netdev"
-        try:
-            same = a.read_text() == b.read_text()
-        except OSError:
-            same = False
-        if not same:
-            stale.add(n)
+    def text_of(d):
+        def f(n):
+            try:
+                return (d / f"{PREFIX}{n}.netdev").read_text()
+            except OSError:
+                return None
+        return f
+    differs = [n for n in set(cur["wireguard"]) | set(snap["wireguard"])
+               if text_of(NETDIR)(n) is None or text_of(NETDIR)(n) != text_of(SNAP_DIR)(n)]
+    stale, peers_back = split_changes(differs, text_of(NETDIR), text_of(SNAP_DIR))
+    stale = set(stale)
     NETDIR.mkdir(parents=True, exist_ok=True)
     for p in NETDIR.glob(PREFIX + "*"):
         p.unlink()
@@ -724,6 +773,13 @@ def _rollback_locked():
     fix_key_modes()
     reload_and_reconfigure(all_names(cur) | all_names(snap))
     wait_for_devices(virtual_names(snap))
+    try:
+        live_sync([n for n in peers_back if n in snap["wireguard"]])
+    except Exception:                    # fall back to recreating them from the restored files
+        for n in peers_back:
+            run("ip", "link", "delete", n)
+        reload_and_reconfigure(set(peers_back))
+        wait_for_devices(set(peers_back) & virtual_names(snap))
     sync_relay(load_state())
     PENDING.unlink(missing_ok=True)
     run("systemctl", "stop", f"{TIMER}.timer")
@@ -829,15 +885,13 @@ def cmd_apply():
         }
         new = validate(merged, old, admin_ip)
         files = render(new)
-        changed = []
-        for n in new["wireguard"]:
-            fname = f"{PREFIX}{n}.netdev"
+        def on_disk(n):
             try:
-                same = (NETDIR / fname).read_text() == files[fname]
+                return (NETDIR / f"{PREFIX}{n}.netdev").read_text()
             except OSError:
-                same = False
-            if not same:
-                changed.append(n)
+                return None
+        changed = [n for n in new["wireguard"] if on_disk(n) != files[f"{PREFIX}{n}.netdev"]]
+        rebuild, peers_only = split_changes(changed, on_disk, lambda n: files[f"{PREFIX}{n}.netdev"])
         snapshot()
         schedule_rollback(timeout)
         PENDING.write_text(json.dumps({
@@ -849,13 +903,14 @@ def cmd_apply():
             save_state(new)
             for n in sorted(virtual_names(old) - virtual_names(new)):
                 run("ip", "link", "delete", n)
-            for n in changed:
+            for n in rebuild:
                 run("ip", "link", "delete", n)
             fix_key_modes()
             reload_and_reconfigure(all_names(old) | all_names(new))
             missing = wait_for_devices(virtual_names(new))
             need(not missing, "these interfaces were not created: " + ", ".join(sorted(missing))
                  + (" (is the WireGuard kernel module available?)" if missing & set(new["wireguard"]) else ""))
+            live_sync(peers_only)
             warnings = sync_relay(new)
         except Exception as e:
             _rollback_locked()
