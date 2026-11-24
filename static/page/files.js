@@ -472,10 +472,20 @@ async function openEditor(name) {
   $("etitle").textContent = path;
   $("emsg").textContent = "";
   $("edirty").hidden = true;
-  $("editor").showModal();
+  openDialog();
   const ed = editor();                                     // attached while the dialog is open, so sizes are real
   ed.setText(d.text, path);                                // the whole path, so /etc/nginx/... is recognised
   ed.focus();
+  openDialog();                                            // again: putting the text in must not leave it behind the page
+}
+/* Open the dialog on top of everything. A dialog that is open but no longer modal has lost the browser's
+   top layer, and then it sits in the page instead of over it, so it is closed and opened again. The scroll
+   position is put back because focusing inside a dialog in that state scrolls the page to it. */
+function openDialog() {
+  const d = $("editor"), y = scrollY, x = scrollX;
+  if (d.open && !(d.matches && d.matches(":modal"))) d.close();
+  if (!d.open) { try { d.showModal(); } catch (e) { d.show(); } }
+  if (scrollY !== y || scrollX !== x) scrollTo(x, y);
 }
 async function saveEditor() {
   const e = S.editing;

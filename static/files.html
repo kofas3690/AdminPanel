@@ -53,9 +53,16 @@
   .ctx div { padding: 7px 12px; border-radius: 4px; cursor: pointer; }
   .ctx div:hover { background: var(--ctx-hover); }
   .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 94vw; }
+  /* position and z-index are set here on purpose: if the browser ever drops the dialog out of its top layer
+     (an extension, or a browser that does it after a reopen), it must still sit in the middle of the window
+     instead of falling to the bottom of the page. */
+  dialog { position: fixed; inset: 0; margin: auto; z-index: 300;
+           background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 94vw; }
   dialog::backdrop { background: var(--backdrop); }
-  #editor { width: min(1040px, 96vw); height: min(760px, 80vh); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  /* display belongs on [open] only: a closed <dialog> must keep the browser's own display:none, or it stays
+     rendered at the bottom of the page and the browser will not treat the next showModal() as modal. */
+  #editor { width: min(1040px, 96vw); height: min(760px, 80vh); padding: 12px 14px; }
+  #editor[open] { display: flex; flex-direction: column; gap: 8px; }
   #editor.big { width: 98vw; height: 94vh; max-width: none; }
   .edbar { display: flex; align-items: center; gap: 8px; }
   .edbar button { margin: 0; padding: 5px 12px; }

@@ -423,6 +423,8 @@ function attach(host, opts) {
   let matches = [], at = -1;
 
   const text = () => ta.value;
+  /* Never let focus scroll the page: the editor is in a dialog, and the page behind it must stay where it was. */
+  const focusText = () => { try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); } };
   const lineStart = (s, i) => s.lastIndexOf("\n", i - 1) + 1;
   const lineEnd = (s, i) => { const j = s.indexOf("\n", i); return j < 0 ? s.length : j; };
   const unit = () => (useTabs ? "\t" : " ".repeat(tabW));
@@ -502,7 +504,7 @@ function attach(host, opts) {
 
   /* --- editing that keeps the browser's own undo --- */
   function put(a, b, s, selA, selB) {
-    ta.focus();
+    focusText();
     ta.setSelectionRange(a, b);
     let done = false;
     try { done = s === "" ? d.execCommand("delete") : d.execCommand("insertText", false, s); } catch (e) { done = false; }
@@ -626,7 +628,7 @@ function attach(host, opts) {
     const t = text();
     let i = 0;
     for (let k = 1; k < v; k++) { const j = t.indexOf("\n", i); if (j < 0) break; i = j + 1; }
-    ta.focus();
+    focusText();
     ta.setSelectionRange(i, lineEnd(t, i));
     reveal(i);
     caret();
@@ -671,7 +673,7 @@ function attach(host, opts) {
     if (!matches.length) { runFind(true); return; }
     at = (at + dir + matches.length) % matches.length;
     fCount.textContent = (at + 1) + " of " + matches.length;
-    ta.focus();
+    focusText();
     select(at);
   }
   function openFind(withReplace) {
@@ -688,7 +690,7 @@ function attach(host, opts) {
     host.classList.remove("ced-rep");
     fCount.textContent = "";
     matches = []; at = -1;
-    ta.focus();
+    focusText();
   }
   function replaceOne() {
     if (at < 0 || !matches.length) { go(1); return; }
@@ -790,7 +792,7 @@ function attach(host, opts) {
     useTabs = tabSel.value === "Tabs";
     if (!useTabs) tabW = parseInt(tabSel.value, 10) || 4;
     applyIndent();
-    ta.focus();
+    focusText();
   };
   wrapIn.onchange = () => {
     host.classList.toggle("ced-wrap", wrapIn.checked);
@@ -824,7 +826,7 @@ function attach(host, opts) {
       sync();
     },
     markSaved() { saved = ta.value; if (ready && o.onChange) o.onChange(api); },
-    focus() { ta.focus(); },
+    focus() { focusText(); },
     find: openFind,
     setLanguage(id) { if (L[id]) { langId = id; langSel.value = id; paint(); } },
     textarea: ta,

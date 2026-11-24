@@ -24,6 +24,14 @@ assert "CodeEditor.attach" in FILES_JS, "files.js does not use the editor"
 assert "etext" not in FILES_JS, "files.js still talks to the old textarea"
 # this rule used to paint over the editor's colours, so it must stay away
 assert not re.search(r"#editor\s+textarea", APP_CSS), "app.css styles #editor textarea again, which hides the colours"
+# a closed <dialog> must keep its display:none, or it stays in the page and the next showModal() is not modal
+assert "#editor[open]" in HTML, "files.html must put the editor dialog's display on #editor[open]"
+bare = re.search(r"#editor\s*\{([^}]*)\}", HTML)
+assert bare and "display" not in bare.group(1), "files.html sets display on a closed #editor"
+assert re.search(r"dialog\s*\{[^}]*position:\s*fixed", HTML), "files.html must pin the dialogs to the window"
+# opening must not move the page, and must put the dialog back on top if it ever lost that
+assert "openDialog" in FILES_JS and ':modal' in FILES_JS, "files.js does not check that the dialog is still modal"
+assert "preventScroll" in open(JS).read(), "editor.js focuses without preventScroll, which scrolls the page"
 
 # ---- every class the colouring uses has a colour in the stylesheet ----
 css = open(CSS).read()
