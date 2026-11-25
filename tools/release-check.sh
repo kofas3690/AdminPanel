@@ -145,3 +145,6 @@ if [ "$fails" -gt 0 ]; then echo "NOT ready to release. Fix the FAIL lines above
 echo "Ready to release. When you are:"
 echo "  git tag -a v$V -m 'AdminPanel v$V' && git push origin main v$V"
 echo "  gh release create v$V dist/adminpanel_${V}_all.deb --title 'AdminPanel v$V' --notes-file docs/release-v$V.md --verify-tag --latest"
+if [ -d "${APT_REPO:-$HOME/apt}/.git" ]; then
+    echo "  tools/apt-publish.sh dist/adminpanel_${V}_all.deb    (then commit and push ${APT_REPO:-$HOME/apt})"
+fi

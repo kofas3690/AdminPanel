@@ -54,6 +54,40 @@ adminpanel: installed. Next step:  sudo adminpanel-setup
 
 If the Python packages fail to install, read `/var/log/adminpanel-pip.log`. The usual cause is no internet access from the server.
 
+### Or: install from the APT repository (updates with `apt upgrade`)
+
+AdminPanel is also published as a signed APT repository. Add it once; after that `sudo apt upgrade` brings new versions like any other package.
+
+1. Get the signing key, then check its fingerprint against the one in the [README](https://github.com/kofas3690/AdminPanel#apt-signing-key). If they differ, stop.
+   ```bash
+   curl -fsSL https://kofas3690.github.io/apt/key.asc | sudo gpg --dearmor -o /usr/share/keyrings/adminpanel.gpg
+   gpg --show-keys /usr/share/keyrings/adminpanel.gpg
+   ```
+2. Add the repository. `signed-by` means this key is trusted for this repository only:
+   ```bash
+   echo "deb [signed-by=/usr/share/keyrings/adminpanel.gpg] https://kofas3690.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/adminpanel.list
+   ```
+3. Limit the repository to AdminPanel. Then nothing else is ever installed from it, even a package with the name of a system package:
+   ```bash
+   sudo tee /etc/apt/preferences.d/adminpanel >/dev/null <<'EOF'
+   Package: *
+   Pin: origin kofas3690.github.io
+   Pin-Priority: 1
+
+   Package: adminpanel
+   Pin: origin kofas3690.github.io
+   Pin-Priority: 500
+   EOF
+   ```
+4. Install, and check where it comes from:
+   ```bash
+   sudo apt update && sudo apt install adminpanel
+   apt policy adminpanel
+   ```
+
+Packages are installed as root, so add the repository only on servers where you trust its releases. To remove it: `sudo rm /etc/apt/sources.list.d/adminpanel.list /etc/apt/preferences.d/adminpanel /usr/share/keyrings/adminpanel.gpg`.
+
+
 ## 3. First-run setup
 
 ```bash
@@ -183,6 +217,8 @@ sudo systemctl restart adminpanel        # logs everyone out
 
 ## 8. Upgrading
 
+From the APT repository: `sudo apt update && sudo apt upgrade`, then `sudo adminpanel-selfcheck`. From a downloaded file:
+
 ```bash
 sudo apt install ./adminpanel_NEW_VERSION_all.deb
 sudo adminpanel-selfcheck
@@ -223,6 +259,27 @@ Purging leaves settings the panel made for the machine: network files `/etc/syst
 Still stuck? Open an issue with the output of `sudo adminpanel-selfcheck` and `sudo journalctl -u adminpanel -n 50 --no-pager` (remove anything private).
 
 ---
+
+## Publishing to the APT repository (maintainers)
+
+The repository is a separate GitHub repository (`kofas3690/apt`) served by GitHub Pages. `tools/apt-publish.sh` adds a release, rebuilds the index and signs it; you commit and push. The signing key is the one named by your `git config user.email` (or `--key`).
+
+One time, on the build machine:
+```bash
+sudo apt install apt-utils gnupg
+export GPG_TTY=$(tty) && gpg --quick-gen-key "AdminPanel APT <$(git config user.email)>" rsa4096 sign 5y
+gpg --export-secret-keys --armor "$(git config user.email)" > /media/USB/adminpanel-apt-PRIVATE.asc   # keep it offline, never in a repository
+cd ~ && gh repo create kofas3690/apt --public --clone
+tools/apt-publish.sh --check          # shows the fingerprint: put it in README.md under "APT signing key"
+```
+Each release, after `gh release create`:
+```bash
+tools/apt-publish.sh dist/adminpanel_<version>_all.deb
+cd ~/apt && git add -A && git commit -m "AdminPanel <version>" && git push
+```
+The first time, switch GitHub Pages on: `gh api -X POST repos/kofas3690/apt/pages -f 'source[branch]=main' -f 'source[path]=/'`.
+
+The script refuses to publish a private key (in either folder), any package other than AdminPanel, and a version that is already published with different contents. `--valid-days 35` makes the signed index expire, so nobody can keep serving an old one to hide a fix; then run `tools/apt-publish.sh --resign --valid-days 35` and push at least monthly. Before the key expires (5 years), extend it: `gpg --quick-set-expire <fingerprint> 5y`, then `--resign` and push.
 
 ## Developing from a git checkout
 
