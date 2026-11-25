@@ -44,6 +44,9 @@ S["ok"] = False
 i = items()["cloud_ssh"]
 check(i["status"] == "warn" and "Could not read" in i["detail"], "sshd settings unreadable: says so")
 check(all(k in items() for k in ("ssh_root", "firewall", "time")), "the other checks are still there")
+sys.path.insert(0, str(ROOT)); os.environ.setdefault("ADMINPANEL_DATA", str(tmp))
+import seccheck
+check("/sshd.html" in seccheck.LINKS, "the Security check page keeps the warning's link to the SSH server page")
 
 # ---- the self-check (the shell lines themselves, with a stand-in sshd)
 sc = (ROOT / "packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
