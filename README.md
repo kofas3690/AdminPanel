@@ -75,7 +75,7 @@ ssh -L 8443:127.0.0.1:8443 YOURUSER@YOUR-SERVER-IP
 
 AdminPanel is also a signed APT repository, so `sudo apt upgrade` keeps it up to date. Setup (four commands, limited to AdminPanel only): [docs/INSTALL.md, "Install from the APT repository"](docs/INSTALL.md#or-install-from-the-apt-repository-updates-with-apt-upgrade).
 
-<a id="apt-signing-key"></a>**APT signing key** fingerprint: not published yet
+<a id="apt-signing-key"></a>**APT signing key** fingerprint: `824670AEDF4D6E09B9DBCA583C5046BCCA01F9F7`
 
 ## 📚 Documentation
 
