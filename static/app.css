@@ -229,7 +229,7 @@ canvas { max-width: 100%; vertical-align: middle; }
 #form { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 14px 0; max-width: 680px; }
 #form label { display: block; margin: 10px 0; }
 #form input[type=text], #form textarea, #form select { width: 100%; margin-top: 4px; }
-#term { height: calc(100vh - 300px); min-height: 320px; background: var(--term-bg); padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+#term { height: calc(100vh - 380px); min-height: 320px; background: var(--term-bg); padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 section { margin: 0; }
 
 /* live traffic graph (Networking > Activity) */
@@ -264,3 +264,11 @@ body.login { visibility: visible; animation: none; display: grid; place-items: c
 .subtabs a { padding: 3px 12px; border: 1px solid var(--line2); border-radius: 999px; color: var(--text); text-decoration: none; font-size: 13px; }
 .subtabs a:hover { background: var(--hover); }
 .subtabs a.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+/* Terminal: a command line, Paste and keys a phone keyboard lacks (6.48.1) */
+.termbar { margin-top: 8px; }
+.termline { display: flex; gap: 6px; }
+.termline input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.termkeys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.termkeys button { min-width: 44px; }
+#tmsg { margin: 6px 0 0; min-height: 1.2em; }

@@ -19,6 +19,17 @@ when it asks. The session closes after 15 minutes without typing, or when you lo
   <span id="state" class="muted">disconnected</span>
 </p>
 <div id="term"></div>
+<div id="tbar" class="termbar">
+  <div class="termline">
+    <input id="tline" type="text" placeholder="Type or paste a command" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Command to send">
+    <button id="tsend" class="primary" disabled>Send</button>
+    <button id="tpaste" disabled title="Paste what you copied into the terminal">Paste</button>
+  </div>
+  <div class="termkeys" aria-label="Keys">
+    <button data-k="tab" disabled>Tab</button><button data-k="ctrlc" disabled title="Stop the running command">Ctrl+C</button><button data-k="esc" disabled>Esc</button><button data-k="up" disabled aria-label="Up">&uarr;</button><button data-k="down" disabled aria-label="Down">&darr;</button><button data-k="left" disabled aria-label="Left">&larr;</button><button data-k="right" disabled aria-label="Right">&rarr;</button><button data-k="enter" disabled>Enter</button>
+  </div>
+  <p id="tmsg" class="muted"></p>
+</div>
 
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>

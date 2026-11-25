@@ -22,6 +22,7 @@ function setState(text, connected) {
   document.getElementById("state").textContent = text;
   document.getElementById("connect").disabled = connected;
   document.getElementById("disconnect").disabled = !connected;
+  for (const b of document.querySelectorAll("#tbar button")) b.disabled = !connected;
 }
 
 function connect() {
@@ -75,3 +76,42 @@ document.getElementById("connect").onclick = connect;
   document.getElementById("luser").addEventListener("keydown", (e) => { if (e.key === "Enter") connect(); });
 }
 document.getElementById("disconnect").onclick = () => { if (ws) ws.close(); };
+
+/* Pasting and the keys a phone keyboard lacks (6.48.1). A phone cannot paste into the terminal itself, so:
+   - Send: the line typed or pasted in the box below the terminal goes in as if typed, then Enter.
+   - Paste: what you copied goes in as if typed (no Enter, so a pasted command can be checked first). term.paste()
+     handles several lines and "bracketed paste", so the shell does not run lines one by one while they arrive.
+   Nothing is sent while the terminal is not connected. */
+const sendRaw = (d) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d)); };
+const tmsg = (t) => { document.getElementById("tmsg").textContent = t; };
+const tline = document.getElementById("tline");
+function sendLine() {
+  const t = tline.value;
+  if (!ws || ws.readyState !== WebSocket.OPEN) { tmsg("Connect first."); return; }
+  if (t) term.paste(t);
+  sendRaw("\r");
+  tline.value = ""; tmsg("");
+  tline.focus();
+}
+document.getElementById("tsend").onclick = sendLine;
+tline.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendLine(); } });
+document.getElementById("tpaste").onclick = async () => {
+  let t = null;
+  try { t = await navigator.clipboard.readText(); } catch (e) { t = null; }
+  if (t === null) {
+    tline.focus();
+    tmsg("This browser did not allow reading what you copied. Long-press the box above, choose Paste, then Send.");
+    return;
+  }
+  if (!t) { tmsg("Nothing has been copied."); return; }
+  term.paste(t); tmsg(""); term.focus();
+};
+const KEYS = { tab: "\t", ctrlc: "\x03", esc: "\x1b", enter: "\r" };
+const ARROWS = { up: "A", down: "B", right: "C", left: "D" };
+for (const b of document.querySelectorAll("#tbar [data-k]")) {
+  b.addEventListener("click", () => {
+    const k = b.dataset.k;
+    if (ARROWS[k]) sendRaw((term.modes && term.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[") + ARROWS[k]);
+    else sendRaw(KEYS[k]);
+  });
+}
