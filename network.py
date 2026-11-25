@@ -421,6 +421,17 @@ def firewall_view(port, subnet, panel_port):
         return None
 
 
+import store as _store
+WANTED = _store.PersistentDict("vpn_only")    # "on" once "Allow only the VPN" was kept here; cleared by Open to everyone again (6.44.0)
+
+
+def vpnonly_wanted():
+    try:
+        return WANTED.get("on") is True
+    except Exception:
+        return False
+
+
 def vpnonly_view(net):
     """Is the panel's port open to the VPN only (6.42.0)? None when the firewall cannot be read."""
     try:
@@ -430,7 +441,7 @@ def vpnonly_view(net):
         s = json.loads(r.stdout)
         return {"on": bool(s.get("vpn_rule")) and not s.get("outside"), "pending": bool(s.get("pending")),
                 "outside": [str(x)[:200] for x in (s.get("outside") or [])][:20], "port": s.get("port"),
-                "closed_by_default": bool(s.get("closed_by_default"))}
+                "closed_by_default": bool(s.get("closed_by_default")), "wanted": vpnonly_wanted()}
     except Exception:
         return None
 
@@ -913,6 +924,10 @@ def easy_vpnonly(body: EasyVpnOnly, request: Request, user: str = Depends(curren
         if not ok:
             raise HTTPException(400, (r.stderr or r.stdout).strip()[:500] or "The firewall could not be changed.")
         out = json.loads(r.stdout)
+        if not body.on:
+            WANTED["on"] = False                 # opened on purpose: no "open to everyone again" alert
+        elif not out.get("changed"):
+            WANTED["on"] = True                  # it already was VPN-only: nothing to keep, but it is what is wanted
     return {"ok": True, **out, "waiting": bool(body.on and out.get("changed"))}      # not "pending": that word means a network change to keep
 
 
@@ -925,6 +940,7 @@ def easy_vpnonly_keep(request: Request, user: str = Depends(current_user)):
         audit(user, request.client.host, "vpn_only_keep", network=str(net), ok=(r.returncode == 0))
         if r.returncode != 0:
             raise HTTPException(400, (r.stderr or r.stdout).strip()[:500] or "Could not keep the change.")
+        WANTED["on"] = True
     return {"ok": True, **json.loads(r.stdout)}
 
 

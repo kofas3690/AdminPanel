@@ -82,7 +82,7 @@ def classify(a):
     if kind == "certificate":
         return "certificate_expiring", "host", None, None, None
     if kind == "vpn":
-        t = {"vpn-down": "vpn_down", "vpn-unprotected": "vpn_unprotected", "vpn-link": "vpn_link_lost", "vpn-never": "vpn_link_lost",
+        t = {"vpn-down": "vpn_down", "vpn-unprotected": "vpn_unprotected", "vpn-panel-open": "vpn_panel_open", "vpn-link": "vpn_link_lost", "vpn-never": "vpn_link_lost",
              "vpn-forwarding": "vpn_relay_broken", "vpn-relay-rule": "vpn_relay_broken", "vpn-udp": "vpn_port_closed"}.get(aid)
         if aid.startswith("vpn-server:"):
             return "vpn_server_lost", "vpn_server", aid.split(":", 1)[1], "vpn", None
@@ -176,7 +176,8 @@ def _sweep_alerts():
         if k not in cur and (old.get("type") or "").startswith("vpn_"):
             if any(k2.split("|")[0] == k.split("|")[0] for k2 in cur):
                 continue                                                        # same alert, other severity
-            back = {"vpn_server_lost": "is back on the VPN", "vpn_link_lost": "VPN link is back", "vpn_down": "The VPN is running again"}.get(old["type"])
+            back = {"vpn_server_lost": "is back on the VPN", "vpn_link_lost": "VPN link is back", "vpn_down": "The VPN is running again",
+                    "vpn_panel_open": "The panel is reachable only through the VPN again"}.get(old["type"])
             title = (f"Server {old.get('label') or old.get('name')} {back}" if old["type"] == "vpn_server_lost" else back or "VPN problem cleared")
             emit("vpn_recovered", "ok", title, "Cleared: " + old["title"], "host", None, "vpn", None)
             continue

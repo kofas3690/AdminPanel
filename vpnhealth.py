@@ -18,7 +18,7 @@ import threading, time, types
 KEEP_FOR = 60                   # seconds a status reading is reused
 LINK_LOST = 600                 # seconds without a handshake before a server's link counts as lost (keepalive is 25 s)
 DELAY = {"vpn-down": 120, "vpn-unprotected": 120, "vpn-forwarding": 180, "vpn-relay-rule": 180, "vpn-udp": 180,
-         "vpn-never": 300}      # how long a problem must last before it is reported; link alerts are already 10 minutes old
+         "vpn-never": 300, "vpn-panel-open": 180}      # how long a problem must last before it is reported; link alerts are already 10 minutes old
 LINK = "/vpn.html"
 _lock = threading.Lock()
 _cache = {"t": 0.0, "v": None}
@@ -61,6 +61,12 @@ def problems(v):
         add("vpn-unprotected", "critical", "The VPN's protection rules are not active",
             "Devices on the VPN may be able to reach each other or what lies beyond the VPN. Press Repair on the VPN page.")
     f = v.get("firewall") if isinstance(v.get("firewall"), dict) else None
+    vo = v.get("vpn_only") if isinstance(v.get("vpn_only"), dict) else None
+    if vo and vo.get("wanted") and vo.get("on") is False and not vo.get("pending"):
+        rules = "; ".join(str(x) for x in (vo.get("outside") or [])[:3]) or "a firewall rule"
+        add("vpn-panel-open", "warning", "The panel is open to everyone again",
+            f"It was set to be reachable only through the VPN, but port {vo.get('port')} is open outside it again ({rules}). If that was not you, "
+            "check the Firewall page. To close it: VPN page, Panel access, Allow only the VPN. If it was on purpose, press Open to everyone again there.")
     if role == "member":
         hub = v.get("hub") if isinstance(v.get("hub"), dict) else {}
         ago = hub.get("handshake_ago")

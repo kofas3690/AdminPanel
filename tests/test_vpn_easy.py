@@ -836,7 +836,9 @@ check(list(F.wg) == ["other"], "turning off removes only the quick VPN")
 F.reset(); F.fwrules = ["ufw allow 22/tcp", "ufw allow 8443/tcp"]
 posts(A, "/enable", panel_port=8443); keep()
 st = A.get(BASE).json()
-check(st["vpn_only"] == {"on": False, "pending": False, "outside": ["ufw allow 8443/tcp"], "port": 8443, "closed_by_default": True}, f"open to everyone: {st['vpn_only']}")
+network.WANTED["on"] = False
+st = A.get(BASE).json()
+check(st["vpn_only"] == {"on": False, "pending": False, "outside": ["ufw allow 8443/tcp"], "port": 8443, "closed_by_default": True, "wanted": False}, f"open to everyone: {st['vpn_only']}")
 V = cli("10.77.0.2"); login(V, "boss", "Boss!pass123")
 check(V.get(BASE).json()["via_vpn"] is True, "this browser comes through the VPN")
 r = posts(A, "/vpnonly", on=True)
@@ -857,12 +859,14 @@ r = A.post(BASE + "/vpnonly/keep")
 check(r.status_code == 400 and "through the VPN first" in r.json()["detail"] and F.vo_pending, "only a browser on the VPN can keep it")
 r = V.post(BASE + "/vpnonly/keep")
 check(r.status_code == 200 and r.json()["kept"] is True and r.json()["closed"] == 1 and not F.vo_pending, f"kept through the VPN: {r.text}")
+check(network.WANTED.get("on") is True and A.get(BASE).json()["vpn_only"]["wanted"] is True, "6.44.0: kept means wanted, so reopening behind the panel's back raises an alert")
 check(V.post(BASE + "/vpnonly/keep").status_code == 400, "nothing left to keep")
 st = A.get(BASE).json()
 check(st["vpn_only"]["on"] is True and st["vpn_only"]["outside"] == [], "the status says VPN only")
 check(post(V, "/disable", panel_port=8443).status_code == 400 and "adminvpn" in F.wg, "turning the VPN off through the VPN is still refused (that is what keeps you from locking yourself out)")
 r = posts(A, "/vpnonly", on=False)
 check(r.status_code == 200 and "ufw allow 8443/tcp" in F.fwrules and "waiting" in r.json() and r.json()["waiting"] is False, "opening it again needs no VPN, and is at once")
+check(network.WANTED.get("on") is False, "opened on purpose: no longer wanted, so no alert")
 audit = open(os.path.join(d, "audit.log")).read()
 check('"vpn_only_on"' in audit and '"vpn_only_keep"' in audit and '"vpn_only_off"' in audit, "every step is in the audit log")
 post(A, "/disable", panel_port=8443); keep()
@@ -888,6 +892,7 @@ check('accept: ".conf,text/plain"' in js and "readAsText" in js and "f.size > 40
 check("or the downloaded WireGuard config" in html, "the add-server window says the config works for joining too")
 check("panelAccess(d)" in js and js.count("...panelAccess(d)") == 2 and "/vpn/easy/vpnonly/keep" in js and "adminpanel-setup vpnonly off" in js,
       "the hub and a joined server both show Panel access, keep the change themselves and say how to undo it from the console")
+check("if (v.wanted)" in js and "make it official" in js, "6.44.0: the page says when the port was reopened behind its back, and offers to make that official")
 check("r.waiting" in js and "if (!d.via_vpn) { go.disabled = true" in js, "the page waits for its own keep, and only offers the switch through the VPN")
 ch = js[js.index("async function change("):]
 check("await reachable()" in ch and ch.index("await reachable()") < ch.index('method: "POST"') and "Nothing was changed" in js and "ctl.abort()" in js,

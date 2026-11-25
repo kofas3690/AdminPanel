@@ -32,6 +32,16 @@ def _peer(v, kind, panel_port):
             "panel_url": f"https://{addr}:{panel_port}/" if kind == "server" and addr and panel_port else None}
 
 
+def _access(v):
+    """Who can reach the panel's port (6.44.0): {vpn_only, pending, port}; vpn_only is null when the firewall cannot be read."""
+    vo = v.get("vpn_only") if isinstance(v.get("vpn_only"), dict) else None
+    if vo is None:
+        return {"vpn_only": None, "pending": False, "port": None}
+    port = vo.get("port")
+    return {"vpn_only": bool(vo.get("on")), "pending": bool(vo.get("pending")),
+            "port": port if isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536 else None}
+
+
 def problems(v):
     """What is wrong, in the order the web page shows it. Each item: {id, text, where}."""
     out = []
@@ -96,6 +106,7 @@ def shape(v, panel_port):
                    "servers": len(servers), "servers_online": sum(1 for p in servers if p["online"]),
                    "max_devices": _int(v.get("max_devices")), "max_servers": _int(v.get("max_servers"))},
         "problems": problems(v),
+        "panel_access": _access(v) if on else None,
         "where": WHERE,
     }
 

@@ -341,6 +341,7 @@
       return out;
     }
     out.push(h("p", {}, h("span", { class: "dot" }), "Open to everyone: anyone who can reach port " + port + " sees the sign-in page."));
+    if (v.wanted) out.push(warn("This panel was set to be reachable only through the VPN, but its port is open outside it again (for example after sudo adminpanel-setup vpnonly off, or a rule added by hand). Close it again below, or press Open to everyone to make it official."));
     if (v.outside.length) out.push(muted("Rules that open it now: " + v.outside.join("; ")));
     const go = btn("Allow only the VPN", async () => {
       if (!pw.value || code.value.trim().length < 6) { alert("Enter your panel password and the code from your authenticator app."); return; }
@@ -357,6 +358,18 @@
       busy = false;
       load();
     }, "primary");
+    if (v.wanted) {
+      const ok = btn("Open to everyone", async () => {
+        if (!pw.value || code.value.trim().length < 6) { alert("Enter your panel password and the code from your authenticator app."); return; }
+        busy = true;
+        const [r, msg] = await change("/api/network/vpn/easy/vpnonly", { on: false, ...stepUp(pw, code) });
+        busy = false; pw.value = ""; code.value = "";
+        if (!r) { alert(msg); return; }
+        load();
+      });
+      ok.title = "Keep it open to everyone, and stop the alert about it";
+      out.push(h("div", { class: "row" }, ok));
+    }
     if (!d.via_vpn) { go.disabled = true; go.title = "Open this page through the VPN first, so you know you can still reach it"; }
     else if (!v.closed_by_default) { go.disabled = true; go.title = "The firewall lets everything in by default, so closing one port changes nothing"; }
     out.push(h("div", { class: "row" }, pw, code, go));

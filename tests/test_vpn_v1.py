@@ -16,6 +16,7 @@ HUB = {"available": True, "kernel": True, "pending": None, "enabled": True, "nam
        "max_devices": 120, "max_servers": 120, "role": "hub", "address": "10.77.0.1", "subnet": "10.77.0.0/24", "port": 51819,
        "public_key": "SERVERPUBKEYSERVERPUBKEYSERVERPUBKEYSERVE=", "up": True, "via_vpn": True, "firewall": FW_OK, "isolated": True,
        "rules_ok": True, "relay": True, "forwarding": True, "signin": {"enabled": False, "covered": True},
+       "vpn_only": {"on": True, "pending": False, "outside": [], "port": 8443, "closed_by_default": True, "wanted": True},
        "devices": [{"label": "Kofi's phone", "public_key": "PHONEKEYPHONEKEYPHONEKEYPHONEKEYPHONEKEY12=", "address": "10.77.0.3", "handshake_ago": 12,
                     "online": True, "rx": 52000, "tx": 310000, "you": True},
                    {"label": "My-Laptop", "public_key": "LAPTOPKEYLAPTOPKEYLAPTOPKEYLAPTOPKEYLAPTO=", "address": "10.77.0.4", "handshake_ago": 4000,
@@ -64,9 +65,14 @@ assert p2["seen_ago"] is None                       # never connected
 assert j["servers"][0]["panel_url"] == "https://10.77.0.129:8443/" and j["servers"][0]["online"]
 assert j["counts"] == {"devices": 3, "devices_online": 1, "servers": 1, "servers_online": 1, "max_devices": 120, "max_servers": 120}, j["counts"]
 assert j["problems"] == [] and j["where"] == "Networking, Configuration, VPN"
+assert j["panel_access"] == {"vpn_only": True, "pending": False, "port": 8443}, j["panel_access"]       # 6.44.0
 # nothing secret or administrator-only leaves the server
 text = json.dumps(j)
-for bad in ("KEY", "public_key", "signin", "your_ip", "firewall", "16.192.106.140"):
+VIEW["v"] = {**HUB, "vpn_only": {"on": False, "pending": False, "outside": ["ufw allow 8443/tcp"], "port": 8443, "closed_by_default": True, "wanted": False}}
+r = c.get(U); save("vpn_open_644", r); jo = r.json()["data"]
+assert jo["panel_access"] == {"vpn_only": False, "pending": False, "port": 8443} and "ufw allow" not in json.dumps(jo), jo["panel_access"]     # never the rule text
+VIEW["v"] = HUB
+for bad in ("KEY", "public_key", "signin", "your_ip", "firewall", "16.192.106.140", "ufw", "outside"):
     assert bad not in text, bad
 
 # a member
@@ -74,9 +80,11 @@ VIEW["v"] = MEMBER
 r = c.get(U); save("vpn_member_639", r); j = r.json()["data"]
 assert j["state"] == "member" and j["hub"] == {"endpoint": "16.192.106.140:51819", "online": True, "seen_ago": 40}
 assert j["devices"] == [] and j["servers"] == [] and j["problems"] == [] and j["port"] is None
+assert j["panel_access"] == {"vpn_only": None, "pending": False, "port": None}, j["panel_access"]       # firewall not read: unknown, not "open"
 # off, and WireGuard missing
 VIEW["v"] = OFF
 r = c.get(U); save("vpn_off_639", r); j = r.json()["data"]
+assert j["panel_access"] is None
 assert j["state"] == "off" and j["address"] is None and j["panel_url"] is None and j["devices"] == [] and j["problems"] == [] and not j["up"]
 VIEW["v"] = {**OFF, "available": False, "kernel": False}
 j = c.get(U).json()["data"]; assert j["state"] == "unavailable" and j["kernel"] is False

@@ -49,6 +49,18 @@ check(ids({**MEMBER, "firewall": {**FW, "udp_open": False}}) == [], "a member ha
 for a in V.problems({**HUB, "up": False}) + V.problems({**HUB, "rules_ok": False}) + V.problems(srv) + V.problems({**MEMBER, "hub": None}):
     check("KEY" not in json.dumps(a) and "public_key" not in json.dumps(a), "no keys in alerts")
 
+# 6.44.0: the panel's port open to everyone again, after VPN-only was kept
+VO = {"on": False, "pending": False, "outside": ["ufw allow 8443/tcp"], "port": 8443, "closed_by_default": True, "wanted": True}
+a = V.problems({**HUB, "vpn_only": VO})
+check([x["id"] for x in a] == ["vpn-panel-open"] and a[0]["severity"] == "warning" and "ufw allow 8443/tcp" in a[0]["detail"] and "8443" in a[0]["detail"],
+      f"reopened behind the panel's back: {a}")
+check(ids({**MEMBER, "vpn_only": VO}) == ["vpn-panel-open"], "on a joined server too")
+check(ids({**HUB, "vpn_only": {**VO, "wanted": False}}) == [], "never set to VPN-only (or opened on purpose): nothing")
+check(ids({**HUB, "vpn_only": {**VO, "on": True, "outside": []}}) == [], "still VPN-only: nothing")
+check(ids({**HUB, "vpn_only": {**VO, "pending": True}}) == [], "a change waiting to be kept: nothing")
+check(ids({**HUB, "vpn_only": None}) == [], "a firewall that cannot be read: nothing")
+check(V.DELAY["vpn-panel-open"] == 180, "it must last 3 minutes first")
+
 # ---- waiting times, pending changes, unreadable status
 S = {"v": HUB, "n": 0}
 def fake_read():
@@ -119,6 +131,12 @@ check(all(e["screen"] == "vpn" for e in ev) and ev[0]["detail"] == "Cleared: Ser
 M["alerts"] = [{**UNP, "severity": "warning"}]; E.sweep(force=True)
 check(not any(e["type"] == "vpn_recovered" and "protection" in e["detail"] for e in events()), "the same alert at another severity is not a recovery")
 check(E.classify({"kind": "vpn", "id": "vpn-something-new"})[0] == "vpn_problem", "an unknown VPN alert still opens the VPN screen")
+OPEN = {"id": "vpn-panel-open", "severity": "warning", "kind": "vpn", "title": "The panel is open to everyone again", "detail": "d", "link": "/vpn.html"}
+n0 = len(events()); M["alerts"] = [OPEN]; E.sweep(force=True)
+new = events()[n0:]
+check(any(e["type"] == "vpn_panel_open" and e["screen"] == "vpn" and e["severity"] == "warning" for e in new), f"6.44.0: its own event type: {new}")
+M["alerts"] = []; E.sweep(force=True)
+check(events()[-1]["type"] == "vpn_recovered" and events()[-1]["title"] == "The panel is reachable only through the VPN again", f"and a calm one when it is closed again: {events()[-1]}")
 
 # fixtures for the app: the phone's own answer
 from fastapi import FastAPI
