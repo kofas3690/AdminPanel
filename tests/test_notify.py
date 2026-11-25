@@ -96,7 +96,7 @@ assert len(seen) == len(set(seen)) == seq0 and seen == sorted(seen, reverse=True
 R = a.get(N + "?after=evt_000004&limit=3").json()["data"]; assert [x["id"] for x in R["items"]] == ["evt_000005", "evt_000006", "evt_000007"]   # oldest first for the background check
 assert a.get(N + f"?after=evt_{seq0:06d}").json()["data"]["items"] == []
 # ---- registration and preferences
-r = a.get(N + "/devices/me"); assert r.json()["data"]["registered"] is False and r.json()["data"]["providers_available"] == ["poll"]
+r = a.get(N + "/devices/me"); assert r.json()["data"]["registered"] is False and r.json()["data"]["providers_available"] == ["poll", "unifiedpush"]
 r = a.put(N + "/preferences", json={"min_severity": "warning"}); assert r.status_code == 409
 r = a.post(N + "/devices", json={"provider": "fcm", "platform": "android"}); assert r.status_code == 400 and r.json()["ok"] is False; save("error_provider_unsupported", r)
 r = a.post(N + "/devices", json={"provider": "poll", "platform": "android", "app_version": "0.7.0"}); D = r.json()["data"]

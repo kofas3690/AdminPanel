@@ -115,12 +115,13 @@ The panel keeps a log of events (section 7). It watches its own alert engine and
 | `GET /notifications?after=evt_000123` | **Poll mode**: oldest first, only events newer than that id. This is what the background check uses. `for_me=true` applies this phone's registered preferences. |
 | `GET /notifications/unread-count` | `{"unread", "unread_critical", "latest_seq"}` for the badge. |
 | `POST /notifications/read` | `{"ids": [...up to 200]}`, `{"up_to": "evt_000123"}` or `{"all": true}`. Unknown ids are ignored. Returns the new counts. |
-| `POST /notifications/devices` | Register this phone: `{"provider": "poll", "platform": "android", "app_version": "0.7.0"}`. Registering again rotates `generation`. Only `poll` exists today; the reply lists `providers_available`, so push providers can be added without changing the other calls. |
+| `POST /notifications/devices` | Register this phone: `{"provider": "poll", "platform": "android", "app_version": "0.7.0"}`. Registering again rotates `generation`. The reply lists `providers_available`: `poll`, and since 6.48.0 `unifiedpush` (see below). |
 | `GET` / `DELETE /notifications/devices/me` | Read or remove this phone's registration. |
 | `PUT /notifications/preferences` | `{"min_severity": "info" \| "warning" \| "critical", "types": [...] or null}`. Needs a registration first (409 otherwise). |
 
 - Read marks, registration and preferences belong to one phone and are deleted when that phone is unpaired or revoked; a revoked phone's token stops working at once, so it receives nothing.
 - `poll_interval_seconds` (900) is the server's suggested background check interval.
+- **Instant alerts (since 6.48.0, `features.instant_alerts`).** A paired phone may register `{"provider": "unifiedpush", "endpoint": "https://ntfy.sh/up...?up=1", ...}` with the UnifiedPush address its ntfy app made. The moment the panel records an event this phone wants (not held, at least its `min_severity`, in its `types`), it POSTs `{"v": 1, "seq": N}` to that address: no alert text, only the newest event number. The phone then polls `after` as usual. At most one wake-up per phone every few seconds; events close together become one. The address must be on the Alerts page's push server or on ntfy.sh, https (http only when that push server is http), path `/` plus 8 to 64 letters, digits, `-` or `_`, query empty or `up=1`; anything else is a 400. An address the push server says is gone (404 or 410) is dropped and the phone is back to `poll`. The reply shows `push_server` (the host only), never the address. The event check runs every 30 seconds instead of 60 while any phone uses this. Browsers cannot register an address.
 - Events never carry tokens, passwords, certificate fingerprints or file contents.
 - A read-only phone and a viewer can read events and mark them read: it changes only their own state. Acting on what an event points to still needs the capability for that action, checked by the server.
 

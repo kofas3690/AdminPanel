@@ -39,7 +39,7 @@ assert j["ok"] is True and re.fullmatch(r"[0-9a-f]{32}", j["request_id"]) and j[
 assert abs(j["server_time"]["epoch"] - time.time()) < 5 and j["server_time"]["iso"].endswith("Z") and r.headers["cache-control"] == "no-store"
 D = j["data"]; assert D["api_version"] == 1 and D["min_api_version"] == 1 and D["min_app_version"] == "0.6.0"
 assert D["identity"] == {"user": "boss", "role": "admin", "effective_role": "admin", "via": "phone", "phone": {"id": D["identity"]["phone"]["id"], "read_only": False}}
-assert D["features"]["notifications"] is True and D["features"]["metrics_history"] is True and not any(v for k, v in D["features"].items() if k not in ("notifications", "metrics_history", "backups", "maintenance", "service_dependents", "audit", "timeline", "approvals", "presets", "temp_access", "push", "distro", "presets_edit", "freespace", "restore", "backup_check", "backup_delete", "vpn", "packages")) and D["limits"]["page_max"] == 100
+assert D["features"]["notifications"] is True and D["features"]["metrics_history"] is True and not any(v for k, v in D["features"].items() if k not in ("notifications", "metrics_history", "backups", "maintenance", "service_dependents", "audit", "timeline", "approvals", "presets", "temp_access", "push", "distro", "presets_edit", "freespace", "restore", "backup_check", "backup_delete", "vpn", "packages", "instant_alerts")) and D["limits"]["page_max"] == 100
 c = D["capabilities"]
 assert c["view"] and c["service_actions"] and c["updates_run"] and c["restart_schedule"] and c["backup_run"]
 assert c["reboot_now"] is False and c["audit_view"] is True          # reboot never; audit_view since 6.9.0 for an admin phone (redacted /audit)

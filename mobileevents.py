@@ -8,10 +8,12 @@ since it last looked. Events use the shape in docs/mobile-api-v1.md (section 7).
   * The log keeps the newest 2000 events or 30 days, whichever is less.
   * Read state, filters and device registration belong to one phone (or one browser person); a revoked phone's
     state is deleted with it, so a revoked phone receives nothing.
-  * Delivery today is "poll": the app asks for what is new since its last event. The registration record already
-    has a provider field so push can be added later without changing the app's list, read or filter calls.
+  * Delivery is "poll": the app asks for what is new since its last event, about every 15 minutes. Since 6.48.0 a phone
+    can also register "unifiedpush" with an address from the ntfy app, and the panel wakes it the moment an event it
+    wants is recorded (mobilewake.py); it still asks for the details the same way.
   * Events never carry tokens, passwords, certificate fingerprints or file contents."""
 import hashlib, re, threading, time
+from urllib.parse import urlsplit
 from typing import List, Literal, Optional
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -22,7 +24,7 @@ from mobileapi import router, reply, LIMITS
 
 KEEP_EVENTS, KEEP_DAYS = 2000, 30
 SWEEP_EVERY, UPDATES_EVERY = 30, 600
-PROVIDERS = ("poll",)
+PROVIDERS = ("poll", "unifiedpush")
 POLL_SECONDS = 900
 RANK = {"ok": 1, "info": 1, "warning": 2, "critical": 3}
 SEV = ("critical", "warning", "info", "ok")
@@ -44,6 +46,12 @@ CREATE TABLE IF NOT EXISTS event_dev (owner TEXT PRIMARY KEY, provider TEXT NOT 
         store._conn.commit()
     except Exception:
         pass
+    for col in ("endpoint TEXT", "push_seq INTEGER"):          # 6.48.0: the UnifiedPush address and the newest event it was woken for
+        try:
+            store._conn.execute("ALTER TABLE event_dev ADD COLUMN " + col)
+            store._conn.commit()
+        except Exception:
+            pass
 
 
 def q(sql, args=()):
@@ -64,6 +72,12 @@ def emit(etype, severity, title, detail="", tkind=None, tname=None, screen=None,
         muted = 0
     q("INSERT INTO events (ts, type, severity, title, detail, tkind, tname, screen, params, muted) VALUES (?,?,?,?,?,?,?,?,?,?)",
       (int(time.time()), etype, severity, title[:200], detail[:400], tkind, tname, screen, json.dumps(params) if params else None, muted))
+    if not muted:
+        try:
+            import mobilewake
+            mobilewake.poke()
+        except Exception:
+            pass
 
 
 def classify(a):
@@ -236,11 +250,18 @@ def watcher():
             sweep(force=True)
         except Exception:
             pass
-        time.sleep(60)
+        try:                    # a phone woken through UnifiedPush wants to hear soon, so look twice as often then
+            import mobilewake
+            fast = mobilewake.any_registered()
+        except Exception:
+            fast = False
+        time.sleep(SWEEP_EVERY if fast else 60)
 
 
 def start():
     threading.Thread(target=watcher, name="mobile-events", daemon=True).start()
+    import mobilewake
+    mobilewake.start()
 
 
 def forget(owner):
@@ -276,6 +297,19 @@ def counts(owner):
     return {"unread": unread[0], "unread_critical": int(unread[1]), "latest_seq": latest}
 
 
+def pref_where(min_severity, types_json):
+    """The WHERE parts (and their values) for what a phone said it wants: not held, at least its level, its types."""
+    import json
+    where, args = ["e.muted = 0"], []
+    floor = RANK.get(min_severity, 1)
+    allowed = [s for s in SEV if RANK[s] >= floor]
+    where.append("e.severity IN (%s)" % ",".join("?" * len(allowed))); args += allowed
+    if types_json:
+        pt = json.loads(types_json)
+        where.append("e.type IN (%s)" % ",".join("?" * len(pt)) if pt else "0"); args += pt
+    return where, args
+
+
 def device_row(owner):
     r = q("SELECT provider, platform, app_version, min_severity, types, generation, updated FROM event_dev WHERE owner=?", (owner,))
     return r[0] if r else None
@@ -287,8 +321,10 @@ def device_view(owner):
     base = {"providers_available": list(PROVIDERS), "poll_interval_seconds": POLL_SECONDS}
     if not r:
         return {"registered": False, **base}
+    ep = q("SELECT endpoint FROM event_dev WHERE owner=?", (owner,))
+    host = urlsplit(ep[0][0]).hostname if ep and ep[0][0] else None
     return {"registered": True, "provider": r[0], "platform": r[1], "app_version": r[2], "min_severity": r[3],
-            "types": json.loads(r[4]) if r[4] else None, "generation": r[5], "updated": r[6], **base}
+            "types": json.loads(r[4]) if r[4] else None, "generation": r[5], "updated": r[6], "push_server": host, **base}
 
 
 @router.get("/notifications")
@@ -313,16 +349,9 @@ def notifications(request: Request, user: str = Depends(current_user), severity:
     if unread:
         where.append("NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)"); args.append(owner)
     if for_me:
-        import json
-        where.append("e.muted = 0")           # held alerts are not delivered to a phone's background check
-        d = device_row(owner)
-        if d:
-            floor = RANK[d[3]]
-            allowed = [s for s in SEV if RANK[s] >= floor]
-            where.append("e.severity IN (%s)" % ",".join("?" * len(allowed))); args += allowed
-            if d[4]:
-                pt = json.loads(d[4])
-                where.append("e.type IN (%s)" % ",".join("?" * len(pt)) if pt else "0"); args += pt
+        d = device_row(owner)               # held alerts are never delivered to a phone's background check
+        w, a = pref_where(d[3], d[4]) if d else (["e.muted = 0"], [])
+        where += w; args += a
     poll = bool(after)
     if poll:
         where.append("e.seq > ?"); args.append(seq_of(after))
@@ -369,18 +398,34 @@ class DeviceBody(BaseModel):
     provider: str = Field("poll", max_length=20)
     platform: str = Field("android", pattern=r"^[a-z]{2,12}$")
     app_version: str = Field("", max_length=20)
+    endpoint: Optional[str] = Field(None, max_length=300)       # unifiedpush only: the address from the ntfy app
 
 
 @router.post("/notifications/devices")
 def register(body: DeviceBody, request: Request, user: str = Depends(current_user)):
+    import mobilewake
     if body.provider not in PROVIDERS:
         raise HTTPException(400, "This panel delivers notifications by: " + ", ".join(PROVIDERS))
+    endpoint = None
+    if body.provider == mobilewake.PROVIDER:
+        if not getattr(request.state, "phone", None):
+            raise HTTPException(400, "Only a paired phone can register for instant alerts")
+        try:
+            endpoint = mobilewake.check_endpoint(body.endpoint)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    elif body.endpoint:
+        raise HTTPException(400, "A push address is only used with the unifiedpush provider")
     owner = who(request, user)
     old = device_row(owner)
-    q("INSERT INTO event_dev (owner, provider, platform, app_version, min_severity, types, generation, updated) VALUES (?,?,?,?,?,?,?,?) "
-      "ON CONFLICT(owner) DO UPDATE SET provider=excluded.provider, platform=excluded.platform, app_version=excluded.app_version, generation=generation+1, updated=excluded.updated",
-      (owner, body.provider, body.platform, body.app_version, "info", None, 1, int(time.time())))
-    audit(user, request.client.host, "notify_device_registered", phone=owner, provider=body.provider, again=bool(old))
+    latest = q("SELECT COALESCE(MAX(seq),0) FROM events")[0][0]      # wake only for what happens from now on
+    q("INSERT INTO event_dev (owner, provider, platform, app_version, min_severity, types, generation, updated, endpoint, push_seq) VALUES (?,?,?,?,?,?,?,?,?,?) "
+      "ON CONFLICT(owner) DO UPDATE SET provider=excluded.provider, platform=excluded.platform, app_version=excluded.app_version, generation=generation+1, "
+      "updated=excluded.updated, endpoint=excluded.endpoint, "
+      "push_seq=CASE WHEN event_dev.endpoint IS excluded.endpoint THEN event_dev.push_seq ELSE excluded.push_seq END",   # the same address again (app start) keeps its place
+      (owner, body.provider, body.platform, body.app_version, "info", None, 1, int(time.time()), endpoint, latest))
+    audit(user, request.client.host, "notify_device_registered", phone=owner, provider=body.provider, again=bool(old),
+          **({"push_server": urlsplit(endpoint).hostname} if endpoint else {}))
     return reply(request, device_view(owner))
 
 
