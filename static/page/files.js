@@ -357,11 +357,82 @@ function openEntry(e) {
 }
 
 /* ---------------- actions ---------------- */
-function download(name) {
+/* Downloads (6.47.1). The page fetches the file itself, so a download manager that grabs browser downloads without the
+   sign-in cookie (and without trusting the panel's certificate) is never involved:
+   1. Chrome, Edge, Brave... on a computer: you pick where to save, and the file streams straight to disk, any size.
+   2. Other browsers, up to BLOB_MAX: the page holds the file, then hands it to the browser.
+   3. Bigger than that: a one-time link (one use, one minute, this file only, from this computer).
+   "Copy download link" gives that link to paste into a download manager. Every download is in the audit log. */
+const BLOB_MAX = 200 * 1024 * 1024;
+const entryOf = (name) => S.entries.find((x) => x.name === name);
+async function fsError(r) {
+  const t = await errText(r);
+  if (r.status === 409 || t.startsWith("Not connected")) { showLogin(t); return; }
+  status(""); alert(t);
+}
+function saveUrl(url, name) {
   const a = document.createElement("a");
-  a.href = U("download", { path: join(S.path, name) });
-  a.download = name;
+  a.href = url; a.download = name; a.rel = "noopener";
   document.body.appendChild(a); a.click(); a.remove();
+}
+async function makeLink(path) {
+  const r = await post("link", { path });
+  if (!r.ok) { await fsError(r); return null; }
+  return r.json();
+}
+async function download(name) {
+  const path = join(S.path, name), e = entryOf(name), size = e ? e.size || 0 : 0;
+  let handle = null;
+  if (typeof window.showSaveFilePicker === "function") {
+    try { handle = await window.showSaveFilePicker({ suggestedName: name }); }
+    catch (err) { if (err && err.name === "AbortError") return; handle = null; }   // cancelled, or not allowed here: use the next way
+  }
+  if (handle) {
+    status("Downloading " + name + "\u2026");
+    const r = await A(U("download", { path }));
+    if (!r.ok) { await fsError(r); return; }
+    let w = null;
+    try {
+      w = await handle.createWritable();
+      const total = +r.headers.get("Content-Length") || size;
+      let got = 0, shown = 0;
+      const count = new TransformStream({ transform(chunk, c) {
+        got += chunk.byteLength;
+        if (total && Date.now() - shown > 500) { shown = Date.now(); status("Downloading " + name + ": " + Math.floor(got * 100 / total) + "% of " + fmtSize(total)); }
+        c.enqueue(chunk);
+      } });
+      await r.body.pipeThrough(count).pipeTo(w);
+      status("Downloaded " + name + " (" + fmtSize(got) + ")");
+    } catch (err) {
+      try { if (w) await w.abort(); } catch (x) {}
+      status(""); alert("The download of " + name + " stopped before it finished. Try again.");
+    }
+    return;
+  }
+  if (size <= BLOB_MAX) {
+    status("Downloading " + name + "\u2026");
+    const r = await A(U("download", { path }));
+    if (!r.ok) { await fsError(r); return; }
+    let blob;
+    try { blob = await r.blob(); }
+    catch (err) { status(""); alert("The download of " + name + " stopped before it finished. Try again."); return; }
+    const url = URL.createObjectURL(blob);
+    saveUrl(url, name);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    status("Downloaded " + name + " (" + fmtSize(blob.size) + ")");
+    return;
+  }
+  const l = await makeLink(path);
+  if (!l) return;
+  saveUrl(l.url, name);
+  status("Downloading " + name + " with a one-time link");
+}
+async function copyLink(name) {
+  const l = await makeLink(join(S.path, name));
+  if (!l) return;
+  const url = location.origin + l.url;
+  try { await navigator.clipboard.writeText(url); status("Download link copied. It works once, within " + l.expires_in + " seconds, from this computer."); }
+  catch (err) { prompt("Copy this download link. It works once, within " + l.expires_in + " seconds, from this computer:", url); }
 }
 async function newItem(kind) {
   const n = prompt(kind === "folder" ? "New folder name:" : "New file name:");
@@ -597,7 +668,7 @@ $("main").addEventListener("contextmenu", (e) => {
     const sel = selected(), one = sel.length === 1;
     const items = [];
     if (one) items.push(["Open", () => openEntry(sel[0])]);
-    if (one && sel[0].type === "file") items.push(["Edit", () => openEditor(sel[0].name)], ["Download", () => download(sel[0].name)]);
+    if (one && sel[0].type === "file") items.push(["Edit", () => openEditor(sel[0].name)], ["Download", () => download(sel[0].name)], ["Copy download link", () => copyLink(sel[0].name)]);
     items.push("-", ["Cut", () => clipSet("cut")], ["Copy", () => clipSet("copy")]);
     if (S.clip && S.clip.user === S.user && one && isDirEntry(sel[0])) items.push(["Paste into folder", async () => { await go(join(S.path, sel[0].name)); paste(); }]);
     items.push("-");

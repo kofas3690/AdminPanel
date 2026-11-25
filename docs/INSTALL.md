@@ -214,6 +214,7 @@ Purging leaves settings the panel made for the machine: network files `/etc/syst
 | Login says too many attempts (429) | Wait a minute; login is rate limited |
 | Terminal/File manager: "host key" or cannot connect | `sudo apt install openssh-server`, `sudo adminpanel-setup ssh` |
 | Terminal/File manager: wrong user or password | Account needs a password (`sudo passwd NAME`) and `sudo adminpanel-setup ssh-local` on cloud images, or use an SSH key |
+| File manager download: "File wasn't available on site" or a download manager says "SSL HandShake Error" | Update to 6.47.1 or newer. On a server running an older version, turn off the download manager's browser extension for the panel's address |
 | SSH key: "did not accept that key" | The key is not authorized for that account. Add the public key line to that account's `~/.ssh/authorized_keys` |
 | SSH key: "does not look like a private key" | Use the private file (not `.pub`), whole file from `-----BEGIN` to `-----END`. Convert `.ppk` files |
 | Services / Logs pages empty | `sudo adminpanel-selfcheck`; the panel account must read the journal (group `systemd-journal`) |

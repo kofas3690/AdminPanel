@@ -431,19 +431,16 @@ def info(path: str, size: bool = False,
 
 # ---------------- downloading, reading and editing ----------------
 
-@router.get("/download")
-def download(path: str, request: Request,
-             c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
-    p = clean(path)
+def _open_file(c, p):
+    """An open SFTP file for downloading: (sftp, file, size). Errors become the usual HTTP answers."""
     s = f = None
-    size = 0
     try:
         s = c.client.open_sftp()
         st = s.stat(p)
         if not stat.S_ISREG(st.st_mode or 0):
             raise HTTPException(400, "Not a regular file")
         f = s.open(p, "rb")
-        size = st.st_size or 0
+        return s, f, st.st_size or 0
     except Exception as e:
         for x in (f, s):
             try:
@@ -452,8 +449,9 @@ def download(path: str, request: Request,
             except Exception:
                 pass
         fail(e)
-    audit(panel_user, request.client.host, "fs_download", target=c.user, path=p, bytes=size)
 
+
+def _stream(s, f, size, name):
     def gen():
         try:
             if size:
@@ -471,10 +469,80 @@ def download(path: str, request: Request,
                     pass
 
     return StreamingResponse(gen(), media_type="application/octet-stream", headers={
-        "Content-Disposition": disposition(posixpath.basename(p)),
+        "Content-Disposition": disposition(name),
         "Content-Length": str(size),
         "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
     })
+
+
+@router.get("/download")
+def download(path: str, request: Request,
+             c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    p = clean(path)
+    s, f, size = _open_file(c, p)
+    audit(panel_user, request.client.host, "fs_download", target=c.user, path=p, bytes=size)
+    return _stream(s, f, size, posixpath.basename(p))
+
+
+# ---------------- one-time download links (6.47.1) ----------------
+# For a download manager, or a file too big for the page to hold: a link that needs no sign-in cookie, so it works once,
+# for one minute, for one file, from the address that asked for it, through the account connection that was open then.
+# The person's role is checked again when it is used.
+LINK_TTL = 60
+dl_links = {}                   # token -> {panel_user, session, account, path, ip, exp}
+llock = threading.Lock()
+
+
+class LinkBody(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+@router.post("/link")
+def make_link(body: LinkBody, request: Request, user: str,
+              c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    p = clean(body.path)
+    s, f, size = _open_file(c, p)                   # it must exist and be a regular file now
+    for x in (f, s):
+        try:
+            x.close()
+        except Exception:
+            pass
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with llock:
+        for k in [k for k, v in dl_links.items() if v["exp"] < now]:
+            dl_links.pop(k, None)
+        if len(dl_links) > 200:
+            raise HTTPException(429, "Too many download links waiting. Try again in a minute.")
+        dl_links[token] = {"panel_user": panel_user, "session": request.cookies.get("session"), "account": c.user, "path": p,
+                        "ip": request.client.host, "exp": now + LINK_TTL}
+    audit(panel_user, request.client.host, "fs_download_link", target=c.user, path=p, bytes=size)
+    return {"url": f"/api/fs/get/{token}/{quote(posixpath.basename(p))}", "expires_in": LINK_TTL, "size": size}
+
+
+@router.get("/get/{token}/{name}")
+def use_link(token: str, name: str, request: Request):
+    import auth, roles
+    with llock:
+        rec = dl_links.pop(token, None)                # once: a second try with the same link is refused
+    if rec is None or rec["exp"] < time.time():
+        raise HTTPException(404, "This download link has expired or was already used. Make a new one in the File manager.")
+    if request.client.host != rec["ip"]:
+        audit(rec["panel_user"], request.client.host, "fs_download_link_refused", reason="other address", path=rec["path"])
+        raise HTTPException(403, "This download link was made for another address.")
+    live = sessions.get(rec["session"]) if rec["session"] else None
+    if not live or live[1] < time.time() or live[0] != rec["panel_user"]:
+        raise HTTPException(401, "The panel sign-in that made this link has ended. Sign in again and make a new link.")
+    if roles.role_of(auth.load_users().get(rec["panel_user"])) != "admin":
+        raise HTTPException(403, "The person who made this link can no longer use the File manager.")
+    with plock:
+        c = pool.get((rec["session"], rec["account"]))
+    if c is None or not alive(c):
+        raise HTTPException(409, "The File manager is no longer connected to that account. Connect again and make a new link.")
+    s, f, size = _open_file(c, rec["path"])
+    audit(rec["panel_user"], request.client.host, "fs_download", target=c.user, path=rec["path"], bytes=size, via="link")
+    return _stream(s, f, size, posixpath.basename(rec["path"]))
 
 
 @router.get("/read")
