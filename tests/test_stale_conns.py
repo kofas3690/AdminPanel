@@ -120,6 +120,15 @@ M["killed"].clear()
 c, j, e = cmd("end-stale", "-")
 check(j["ended"] == 3 and all("sport = :22" not in k for k in M["killed"]), f"with nobody to keep, all of them, and still no SSH: {j} {M['killed']}")
 check(cmd("end-stale", "not-an-ip")[0] != 0 and cmd("stale", "x")[0] != 0, "bad arguments are refused")
+# 6.45.0: only one address (the Block button)
+M["killed"].clear()
+M["conns"] += [("172.26.14.155:8443", "198.51.100.7:1001")]
+c, j, e = cmd("end-stale", "154.160.0.45", "198.51.100.7")
+check(c == 0 and j["ended"] == 2 and M["killed"] == ["( sport = :8443 and dst 198.51.100.7 )"], f"only that address: {j} {M['killed']}")
+M["killed"].clear()
+c, j, e = cmd("end-stale", "154.160.0.45", "154.160.0.45")
+check(c == 0 and j["ended"] == 0 and M["killed"] == [], "never this browser, even when asked for by name")
+check(cmd("end-stale", "-", "nope")[0] != 0 and cmd("end-stale", "-", "1.2.3.4", "x")[0] != 0, "bad arguments are refused")
 
 # ---- the routes
 from fastapi import FastAPI
@@ -143,12 +152,19 @@ check([s["you"] for s in j["stale"]] == [True, False], f"this browser's own row 
 r = c.post("/api/firewall/stale/end")
 check(r.status_code == 200 and r.json()["ended"] == 2 and calls[-1] == ("end-stale", "203.0.113.9"), f"ending keeps this browser: {calls[-1]}")
 check('"firewall_end_stale"' in open(os.path.join(d, "audit.log")).read(), "ending is in the audit log")
+r = c.post("/api/firewall/stale/end", json={"address": "198.51.100.7"})
+check(r.status_code == 200 and calls[-1] == ("end-stale", "203.0.113.9", "198.51.100.7"), f"one address only: {calls[-1]}")
+check(c.post("/api/firewall/stale/end", json={"address": "1.2.3"}).status_code in (400, 422) and calls[-1][0] == "end-stale" and len(calls[-1]) == 3 and calls[-1][2] == "198.51.100.7",
+      "a bad address is refused before the helper")
+check(c.post("/api/firewall/stale/end", json={"address": "x;rm"}).status_code == 422, "only address characters")
 check(roles.decide("operator", "POST", "/api/firewall/stale/end") is not None and roles.decide("viewer", "GET", "/api/firewall/stale") is None,
       "everyone can look, only administrators can end")
 check(roles.decide("admin", "POST", "/api/firewall/stale/end", phone=True) is not None, "a phone cannot end connections")
 js = (ROOT / "static/page/firewall.js").read_text()
 check("/api/firewall/stale/end" in js and "this browser (kept open)" in js and "loadStale();" in js and "SSH connections (port 22) are never" in js, "the Firewall page shows and ends them")
 check('href="/firewall.html"' in (ROOT / "static/blocked.html").read_text(), "the Blocked page points there")
+check('post("/api/blocked/block", { address: s.remote })' in js and 'post("/api/firewall/stale/end", { address: s.remote })' in js and "if (!s.you)" in js,
+      "6.45.0: each row (not this browser) can be blocked, and only its connections are then ended")
 
 print("\n".join(fails) if fails else "stale connections ok")
 sys.exit(1 if fails else 0)

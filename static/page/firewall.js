@@ -76,6 +76,18 @@ function el(tag, text, cls) {
   return e;
 }
 
+async function blockAndEnd(s, btn) {
+  if (!confirm("Block all traffic from " + s.remote + "?\n\nIts " + s.count + " open connection" + (s.count === 1 ? " is" : "s are") +
+    " ended too, and it cannot connect to this server again until you unblock it on the Blocked addresses page.")) return;
+  btn.disabled = true;
+  const r = await post("/api/blocked/block", { address: s.remote });
+  if (!r.ok) { alert(await errText(r)); btn.disabled = false; return; }
+  const e = await post("/api/firewall/stale/end", { address: s.remote });
+  if (!e.ok) alert("Blocked, but its connections could not be ended: " + await errText(e));
+  load();
+  loadStale();
+}
+
 async function loadStale() {
   const box = document.getElementById("stale");
   let d;
@@ -89,12 +101,21 @@ async function loadStale() {
   const n = list.reduce((a, s) => a + s.count, 0);
   const t = el("table");
   const head = el("tr");
-  ["From", "To port", "Connections", ""].forEach((h) => head.appendChild(el("th", h)));
+  ["From", "To port", "Connections", "", ""].forEach((h) => head.appendChild(el("th", h)));
   t.appendChild(el("thead")).appendChild(head);
   const tb = t.appendChild(el("tbody"));
   for (const s of list) {
     const tr = el("tr");
     tr.append(el("td", s.remote), el("td", String(s.port)), el("td", String(s.count)), el("td", s.you ? "this browser (kept open)" : "", "muted"));
+    const act = el("td");
+    if (!s.you) {
+      // 6.45.0: an address you do not know can be blocked from here, and its connections ended in the same step
+      const bb = el("button", "Block");
+      bb.title = "Block all traffic from " + s.remote + " and end its connections";
+      bb.onclick = () => blockAndEnd(s, bb);
+      act.appendChild(bb);
+    }
+    tr.appendChild(act);
     tb.appendChild(tr);
   }
   const others = list.filter((s) => !s.you).reduce((a, s) => a + s.count, 0);

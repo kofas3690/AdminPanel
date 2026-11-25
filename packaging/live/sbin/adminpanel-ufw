@@ -465,10 +465,11 @@ def stale():
             "certain": not any(r.get("unknown") for r in rules)}
 
 
-def end_stale(keep):
+def end_stale(keep, only=None):
+    """End the connections the rules no longer allow: all of them, or (6.45.0) only those from ONLY."""
     ended = 0
     for s in stale()["stale"]:
-        if s["remote"] == keep or s["port"] == 22:
+        if s["remote"] == keep or s["port"] == 22 or (only is not None and s["remote"] != only):
             continue
         r = run(SS, "-K", "-H", "-tn", "state", "established", f"( sport = :{s['port']} and dst {s['remote']} )")
         if r.returncode == 0:
@@ -530,14 +531,20 @@ def main():
     if cmd == "stale" and not rest:
         print(json.dumps(stale()))
         return
-    if cmd == "end-stale" and len(rest) == 1:
+    if cmd == "end-stale" and len(rest) in (1, 2):
         keep = rest[0]
         if keep != "-":
             try:
                 keep = str(addr(keep))
             except ValueError:
                 die("invalid address to keep")
-        print(json.dumps({"ended": end_stale(keep)}))
+        only = None
+        if len(rest) == 2:
+            try:
+                only = str(addr(rest[1]))
+            except ValueError:
+                die("invalid address")
+        print(json.dumps({"ended": end_stale(keep, only)}))
         return
     if cmd == "vpnonly-status" and len(rest) == 1:
         vpnonly_status(vpn_net(rest[0]))

@@ -115,8 +115,12 @@ def stale(request: Request, user: str = Depends(current_user)):
     return d
 
 
+class EndStale(BaseModel):
+    address: Optional[str] = Field(default=None, max_length=45, pattern=r"^[0-9A-Fa-f:.]+$")    # only this one (6.45.0)
+
+
 @router.post("/stale/end")
-def end_stale(request: Request, user: str = Depends(current_user)):
+def end_stale(request: Request, body: Optional[EndStale] = None, user: str = Depends(current_user)):
     """End them, except your own (ending it would only cut this page off; it still cannot reconnect)."""
     me = request.client.host
     try:
@@ -124,9 +128,15 @@ def end_stale(request: Request, user: str = Depends(current_user)):
         keep = me
     except ValueError:
         keep = "-"
-    r = run("end-stale", keep)
+    only = body.address if body and body.address else None
+    if only is not None:
+        try:
+            ipaddress.ip_address(only)
+        except ValueError:
+            raise HTTPException(400, "Invalid address")
+    r = run("end-stale", keep, *([only] if only else []))
     ok = r.returncode == 0
     d = _json(r) if ok else None
-    audit(user, request.client.host, "firewall_end_stale", ok=ok, ended=(d or {}).get("ended"))
+    audit(user, request.client.host, "firewall_end_stale", ok=ok, ended=(d or {}).get("ended"), target=only)
     must(r)
     return {"ok": True, **d}
