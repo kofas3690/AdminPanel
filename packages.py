@@ -90,6 +90,25 @@ def plan(action: Literal["install", "remove"], name: str, user: str = Depends(cu
     return {"action": action, "name": name, "add": add[:100], "remove": remove[:100], "size": size}
 
 
+class PhoneFlag(BaseModel):
+    enabled: bool
+
+
+@router.get("/phone")
+def phone_flag(user: str = Depends(current_user)):
+    """Software from the phone app (6.47.0): administrators only, never reachable from a phone (roles.py: ADMIN_ONLY)."""
+    import mobilepackages
+    return {"enabled": mobilepackages.enabled(), "approval_on": mobilepackages.approval_on()}
+
+
+@router.put("/phone")
+def set_phone_flag(body: PhoneFlag, request: Request, user: str = Depends(current_user)):
+    import mobilepackages
+    mobilepackages.set_enabled(body.enabled)
+    audit(user, request.client.host, "packages_phone", enabled=bool(body.enabled))
+    return {"enabled": mobilepackages.enabled(), "approval_on": mobilepackages.approval_on()}
+
+
 class Change(BaseModel):
     action: Literal["install", "remove"]
     name: str

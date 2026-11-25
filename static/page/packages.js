@@ -92,4 +92,23 @@ async function loadInstalled() { try { INST = (await api("/api/packages/installe
 
 $("go").onclick = search; $("q").onkeydown = (e) => { if (e.key === "Enter") search(); };
 $("f").oninput = showInstalled;
-loadInstalled(); poll();
+// Software from the phone app (6.47.0): an administrator's switch, off by default. Only administrators see a working box;
+// for others the panel refuses the request and the box stays as it was.
+async function loadPhoneSwitch() {
+  try {
+    const d = await api("/api/packages/phone");
+    $("phonepkg").checked = !!d.enabled;
+    $("phonepkgnote").textContent = d.enabled && d.approval_on ? "On, but the phone cannot use it while installing updates from a phone needs a second administrator's approval (Phones and approvals)." : "";
+  } catch (e) { $("phonepkg").disabled = true; $("phonepkgnote").textContent = "Only administrators can change this."; }
+}
+$("phonepkg").onchange = async () => {
+  const box = $("phonepkg"), want = box.checked;
+  box.disabled = true;
+  try {
+    await api("/api/packages/phone", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: want }) });
+    await loadPhoneSwitch();
+  } catch (e) { box.checked = !want; say(e.message); }
+  box.disabled = false;
+};
+
+loadInstalled(); poll(); loadPhoneSwitch();

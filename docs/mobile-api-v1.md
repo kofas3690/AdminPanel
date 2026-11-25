@@ -336,3 +336,14 @@ Never in the answer: keys (not even public ones), the sign-in address list, fire
 Since 6.41.0 the VPN also raises alerts (on the Alerts page, by email, chat and push, and as events here): the tunnel not running (`vpn_down`, critical), the protection rules not active (`vpn_unprotected`, critical), a joined server silent for 10 minutes (`vpn_server_lost`), this server's link to the hub lost or never made (`vpn_link_lost`), forwarding or the relay firewall rule missing (`vpn_relay_broken`) and the UDP port blocked (`vpn_port_closed`). When one clears, an `ok` event `vpn_recovered` says so. All open the `vpn` screen. Phones and laptops going offline never raise an alert. A problem must last 2 to 5 minutes before it is reported, and nothing is reported while a network change waits to be kept.
 
 Since 6.44.0, once "Allow only the VPN" was kept on a server, the alert `vpn-panel-open` (event `vpn_panel_open`, warning) is raised when its panel's port is open to others again for 3 minutes, for example after `sudo adminpanel-setup vpnonly off` or a rule added by hand. It clears (with `vpn_recovered`) when the port is closed again or someone presses Open to everyone again on the web page, which makes the open port the wanted state.
+
+## 26. Software (since 6.47.0)
+`features.packages`. Install and remove software, with the same checks as the web Packages page.
+
+| Call | Who | Meaning |
+|---|---|---|
+| `GET /packages?q=TERM` | anyone who may view | `{results: [{name, summary, installed, version}], capped, query}`: apt's search, at most 60. `TERM` is 2 to 40 letters, digits, spaces or `. + _ -` |
+| `GET /packages/plan?action=install\|remove&name=NAME` | `packages_change` | `{action, name, add, remove, size}`: apt's own dry run, what the change would add and take away |
+| `POST /packages/run` `{action, name}` | `packages_change`, Idempotency-Key | 202 `{id, action, name, job}`: the job started. Follow it with `GET /api/updates/job?id=ID&since=N`, the same job the Updates screen shows. 409 while another job runs; 400 with the reason when the root helper refuses (an install that would remove packages, or removing something the machine needs) |
+
+`capabilities.packages_change` is true only for an administrator on a full (not read-only) phone, after an administrator ticked "Let administrators install and remove software from the phone app" on the web Packages page (off by default; the phone can never reach that switch), and while installing updates from a phone does not need a second administrator's approval. Otherwise plan and run answer 403 with the reason. Every change and refusal is audited (`apt_phone`, `apt_phone_refused`).

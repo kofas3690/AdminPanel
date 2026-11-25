@@ -34,6 +34,13 @@ would remove other packages is refused. Changes use the same job runner as updat
   <tbody id="results"></tbody>
 </table></div>
 
+<h2>Phone app</h2>
+<p><label><input type="checkbox" id="phonepkg"> Let administrators install and remove software from the phone app</label><br>
+<span class="small">Off by default. Only administrators on a full (not read-only) phone, with the same checks as this page: they see
+what a change adds or takes away first, and packages the machine needs cannot be removed. While installing updates from a phone
+needs a second administrator's approval, this stays off on the phone.</span></p>
+<p id="phonepkgnote" class="small"></p>
+
 <h2>Installed packages</h2>
 <div class="toolbar"><input id="f" placeholder="Filter installed packages" maxlength="40" aria-label="Filter installed" autocomplete="off"><span id="count" class="muted"></span></div>
 <div class="scroll tbl-wrap"><table>

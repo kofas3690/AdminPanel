@@ -121,7 +121,7 @@ PROBES = {
     "audit_view": ("GET", "/api/auditlog"),
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "restore": True, "backup_check": True, "backup_delete": True, "vpn": True, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "restore": True, "backup_check": True, "backup_delete": True, "vpn": True, "packages": True, "server_status": False}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 
@@ -149,6 +149,11 @@ def capabilities_for(role, phone):
         out["backup_delete"] = role == "admin" and backupphone.delete_enabled()   # admin on a full phone, and only when switched on in the web panel
     except Exception:
         out["backup_delete"] = False
+    try:
+        import mobilepackages
+        out["packages_change"] = role == "admin" and mobilepackages.why_not() is None     # admin on a full phone, switched on, no approval rule
+    except Exception:
+        out["packages_change"] = False
     out["temp_access"] = role == "admin"                          # handing out read-only access is an admin decision, from a full phone only
     out["push_info"] = role == "admin"                            # the topic works like a password for reading alerts: admin on a full phone only
     try:
