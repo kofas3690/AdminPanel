@@ -58,8 +58,9 @@ If the Python packages fail to install, read `/var/log/adminpanel-pip.log`. The 
 
 AdminPanel is also published as a signed APT repository. Add it once; after that `sudo apt upgrade` brings new versions like any other package.
 
-1. Get the signing key, then check its fingerprint against the one in the [README](https://github.com/kofas3690/AdminPanel#apt-signing-key). If they differ, stop.
+1. Get the signing key, then check its fingerprint against the one in the [README](https://github.com/kofas3690/AdminPanel#apt-signing-key). If they differ, stop. (A minimal Debian or Ubuntu has no `gpg` or `curl`: the first line installs them.)
    ```bash
+   sudo apt update && sudo apt install -y gnupg curl ca-certificates
    curl -fsSL https://kofas3690.github.io/apt/key.asc | sudo gpg --dearmor -o /usr/share/keyrings/adminpanel.gpg
    gpg --show-keys /usr/share/keyrings/adminpanel.gpg
    ```
