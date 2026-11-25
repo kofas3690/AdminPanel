@@ -15,6 +15,7 @@ REBOOT_FLAG = "/var/run/reboot-required"
 UPG_PROGRAM = "/usr/bin/unattended-upgrade"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
+LIGHTSAIL_CA = "/etc/ssh/lightsail_instance_ca.pub"     # put there by Lightsail; its browser SSH signs in with a certificate from it
 
 
 def die(msg, code=2):
@@ -128,6 +129,23 @@ def check_uid0():
     return item("uid0", "Other accounts with root power", "ok", "Only root has user id 0.", "/users.html")
 
 
+def check_cloud_ssh():
+    """Lightsail's "Connect using SSH" (6.46.0). Only on a server that has Lightsail's CA file; elsewhere this check is left out."""
+    if not os.path.isfile(LIGHTSAIL_CA):
+        return None
+    v = sshd_setting("trustedusercakeys")
+    title = "Lightsail browser SSH"
+    if v is None:
+        return item("cloud_ssh", title, "warn", "Could not read the SSH server settings.")
+    if v == LIGHTSAIL_CA.lower():
+        return item("cloud_ssh", title, "ok", "The SSH server trusts Lightsail's certificate authority, so Connect using SSH in the Lightsail console works.")
+    return item("cloud_ssh", title, "warn",
+                "The SSH server does not trust Lightsail's certificate authority, so Connect using SSH in the Lightsail console fails "
+                "(CLIENT_UNAUTHORIZED). This usually happens when an upgrade replaces /etc/ssh/sshd_config. Fix: "
+                "echo 'TrustedUserCAKeys " + LIGHTSAIL_CA + "' | sudo tee /etc/ssh/sshd_config.d/50-lightsail.conf && sudo sshd -t && sudo systemctl reload ssh",
+                "/sshd.html")
+
+
 def check_time():
     r = run(TIMEDATECTL, "show", "-p", "NTPSynchronized", "--value")
     if r and r.stdout.strip() == "yes":
@@ -136,14 +154,16 @@ def check_time():
 
 
 CHECKS = (check_ssh_root, check_ssh_password, check_firewall, check_autoupdates, check_reboot, check_fail2ban,
-          check_empty_passwords, check_uid0, check_time)
+          check_empty_passwords, check_uid0, check_time, check_cloud_ssh)
 
 
 def cmd_run():
     items = []
     for fn in CHECKS:
         try:
-            items.append(fn())
+            it = fn()
+            if it is not None:                    # a check that does not apply to this server
+                items.append(it)
         except Exception:
             items.append(item(fn.__name__[6:], fn.__name__[6:].replace("_", " "), "warn", "This check could not run."))
     print(json.dumps({"items": items}))

@@ -147,6 +147,12 @@ else note "no panel administrator yet. Run: sudo adminpanel-setup user"; fi
 # ---- optional features ----
 systemctl is-active --quiet systemd-networkd || note "systemd-networkd is not the active network manager: the Network and VPN pages can look but not change settings"
 systemctl is-active --quiet ssh || systemctl is-active --quiet sshd || note "no SSH server is running (Terminal and File manager)"
+# Lightsail's "Connect using SSH" signs in with a certificate from this CA; an upgrade that replaces sshd_config drops the line (6.46.0)
+lsca=/etc/ssh/lightsail_instance_ca.pub
+if [ -f "$lsca" ]; then
+    if sshd -T 2>/dev/null | grep -qix "trustedusercakeys $lsca"; then ok "Lightsail browser SSH: the SSH server trusts Lightsail's certificate authority"
+    else note "Lightsail browser SSH will fail (CLIENT_UNAUTHORIZED): the SSH server does not trust $lsca. Run: echo 'TrustedUserCAKeys $lsca' | sudo tee /etc/ssh/sshd_config.d/50-lightsail.conf && sudo sshd -t && sudo systemctl reload ssh"; fi
+fi
 # Programs the panel's pages call. The package depends on the first group, so a missing one means it was removed by hand.
 have() { command -v "$1" >/dev/null 2>&1 || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ]; }
 missing=""
