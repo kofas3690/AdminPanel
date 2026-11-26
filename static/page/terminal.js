@@ -176,3 +176,45 @@ function drawRecent(a) {
 }
 document.getElementById("trclear").onclick = () => recentSet([]);
 drawRecent();
+
+/* ---- saved snippets (6.53.0): kept on the server for this panel user (GET/POST/DELETE /api/terminal/snippets).
+   Tapping one only fills the box; nothing runs until Send. Deleting asks with a second tap, never a browser dialog. */
+async function snipErr(r) {
+  try { const j = await r.json(); if (typeof j.detail === "string") return j.detail; } catch (e) {}
+  return "Request failed (" + r.status + ")";
+}
+function drawSnips(list) {
+  document.getElementById("tscount").textContent = list.length;
+  const box = document.getElementById("tslist");
+  box.replaceChildren();
+  for (const s of list) {
+    const row = document.createElement("div"); row.className = "tsrow";
+    const use = document.createElement("button"); use.className = "always tsuse"; use.title = s.cmd;
+    const b = document.createElement("b"); b.textContent = s.name;
+    const c = document.createElement("span"); c.textContent = s.cmd;
+    use.append(b, c);
+    use.onclick = () => { tline.value = s.cmd; tline.focus(); tmsg("Check it, then Send."); };
+    const del = document.createElement("button"); del.className = "always"; del.textContent = "Delete"; del.setAttribute("aria-label", "Delete " + s.name);
+    del.onclick = async () => {
+      if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "Sure?"; setTimeout(() => { del.dataset.sure = ""; del.textContent = "Delete"; }, 4000); return; }
+      const r = await fetch("/api/terminal/snippets/" + encodeURIComponent(s.id), { method: "DELETE" });
+      if (!r.ok) { tmsg(await snipErr(r)); return; }
+      drawSnips((await r.json()).snippets); tmsg("Deleted " + s.name + ".");
+    };
+    row.append(use, del);
+    box.appendChild(row);
+  }
+}
+async function loadSnips() {
+  try { const r = await fetch("/api/terminal/snippets"); if (r.ok) drawSnips((await r.json()).snippets); } catch (e) {}
+}
+document.getElementById("tssave").onclick = async () => {
+  const name = document.getElementById("tsname").value.trim(), cmd = tline.value.trim();
+  if (!cmd) { tmsg("Type the command in the box first, then give it a name."); tline.focus(); return; }
+  if (!name) { tmsg("Give the snippet a name."); document.getElementById("tsname").focus(); return; }
+  const r = await fetch("/api/terminal/snippets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, cmd }) });
+  if (!r.ok) { tmsg(await snipErr(r)); return; }
+  drawSnips((await r.json()).snippets);
+  document.getElementById("tsname").value = ""; tmsg("Saved " + name + ".");
+};
+loadSnips();

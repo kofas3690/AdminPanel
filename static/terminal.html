@@ -35,6 +35,12 @@ when it asks. The session closes after 15 minutes without typing, or when you lo
       <p class="muted">Tap one to put it in the box, then Send. Kept only in this browser tab and gone when you close it. A command that starts with a space is not kept.
       <button id="trclear" class="always">Clear</button></p>
     </details>
+    <details id="tsnips"><summary>Saved snippets (<span id="tscount">0</span>)</summary>
+      <div id="tslist" class="trlist"></div>
+      <p class="tsadd"><input id="tsname" type="text" maxlength="40" placeholder="Name for the box's command" autocomplete="off" aria-label="Snippet name">
+      <button id="tssave" class="always">Save the box</button></p>
+      <p class="muted">Kept on this server for your panel user, so they are there on any device. Tap one to put it in the box, then Send. Do not save passwords here: snippets are stored as plain text.</p>
+    </details>
   </div>
   <p id="tmsg" class="muted"></p>
 </div>

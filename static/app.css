@@ -279,5 +279,13 @@ body.login { visibility: visible; animation: none; display: grid; place-items: c
 #fsval { min-width: 2.2em; text-align: center; }
 #trecent summary { cursor: pointer; padding: 6px 0; }
 .trlist { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; max-width: 100%; }
-.trlist button { text-align: left; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.trlist > button { text-align: left; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 #term { touch-action: pan-y; }
+/* 6.53.0: saved snippets */
+.termmore details { flex: 1 1 100%; min-width: 0; max-width: 100%; }   /* long commands are cut with "...", never widen the page */
+.tsrow { display: flex; gap: 4px; }
+.tsrow .tsuse { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsrow .tsuse b { font-family: inherit; margin-right: 8px; }
+.tsrow .tsuse span { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); }
+.tsadd { display: flex; gap: 6px; flex-wrap: wrap; }
+.tsadd input { flex: 1; min-width: 10em; }
