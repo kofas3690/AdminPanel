@@ -47,7 +47,11 @@ check("Origin: AdminPanel" in rel and "Valid-Until" not in rel, "no expiry unles
 check(subprocess.run(["gpg", "--verify", str(repo / "dists/stable/InRelease")], env=env, capture_output=True).returncode == 0, "the index is signed")
 
 rc, out = pub(a)
-check(rc == 0 and "Already published" in out, "the same file again is fine")
+check(rc == 0 and "Already published" in out and "Nothing new to publish" in out, "the same file again is fine, and changes nothing")
+before = (repo / "dists/stable/InRelease").read_bytes()
+time.sleep(1.2)
+pub(a)
+check((repo / "dists/stable/InRelease").read_bytes() == before, "publishing the same file again leaves the signed index as it is")
 rc, out = pub(deb("a2", "7.0.0", note=" changed"))
 check(rc != 0 and "already published with different contents" in out, "a published version is never replaced")
 rc, out = pub(deb("o", "9.9.9", pkg="openssl"))
@@ -126,8 +130,9 @@ subprocess.run(["git", *T, "-C", str(other), "commit", "-qm", "elsewhere"], chec
 subprocess.run(["git", "-C", str(other), "push", "-q"], check=True, capture_output=True)
 rc, out = push(d2)
 check(rc == 0 and (repo2 / "NOTES.txt").exists() and log("%s") == "AdminPanel 7.1.1", f"--push first takes what the remote has: {out[-300:]}")
+time.sleep(1.2)     # a second later, as on a real machine: still nothing to push
 rc, out = push(d2)
-check(rc == 0 and "Already published" in out and "Nothing changed" in out, f"nothing new: nothing pushed: {out[-300:]}")
+check(rc == 0 and "Already published" in out and "Nothing new to publish" in out and "Pushed" not in out and log("%s") == "AdminPanel 7.1.1", f"nothing new: nothing pushed: {out[-300:]}")
 time.sleep(1.2)     # the index carries a date to the second: signing again in the same second gives the same bytes
 rc, out = push("--resign", url=f"file://{tmp}/nowhere", wait="0")
 check(rc == 0 and "Pushed: Sign the index again" in out and "does not serve the new index yet" in out, f"not live in time: a warning, the push is done: {out[-300:]}")

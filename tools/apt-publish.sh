@@ -145,6 +145,12 @@ done
 
 # ---- index and signatures
 cd "$REPO"
+if [ "$MODE" = publish ] && [ ${#ADDED[@]} -eq 0 ] && [ -f dists/stable/InRelease ]; then
+    # every package given is already there, unchanged: leave the signed index as it is (6.50.1), so running the same
+    # publish again changes nothing and pushes nothing. To sign the index again on purpose, use --resign.
+    echo "Nothing new to publish: every package given is already in the repository. (--resign signs the index again.)"
+    exit 0
+fi
 [ -d "$POOL" ] && ls "$POOL"/*.deb >/dev/null 2>&1 || die "nothing is published yet. Give a package: tools/apt-publish.sh dist/adminpanel_X.Y.Z_all.deb"
 ARCHES="all amd64 arm64 armhf"
 for a in $ARCHES; do
