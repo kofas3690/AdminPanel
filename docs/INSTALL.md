@@ -273,11 +273,11 @@ gpg --export-secret-keys --armor "$(git config user.email)" > /media/USB/adminpa
 cd ~ && gh repo create kofas3690/apt --public --clone
 tools/apt-publish.sh --check          # shows the fingerprint: put it in README.md under "APT signing key"
 ```
-Each release, after `gh release create`:
+Each release, after `gh release create`, one command (6.50.0) publishes, commits, pushes and waits until GitHub Pages serves it:
 ```bash
-tools/apt-publish.sh dist/adminpanel_<version>_all.deb
-cd ~/apt && git add -A && git commit -m "AdminPanel <version>" && git push
+tools/apt-publish.sh --push dist/adminpanel_<version>_all.deb
 ```
+It first checks that `~/apt` has no changes of its own and brings it up to date (`git pull --ff-only`), commits as your git user from the AdminPanel folder, and works out the address from the GitHub remote (`--url` to give another). If Pages is slow it says so after 5 minutes (`--wait` to change that); the push itself is done. Without `--push` it only prints the commands.
 The first time, switch GitHub Pages on: `gh api -X POST repos/kofas3690/apt/pages -f 'source[branch]=main' -f 'source[path]=/'`.
 
 The script refuses to publish a private key (in either folder), any package other than AdminPanel, and a version that is already published with different contents. `--valid-days 35` makes the signed index expire, so nobody can keep serving an old one to hide a fix; then run `tools/apt-publish.sh --resign --valid-days 35` and push at least monthly. Before the key expires (5 years), extend it: `gpg --quick-set-expire <fingerprint> 5y`, then `--resign` and push.

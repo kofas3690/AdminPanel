@@ -4,12 +4,19 @@
 #   tools/apt-publish.sh dist/adminpanel_6.49.0_all.deb    add a release, rebuild the index, sign it
 #   tools/apt-publish.sh --resign                           sign the index again (needed when it expires, see --valid-days)
 #   tools/apt-publish.sh --check                            only run the safety checks and show the key's fingerprint
+#   tools/apt-publish.sh --push dist/adminpanel_6.50.0_all.deb   the same, then commit, push and wait until it is live (6.50.0)
 #
 # Options (or the environment variables in brackets):
 #   --repo DIR        the checkout of the APT repository, e.g. kofas3690/apt served by GitHub Pages   [APT_REPO, default ~/apt]
 #   --key ID          the GPG key that signs it                                   [APT_KEY, default: your git user.email]
 #   --valid-days N    the signed index expires after N days, so nobody can keep serving an old one and hide a fix.
 #                     Then run --resign (and push) before it expires, e.g. monthly. 0 = never expires  [APT_VALID_DAYS, default 0]
+#   --push            after publishing: commit in the APT repository (as this source folder's git user), push, and wait
+#                     until the web address serves the new signed index. Refuses to start if the APT repository has
+#                     changes of its own or cannot be brought up to date first (git pull --ff-only)
+#   --url URL         the address people add to apt, to check it is live      [APT_URL, default from the GitHub remote:
+#                     github.com/OWNER/REPO -> https://OWNER.github.io/REPO]
+#   --wait SECONDS    how long --push waits for GitHub Pages                                         [APT_WAIT, default 300]
 #
 # It refuses to publish when:
 #   * anything that looks like a private key is inside the APT repository folder or this source folder (it would be public)
@@ -17,7 +24,7 @@
 #     anything else, such as a replacement for a system package
 #   * a version is already published with different contents (people who have it would get a mismatch)
 #   * the signing key is not here, or has expired
-# After it runs: cd to the repository, commit and push. Nothing is pushed for you.
+# Without --push nothing is committed or pushed: it prints the commands.
 set -euo pipefail
 
 REPO="${APT_REPO:-$HOME/apt}"
@@ -28,7 +35,10 @@ DEBS=()
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 
 die() { echo "REFUSED: $*" >&2; exit 1; }
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+PUSH=0
+URL="${APT_URL:-}"
+WAIT="${APT_WAIT:-300}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -37,6 +47,9 @@ while [ $# -gt 0 ]; do
         --valid-days) DAYS="${2:?--valid-days needs a number}"; shift 2 ;;
         --resign) MODE=resign; shift ;;
         --check) MODE=check; shift ;;
+        --push) PUSH=1; shift ;;
+        --url) URL="${2:?--url needs an address}"; shift 2 ;;
+        --wait) WAIT="${2:?--wait needs seconds}"; shift 2 ;;
         -h|--help) usage 0 ;;
         -*) echo "Unknown option $1" >&2; usage 2 ;;
         *) DEBS+=("$1"); shift ;;
@@ -44,6 +57,8 @@ while [ $# -gt 0 ]; do
 done
 
 [[ "$DAYS" =~ ^[0-9]{1,4}$ ]] || die "--valid-days must be a whole number of days (0 = never expires)"
+[[ "$WAIT" =~ ^[0-9]{1,5}$ ]] || die "--wait must be a whole number of seconds"
+[ "$PUSH" = 1 ] && [ "$MODE" = check ] && die "--push publishes; it cannot go with --check"
 [ "$MODE" = publish ] && [ ${#DEBS[@]} -eq 0 ] && usage 2
 [ "$MODE" != publish ] && [ ${#DEBS[@]} -gt 0 ] && die "give packages only when publishing, not with --$MODE"
 for t in apt-ftparchive gpg dpkg-deb sha256sum gzip; do
@@ -85,8 +100,30 @@ if [ "$MODE" = check ]; then
     exit 0
 fi
 
+# ---- --push: the APT repository must be clean and up to date before anything changes
+if [ "$PUSH" = 1 ]; then
+    command -v curl >/dev/null || die "curl is missing. Run: sudo apt install curl"
+    git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$REPO is not a git checkout, so --push cannot push it"
+    REMOTE="$(git -C "$REPO" remote get-url origin 2>/dev/null)" || die "$REPO has no remote called origin"
+    [ -z "$(git -C "$REPO" status --porcelain)" ] || die "$REPO has changes that are not committed. Look at them (cd $REPO && git status) and commit or undo them first, so --push publishes only this release"
+    if git -C "$REPO" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
+        git -C "$REPO" pull --ff-only --quiet || die "could not bring $REPO up to date with git pull --ff-only. Sort that out first (cd $REPO && git status)"
+    fi
+    GNAME="$(git -C "$SRC" config user.name || true)"; GMAIL="$(git -C "$SRC" config user.email || true)"
+    [ -n "$GNAME" ] && [ -n "$GMAIL" ] || die "set git config user.name and user.email in $SRC: --push commits with them"
+    if [ -z "$URL" ]; then
+        if [[ "$REMOTE" =~ github\.com[:/]([^/]+)/([^/]+)$ ]]; then
+            URL="https://$(echo "${BASH_REMATCH[1]}" | tr 'A-Z' 'a-z').github.io/${BASH_REMATCH[2]%.git}"
+        else
+            die "cannot work out the web address from $REMOTE. Give it with --url"
+        fi
+    fi
+    URL="${URL%/}"
+fi
+
 # ---- add packages
 POOL="pool/main/a/adminpanel"
+ADDED=()
 for deb in "${DEBS[@]}"; do
     [ -f "$deb" ] || die "$deb does not exist"
     pkg="$(dpkg-deb -f "$deb" Package 2>/dev/null)" || die "$deb is not a Debian package"
@@ -102,6 +139,7 @@ for deb in "${DEBS[@]}"; do
         die "$name is already published with different contents. Never replace a published version: release a new version instead."
     fi
     install -Dm644 "$deb" "$REPO/$POOL/$name"
+    ADDED+=("$ver")
     echo "Added $name"
 done
 
@@ -148,5 +186,32 @@ echo "Published: $(cd "$POOL" && ls -1 *.deb | sort -V | tr '\n' ' ')"
 if [ "$DAYS" -gt 0 ]; then echo "The index expires on $(date -d "+$DAYS days" +%F). Run tools/apt-publish.sh --resign --valid-days $DAYS (and push) before then."
 else echo "The index does not expire."; fi
 echo "Signing key fingerprint: $FPR"
-echo "Now push it:"
-echo "  cd $REPO && git add -A && git commit -m 'AdminPanel $(cd "$POOL" && ls -1 *.deb | sort -V | tail -1 | sed 's/adminpanel_\(.*\)_all.deb/\1/')' && git push"
+if [ "$PUSH" = 0 ]; then
+    echo "Now push it (or run this again with --push):"
+    echo "  cd $REPO && git add -A && git commit -m 'AdminPanel $(cd "$POOL" && ls -1 *.deb | sort -V | tail -1 | sed 's/adminpanel_\(.*\)_all.deb/\1/')' && git push"
+    exit 0
+fi
+
+# ---- --push: commit, push, and wait until the address serves this exact signed index
+git add -A
+if git diff --cached --quiet; then
+    echo "Nothing changed in $REPO, so nothing to push."
+    exit 0
+fi
+if [ ${#ADDED[@]} -gt 0 ]; then MSG="AdminPanel ${ADDED[*]}"; else MSG="Sign the index again"; fi
+git -c user.name="$GNAME" -c user.email="$GMAIL" commit -q --author="$GNAME <$GMAIL>" -m "$MSG"
+git push -q origin HEAD || die "the push failed. The commit is made in $REPO; push it by hand: cd $REPO && git push"
+echo "Pushed: $MSG"
+echo "Waiting up to ${WAIT}s for $URL to serve it..."
+end=$(( $(date +%s) + WAIT ))
+while :; do
+    if curl -fsSL --max-time 15 "$URL/dists/stable/InRelease" 2>/dev/null | cmp -s - dists/stable/InRelease; then
+        echo "Live: $URL serves the new signed index. People get it with: sudo apt update && sudo apt upgrade"
+        exit 0
+    fi
+    [ "$(date +%s)" -lt "$end" ] || break
+    sleep 10
+done
+echo "WARNING: pushed, but $URL does not serve the new index yet after ${WAIT}s. GitHub Pages may still be building." >&2
+echo "Check later: curl -fsSL $URL/dists/stable/InRelease | head -5   (or the build: gh api repos/OWNER/REPO/pages/builds/latest --jq .status)" >&2
+exit 0

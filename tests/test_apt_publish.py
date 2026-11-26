@@ -1,7 +1,7 @@
 """APT repository (6.49.0): tools/apt-publish.sh builds a signed repository that a real apt accepts, limited to
 AdminPanel by the pin in docs/INSTALL.md, and refuses what would be unsafe to publish. Runs in throw-away folders with
 a throw-away key; your own keys and ~/apt are never touched. Needs apt-ftparchive (apt-utils), gpg and dpkg-deb."""
-import os, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,6 +91,52 @@ if shutil.which("apt-get") and shutil.which("apt-cache"):
     ir.write_text(good)
 else:
     print("note: apt-get not here, so the client check was left out")
+
+# --push (6.50.0): commit, push, wait until the address serves the new index; refuse a repository with its own changes
+T = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+bare = tmp / "remote.git"
+subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+repo2 = tmp / "apt2"
+subprocess.run(["git", "clone", "-q", str(bare), str(repo2)], check=True, capture_output=True)
+(repo2 / ".keep").write_text("")
+subprocess.run(["git", *T, "-C", str(repo2), "add", "-A"], check=True)
+subprocess.run(["git", *T, "-C", str(repo2), "commit", "-qm", "start"], check=True)
+subprocess.run(["git", "-C", str(repo2), "push", "-q", "-u", "origin", "HEAD"], check=True, capture_output=True)
+def push(*args, url=None, wait="5"):
+    e = {**env, "APT_URL": url or f"file://{repo2}", "APT_WAIT": wait}
+    r = subprocess.run(["bash", str(TOOL), "--repo", str(repo2), "--push", *map(str, args)], env=e, capture_output=True, text=True, timeout=120)
+    return r.returncode, r.stdout + r.stderr
+log = lambda fmt: subprocess.run(["git", "-C", str(bare), "log", "-1", f"--format={fmt}"], capture_output=True, text=True).stdout.strip()
+me = subprocess.run(["git", "-C", str(ROOT), "config", "user.name"], capture_output=True, text=True).stdout.strip()
+
+d1, d2, d3 = deb("p1", "7.1.0"), deb("p2", "7.1.1"), deb("p3", "7.1.2")
+(repo2 / "stray.txt").write_text("x")
+rc, out = push(d1)
+check(rc != 0 and "not committed" in out and not (repo2 / "pool").exists(), f"--push refuses a repository with its own changes, before changing anything: {out[-300:]}")
+(repo2 / "stray.txt").unlink()
+rc, out = push(d1)
+check(rc == 0 and "Pushed: AdminPanel 7.1.0" in out and "Live:" in out, f"--push publishes, pushes and sees it live: {out[-400:]}")
+check(log("%s") == "AdminPanel 7.1.0" and (not me or log("%an") == me), f"the commit on the remote: {log('%an | %s')}")
+check("pool/main/a/adminpanel/adminpanel_7.1.0_all.deb" in subprocess.run(["git", "-C", str(bare), "ls-tree", "-r", "--name-only", "HEAD"], capture_output=True, text=True).stdout, "the package is on the remote")
+other = tmp / "other"
+subprocess.run(["git", "clone", "-q", str(bare), str(other)], check=True, capture_output=True)
+(other / "NOTES.txt").write_text("from elsewhere\n")
+subprocess.run(["git", *T, "-C", str(other), "add", "-A"], check=True)
+subprocess.run(["git", *T, "-C", str(other), "commit", "-qm", "elsewhere"], check=True)
+subprocess.run(["git", "-C", str(other), "push", "-q"], check=True, capture_output=True)
+rc, out = push(d2)
+check(rc == 0 and (repo2 / "NOTES.txt").exists() and log("%s") == "AdminPanel 7.1.1", f"--push first takes what the remote has: {out[-300:]}")
+rc, out = push(d2)
+check(rc == 0 and "Already published" in out and "Nothing changed" in out, f"nothing new: nothing pushed: {out[-300:]}")
+time.sleep(1.2)     # the index carries a date to the second: signing again in the same second gives the same bytes
+rc, out = push("--resign", url=f"file://{tmp}/nowhere", wait="0")
+check(rc == 0 and "Pushed: Sign the index again" in out and "does not serve the new index yet" in out, f"not live in time: a warning, the push is done: {out[-300:]}")
+rc, out = push("--check")
+check(rc != 0 and "cannot go with --check" in out, "--push with --check is refused")
+rc, out = push(d3, wait="x")
+check(rc != 0 and "--wait must be" in out, "a bad --wait is refused")
+rel = (ROOT / "tools/release-check.sh").read_text()
+check("tools/apt-publish.sh --push dist/adminpanel_${V}_all.deb" in rel, "the release check prints the one command")
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n".join(fails) if fails else "apt publish ok")
