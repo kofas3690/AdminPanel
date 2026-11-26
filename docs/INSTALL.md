@@ -218,6 +218,8 @@ sudo systemctl restart adminpanel        # logs everyone out
 
 ## 8. Upgrading
 
+The panel tells you when a newer version is out (6.51.0): a line on the Overview, the details and the exact command under **Software updates, AdminPanel itself**, and one alert that phones see too. It asks apt (no network) and GitHub's latest release; an administrator can switch the GitHub part off there. It never updates itself.
+
 From the APT repository: `sudo apt update && sudo apt upgrade`, then `sudo adminpanel-selfcheck`. From a downloaded file:
 
 ```bash

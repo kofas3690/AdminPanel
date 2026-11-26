@@ -24,6 +24,7 @@ import mobilebackups                    # backup management routes on the v1 rou
 import mobilefreespace                   # free-space overview for the phone (v1 router; must come before include_router)
 import mobilevpn                         # Quick VPN status for the phone (v1 router; must come before include_router)
 import mobilepackages                    # software from the phone (v1 router; must come before include_router)
+import updatecheck                       # is a newer AdminPanel out? (/api/selfupdate, and the phone call on the v1 router)
 import mobilemetrics                     # registers the performance-history route on the v1 router (must come before include_router)
 import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)
 from mobileapi import router as mobileapi_router
@@ -174,6 +175,7 @@ app.include_router(nettools_router)
 
 app.include_router(fleet_router)
 app.include_router(health_router)
+app.include_router(updatecheck.router)
 
 
 @app.on_event("startup")
@@ -183,6 +185,7 @@ def _start_alert_mail():
     metrics_start()
     smart_start()
     certs_start()
+    updatecheck.start()
 
 
 @app.get("/api/stats")

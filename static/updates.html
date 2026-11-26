@@ -17,6 +17,17 @@
 <p id="status"></p>
 <pre id="box"></pre>
 
+<h2 id="panel">AdminPanel itself</h2>
+<p id="selfupd" class="muted">loading…</p>
+<pre id="selfhow" hidden></pre>
+<p><a id="selfnotes" href="https://github.com/kofas3690/AdminPanel/releases" target="_blank" rel="noopener" hidden>What is new in this version</a></p>
+<p>
+  <button id="selfcheck">Check now</button>
+  <label><input type="checkbox" id="selfgh"> Also ask GitHub for new versions</label>
+  <span id="selfmsg" class="muted"></span>
+</p>
+<p class="muted">The panel only tells you; it never updates itself. With the AdminPanel APT repository added, <b>Upgrade all</b> above includes AdminPanel. Check now and the GitHub switch are for administrators.</p>
+
 <h2>Upgradable packages</h2>
 <table>
   <thead><tr><th>Package</th><th>Installed</th><th>Available</th><th>Source</th></tr></thead>
@@ -25,3 +36,4 @@
 
 <script src="/page/updates.js"></script>
 <script src="/page/reboot-status.js"></script>
+<script src="/page/selfupdate.js"></script>

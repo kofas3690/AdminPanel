@@ -20,7 +20,7 @@ ADMIN_ONLY = ("/api/terminal", "/api/fs", "/api/auditlog", "/api/ipallow", "/api
 # Administrators only may change these; operators and viewers can still look.
 ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
                "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",
-               "/api/fleet", "/api/remote", "/api/hosts", "/api/freespace")
+               "/api/fleet", "/api/remote", "/api/hosts", "/api/freespace", "/api/selfupdate")
 # Every role may do these (sign out, change their own password and two-step, manage their own sessions).
 ANY_ROLE = ("/api/logout", "/api/login", "/api/me", "/api/panel/password", "/api/panel/2fa/",
             "/api/security/", "/api/mobile/")

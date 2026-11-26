@@ -348,3 +348,11 @@ Since 6.44.0, once "Allow only the VPN" was kept on a server, the alert `vpn-pan
 | `POST /packages/run` `{action, name}` | `packages_change`, Idempotency-Key | 202 `{id, action, name, job}`: the job started. Follow it with `GET /api/updates/job?id=ID&since=N`, the same job the Updates screen shows. 409 while another job runs; 400 with the reason when the root helper refuses (an install that would remove packages, or removing something the machine needs) |
 
 `capabilities.packages_change` is true only for an administrator on a full (not read-only) phone, after an administrator ticked "Let administrators install and remove software from the phone app" on the web Packages page (off by default; the phone can never reach that switch), and while installing updates from a phone does not need a second administrator's approval. Otherwise plan and run answer 403 with the reason. Every change and refusal is audited (`apt_phone`, `apt_phone_refused`).
+
+## 27. Is a newer AdminPanel out? (since 6.51.0, `features.panel_update`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /panel-update` | anyone who may view | `{current, latest, newer, source, url, how, checked}`. `source` is `apt` (the server's APT repository offers it) or `github` (the latest release); `how` is the command to run on the server; `url` is the release page; `checked` is when the panel last looked (Unix time) or null |
+
+Looking only: the phone cannot start a check or an update. When a newer version is found the first time, the panel also records one `info` alert of type `panel_update` with `screen` `updates`, so any app version shows it in Alerts.
