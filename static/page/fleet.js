@@ -36,13 +36,38 @@ function openLink(url) {
   return a;
 }
 
+/* 6.52.0: the version cell says whether that server is behind the newest AdminPanel known here, and links to its own
+   Software updates page, where it shows the exact command. Nothing is updated from this page. */
+function versionCell(ver, behind, url) {
+  const td = el("td", "", ver || "");
+  if (behind) {
+    td.append(document.createTextNode(" "), el("span", "pill bad", "Behind"));
+    if (url && /^https:\/\/[^\s"'<>]+$/.test(url)) {
+      const a = el("a", "", "How to update");
+      a.href = url.replace(/\/$/, "") + "/updates.html#panel"; a.target = "_blank"; a.rel = "noopener noreferrer";
+      td.append(document.createTextNode(" "), a);
+    }
+  }
+  return td;
+}
+
+function summary(data) {
+  const s = $("vsum");
+  if (!s) return;
+  const all = 1 + data.hosts.length;
+  if (!data.newest) { s.textContent = ""; return; }
+  if (!data.behind) { s.textContent = all > 1 ? `All ${all} servers that answered run AdminPanel ${data.newest}, the newest known here.` : `This server runs AdminPanel ${data.newest}, the newest known here.`; s.className = "muted"; return; }
+  s.textContent = `${data.behind} of ${all} server${all === 1 ? "" : "s"} ${data.behind === 1 ? "runs" : "run"} an older AdminPanel than ${data.newest}. Update each one on its own panel (How to update opens its Software updates page).`;
+  s.className = "warn";
+}
+
 function render(data) {
   const rows = $("rows");
   rows.replaceChildren();
   const me = el("tr");
   const n = el("td"); n.append(el("strong", "", data.self.name), document.createTextNode(" "), el("span", "muted", "(this server)"));
   me.append(n, el("td", "muted", "this page"), (() => { const t = el("td"); t.append(el("span", "pill on", "Up")); return t; })(),
-            el("td", "", data.self.version), el("td"));
+            versionCell(data.self.version, data.self.behind, location.origin), el("td"));
   rows.append(me);
   for (const h of data.hosts) {
     const tr = el("tr");
@@ -51,7 +76,7 @@ function render(data) {
     const s = el("td"); s.append(pill(h.status));
     if (h.status === "down" && h.error) s.append(document.createTextNode(" "), el("span", "muted", h.error));
     tr.append(s);
-    tr.append(el("td", "", h.version || ""));
+    tr.append(versionCell(h.version, h.behind, h.url));
     const act = el("td", "act");
     if (h.status === "cert_changed") {
       const b = el("button", "", "Trust new certificate");
@@ -64,6 +89,7 @@ function render(data) {
     tr.append(act);
     rows.append(tr);
   }
+  summary(data);
   if (!data.hosts.length) {
     const tr = el("tr"); const td = el("td", "muted", "No other servers yet. Use “Add a server” below.");
     td.colSpan = 5; tr.append(td); rows.append(tr);

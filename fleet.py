@@ -183,7 +183,30 @@ def list_hosts(user: str = Depends(current_user)):
     recs = sorted(hosts.items(), key=lambda kv: kv[1]["name"].lower())
     futures = [(hid, rec, _pool.submit(status_of, hid, rec)) for hid, rec in recs]
     out = [row(hid, rec, f.result()) for hid, rec, f in futures]
-    return {"self": {"name": socket.gethostname(), "version": own_version()}, "hosts": out}
+    me = {"name": socket.gethostname(), "version": own_version()}
+    newest = behind_marks(me, out)
+    return {"self": me, "hosts": out, "newest": newest,
+            "behind": sum(1 for x in [me, *out] if x.get("behind"))}
+
+
+def behind_marks(me, rows):
+    """6.52.0: the newest AdminPanel version known here (this server, the servers it lists, and this server's own
+    update check), and on each row whether it runs an older one. Only versions like 6.52.0 count; a server that is
+    down, or answers with something else, is never marked."""
+    import updatecheck
+    seen = [x.get("version") for x in [me, *rows]]
+    try:
+        seen.append(updatecheck.summary().get("latest"))
+    except Exception:
+        pass
+    keys = [(updatecheck.vkey(v), v) for v in seen if updatecheck.vkey(v)]
+    if not keys:
+        return ""
+    top_key, top = max(keys)
+    for x in [me, *rows]:
+        k = updatecheck.vkey(x.get("version"))
+        x["behind"] = bool(k and k < top_key and x.get("status", "up") == "up")
+    return top
 
 
 @router.post("/probe")
