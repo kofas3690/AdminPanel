@@ -17,7 +17,7 @@ keys = re.findall(r'data-k="([a-z]+)"', html)
 check(keys == ["tab", "ctrlc", "esc", "up", "down", "left", "right", "enter"], f"the keys: {keys}")
 check(all(f"{k}:" in js for k in ("tab", "ctrlc", "esc", "enter")) and all(f"{k}: \"" in js for k in ("up", "down", "right", "left")), "every key has its bytes")
 check(html.count(" disabled") >= 10, "Send, Paste and the keys start switched off")
-check('querySelectorAll("#tbar button")) b.disabled = !connected' in js, "they switch on only while connected")
+check('querySelectorAll("#tbar button:not(.always)")) b.disabled = !connected' in js, "they switch on only while connected")
 check("const sendRaw = (d) => { if (ws && ws.readyState === WebSocket.OPEN)" in js, "nothing is sent unconnected")
 check("navigator.clipboard.readText()" in js and "term.paste(t)" in js, "Paste reads the clipboard and pastes the way the terminal does")
 check("Long-press the box above, choose Paste, then Send." in js, "a refused clipboard explains the other way")
@@ -25,5 +25,18 @@ check("applicationCursorKeysMode" in js, "arrows follow the terminal's cursor mo
 check(".termkeys { display: flex; flex-wrap: wrap;" in css, "the keys wrap on a narrow screen")
 check(all(" src=" in t for t in re.findall(r"<script[^>]*>", html)), "no inline script (the security policy forbids it)")
 check("onclick=" not in html, "no inline handlers")
+# 6.52.1: text size, pinch, recent commands
+for i in ("fsdown", "fsup", "fsval", "trecent", "trlist", "trclear"):
+    check(f'id="{i}"' in html, f"#{i} on the page")
+check("FS_MIN = 8, FS_MAX = 28" in js and "Math.max(FS_MIN, Math.min(FS_MAX" in js, "the text size stays between 8 and 28")
+check('localStorage.setItem("adminpanel.termFont"' in js and "try {" in js, "the size is remembered in this browser, and a refused storage does not break the page")
+check('{ passive: false }' in js and "e.preventDefault();" in js and "e.touches.length !== 2" in js, "two fingers zoom the terminal's text, not the page")
+rec = js[js.index("---- recent commands"):]
+check("sessionStorage" in rec and "localStorage" not in rec, "recent commands live only in this tab (sessionStorage), never kept for good")
+check("/^\\s/.test(line)" in rec and "RECENT_MAX = 20" in rec, "a line starting with a space is not kept; at most 20")
+check("tline.value = line" in rec and "sendRaw" not in rec, "tapping a recent command only fills the box; nothing runs until Send")
+check("b.textContent = line" in rec and "innerHTML" not in js, "commands are shown as text")
+check('class="always"' in html and "#tbar button:not(.always)" in js, "text size and recent commands work while disconnected")
+
 print("\n".join(fails) if fails else "terminal paste ok")
 sys.exit(1 if fails else 0)

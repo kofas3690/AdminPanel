@@ -28,6 +28,14 @@ when it asks. The session closes after 15 minutes without typing, or when you lo
   <div class="termkeys" aria-label="Keys">
     <button data-k="tab" disabled>Tab</button><button data-k="ctrlc" disabled title="Stop the running command">Ctrl+C</button><button data-k="esc" disabled>Esc</button><button data-k="up" disabled aria-label="Up">&uarr;</button><button data-k="down" disabled aria-label="Down">&darr;</button><button data-k="left" disabled aria-label="Left">&larr;</button><button data-k="right" disabled aria-label="Right">&rarr;</button><button data-k="enter" disabled>Enter</button>
   </div>
+  <div class="termmore">
+    <span class="termsize" aria-label="Text size"><button id="fsdown" class="always" title="Smaller text" aria-label="Smaller text">A&minus;</button><span id="fsval" class="muted">14</span><button id="fsup" class="always" title="Larger text" aria-label="Larger text">A+</button></span>
+    <details id="trecent"><summary>Recent commands (<span id="trcount">0</span>)</summary>
+      <div id="trlist" class="trlist"></div>
+      <p class="muted">Tap one to put it in the box, then Send. Kept only in this browser tab and gone when you close it. A command that starts with a space is not kept.
+      <button id="trclear" class="always">Clear</button></p>
+    </details>
+  </div>
   <p id="tmsg" class="muted"></p>
 </div>
 

@@ -7,7 +7,14 @@ const TERM_THEMES = {
     brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#1a7f37", brightYellow: "#633c01",
     brightBlue: "#218bff", brightMagenta: "#a475f9", brightCyan: "#3192aa", brightWhite: "#8c959f" },
 };
-const term = new Terminal({ cursorBlink: true, fontSize: 14, scrollback: 5000,
+/* Text size (6.52.1): A- and A+, or pinch with two fingers on the terminal. Remembered in this browser only
+   (localStorage, if it can). A phone starts a little larger. */
+const FS_MIN = 8, FS_MAX = 28;
+const fsStart = (() => {
+  try { const v = parseInt(localStorage.getItem("adminpanel.termFont"), 10); if (v >= FS_MIN && v <= FS_MAX) return v; } catch (e) {}
+  return window.innerWidth < 600 ? 15 : 14;
+})();
+const term = new Terminal({ cursorBlink: true, fontSize: fsStart, scrollback: 5000,
                             theme: TERM_THEMES[AdminTheme.get()] });
 window.addEventListener("themechange", (e) => { term.options.theme = TERM_THEMES[e.detail]; });
 const fit = new FitAddon.FitAddon();
@@ -22,7 +29,7 @@ function setState(text, connected) {
   document.getElementById("state").textContent = text;
   document.getElementById("connect").disabled = connected;
   document.getElementById("disconnect").disabled = !connected;
-  for (const b of document.querySelectorAll("#tbar button")) b.disabled = !connected;
+  for (const b of document.querySelectorAll("#tbar button:not(.always)")) b.disabled = !connected;
 }
 
 function connect() {
@@ -90,6 +97,7 @@ function sendLine() {
   if (!ws || ws.readyState !== WebSocket.OPEN) { tmsg("Connect first."); return; }
   if (t) term.paste(t);
   sendRaw("\r");
+  remember(t);
   tline.value = ""; tmsg("");
   tline.focus();
 }
@@ -115,3 +123,56 @@ for (const b of document.querySelectorAll("#tbar [data-k]")) {
     else sendRaw(KEYS[k]);
   });
 }
+
+/* ---- text size and pinch (6.52.1) */
+function setFont(n) {
+  n = Math.max(FS_MIN, Math.min(FS_MAX, Math.round(n)));
+  if (n === term.options.fontSize) return;
+  term.options.fontSize = n;
+  document.getElementById("fsval").textContent = n;
+  try { localStorage.setItem("adminpanel.termFont", String(n)); } catch (e) {}
+  fit.fit();                       // new columns and rows; the server is told through the usual resize message
+}
+document.getElementById("fsval").textContent = term.options.fontSize;
+document.getElementById("fsdown").onclick = () => setFont(term.options.fontSize - 1);
+document.getElementById("fsup").onclick = () => setFont(term.options.fontSize + 1);
+(() => {
+  const box = document.getElementById("term");
+  let d0 = 0, f0 = 0;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  box.addEventListener("touchstart", (e) => { if (e.touches.length === 2) { d0 = dist(e.touches); f0 = term.options.fontSize; } }, { passive: true });
+  box.addEventListener("touchmove", (e) => {
+    if (e.touches.length !== 2 || !d0) return;
+    e.preventDefault();             // zoom the terminal's text, not the whole page
+    setFont(f0 * dist(e.touches) / d0);
+  }, { passive: false });
+  box.addEventListener("touchend", (e) => { if (e.touches.length < 2) d0 = 0; }, { passive: true });
+})();
+
+/* ---- recent commands (6.52.1): the lines sent with the box, newest first, at most 20. Kept in sessionStorage, so
+   only in this tab and gone when it closes; a line that starts with a space is not kept (as in bash). Tapping one
+   puts it back in the box; nothing runs until Send. */
+const RECENT_KEY = "adminpanel.termRecent", RECENT_MAX = 20;
+function recentGet() {
+  try { const a = JSON.parse(sessionStorage.getItem(RECENT_KEY) || "[]"); return Array.isArray(a) ? a.filter((x) => typeof x === "string").slice(0, RECENT_MAX) : []; }
+  catch (e) { return []; }
+}
+function recentSet(a) { try { sessionStorage.setItem(RECENT_KEY, JSON.stringify(a)); } catch (e) {} drawRecent(a); }
+function remember(line) {
+  if (!line || /^\s/.test(line) || line.length > 2000) return;
+  recentSet([line, ...recentGet().filter((x) => x !== line)].slice(0, RECENT_MAX));
+}
+function drawRecent(a) {
+  a = a || recentGet();
+  document.getElementById("trcount").textContent = a.length;
+  const list = document.getElementById("trlist");
+  list.replaceChildren();
+  for (const line of a) {
+    const b = document.createElement("button");
+    b.className = "always"; b.textContent = line; b.title = line;
+    b.onclick = () => { tline.value = line; tline.focus(); tmsg("Check it, then Send."); };
+    list.appendChild(b);
+  }
+}
+document.getElementById("trclear").onclick = () => recentSet([]);
+drawRecent();

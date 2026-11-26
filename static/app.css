@@ -272,3 +272,12 @@ body.login { visibility: visible; animation: none; display: grid; place-items: c
 .termkeys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .termkeys button { min-width: 44px; }
 #tmsg { margin: 6px 0 0; min-height: 1.2em; }
+/* 6.52.1: text size, pinch-zoom and recent commands */
+.termmore { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-top: 6px; }
+.termsize { display: inline-flex; align-items: center; gap: 6px; }
+.termsize button { min-width: 44px; }
+#fsval { min-width: 2.2em; text-align: center; }
+#trecent summary { cursor: pointer; padding: 6px 0; }
+.trlist { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; max-width: 100%; }
+.trlist button { text-align: left; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#term { touch-action: pan-y; }
