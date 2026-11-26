@@ -356,3 +356,11 @@ Since 6.44.0, once "Allow only the VPN" was kept on a server, the alert `vpn-pan
 | `GET /panel-update` | anyone who may view | `{current, latest, newer, source, url, how, checked}`. `source` is `apt` (the server's APT repository offers it) or `github` (the latest release); `how` is the command to run on the server; `url` is the release page; `checked` is when the panel last looked (Unix time) or null |
 
 Looking only: the phone cannot start a check or an update. When a newer version is found the first time, the panel also records one `info` alert of type `panel_update` with `screen` `updates`, so any app version shows it in Alerts.
+
+## 28. Terminal snippets (since 6.54.0, `features.snippets`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /snippets` | `capabilities.snippets`: an administrator on a full phone | `{snippets: [{id, name, cmd}], max}`: the Terminal snippets of the panel user this phone was paired as, in the order they were saved |
+
+Look and copy only. Snippets are made, changed and deleted on the web panel's Terminal page; the phone has no Terminal, so nothing runs from it. A snippet is one line of up to 1000 characters; treat it as text, never as a link.

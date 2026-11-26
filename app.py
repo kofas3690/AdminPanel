@@ -25,6 +25,7 @@ import mobilefreespace                   # free-space overview for the phone (v1
 import mobilevpn                         # Quick VPN status for the phone (v1 router; must come before include_router)
 import mobilepackages                    # software from the phone (v1 router; must come before include_router)
 import updatecheck                       # is a newer AdminPanel out? (/api/selfupdate, and the phone call on the v1 router)
+import termsnips                         # Terminal snippets (and the phone's look-only call on the v1 router)
 import mobilemetrics                     # registers the performance-history route on the v1 router (must come before include_router)
 import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)
 from mobileapi import router as mobileapi_router

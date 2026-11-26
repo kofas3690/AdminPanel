@@ -1,6 +1,9 @@
 """Saved snippets for the Terminal (6.53.0): commands you use often, kept on this server for each panel user.
 
 GET /api/terminal/snippets, POST /api/terminal/snippets, PUT and DELETE /api/terminal/snippets/{id}.
+Since 6.54.0 the phone can look at them: GET /api/mobile/v1/snippets (capability `snippets`: an administrator on a full
+phone), only the snippets of the panel user the phone was paired as. The phone can copy one; it cannot change them and
+it has no Terminal, so nothing runs from it.
 
 A snippet is only text. The page puts it in the Terminal's command box, and nothing runs until you press Send, as the
 Linux account you signed in to the Terminal with (never as root, unlike command presets). Under /api/terminal, so
@@ -14,6 +17,7 @@ from pydantic import BaseModel, Field
 import store
 from audit import audit
 from auth import current_user
+from mobileapi import router as v1, reply, require
 
 router = APIRouter(prefix="/api/terminal/snippets")
 data = store.PersistentDict("term_snippets")
@@ -86,3 +90,9 @@ def remove(sid: str, request: Request, user: str = Depends(current_user)):
         data[user] = [x for x in cur if x["id"] != sid]
     audit(user, request.client.host, "terminal_snippet_deleted", name=gone[0]["name"])
     return {"snippets": mine(user), "max": MAX}
+
+
+@v1.get("/snippets")
+def phone_list(request: Request, user: str = Depends(current_user)):
+    require(request, user, "snippets")
+    return reply(request, {"snippets": [{"id": x["id"], "name": x["name"], "cmd": x["cmd"]} for x in mine(user)], "max": MAX})
