@@ -120,6 +120,28 @@ calls.clear(); U.state["enabled"] = False
 U.check()
 check(calls == [] and "releases" not in U.state.get("last"), "GitHub switched off: the list is not read")
 
+# ---- on the phone (6.60.0): GET /api/mobile/v1/release-notes
+pa = mk(boss, "Boss!pass123"); pv = mk(eye, "Eye!pass1234", name="Viewer phone"); pro = mk(boss, "Boss!pass123", ro=True, name="Look only")
+U.state["enabled"] = True
+many = [{"version": f"6.{60 + i}.0", "published": "2026-11-28", "url": f"https://github.com/kofas3690/AdminPanel/releases/tag/v6.{60 + i}.0",
+         "notes": ("### New: thing %d\n- a\n" % i) + ("y" * (6000 if i == 0 else 10))} for i in range(7)]
+U.state["last"] = {"checked": 1764240000, "apt": {"candidate": "6.59.0"}, "releases": {"list": sorted(many, key=lambda r: U.vkey(r["version"]), reverse=True)}}
+r = pa.get("/api/mobile/v1/release-notes"); dd = r.json()["data"]
+check(r.status_code == 200 and dd["current"] == "6.59.0" and [x["version"] for x in dd["newer"]] == ["6.66.0", "6.65.0", "6.64.0", "6.63.0", "6.62.0"], f"newest 5: {[x['version'] for x in dd.get('newer', [])]}")
+check(all(set(x) == {"version", "published", "url", "notes", "source"} and x["source"] == "github" for x in dd["newer"]), "the fields, one by one")
+check(dd["this"]["title"] == "Release notes on Software updates" and dd["this"]["date"] == "2026-11-27", f"this version's notes: {dd['this']}")
+U.state["last"] = {"checked": 1764240000, "apt": {"candidate": "6.61.0"}, "releases": {"list": [many[0]]}}
+dd = pa.get("/api/mobile/v1/release-notes").json()["data"]
+check(len(dd["newer"][1]["notes"]) < 4100 and dd["newer"][1]["notes"].endswith("(The rest is on the release page.)"), "long notes are cut at 4000 for the phone")
+check(dd["newer"][0] == {"version": "6.61.0", "published": "", "url": "https://github.com/kofas3690/AdminPanel/releases/tag/v6.61.0", "notes": "", "source": "apt"}, f"an apt-only version: {dd['newer'][0]}")
+save("release_notes_660", pa.get("/api/mobile/v1/release-notes"))
+check(pv.get("/api/mobile/v1/release-notes").status_code == 200 and pro.get("/api/mobile/v1/release-notes").status_code == 200, "a viewer's and a read-only phone may read them")
+U.NOTES = ("/nonexistent/x",)
+check(pa.get("/api/mobile/v1/release-notes").json()["data"]["this"] is None, "no notes file: this is null")
+U.NOTES = ("/nonexistent/RELEASE_NOTES.md", nf)
+check(pa.get("/api/mobile/v1/capabilities").json()["data"]["features"].get("release_notes") is True, "features.release_notes")
+check(pa.post("/api/mobile/v1/release-notes").status_code in (404, 405), "looking only")
+
 # ---- the page and the package
 js = open("static/page/selfupdate.js").read()
 check("/api/selfupdate/releases" in js and "innerHTML" not in js and "textContent" in js, "the page shows them as text")

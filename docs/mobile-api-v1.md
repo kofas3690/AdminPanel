@@ -386,3 +386,14 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `tty` is the terminal the person typed in, such as `pts/2` (empty when none). `user` is who it runs as, `started_by` who owns that terminal. `seconds` is how long it has run, or null. `locks` names the apt locks it holds: `dpkg frontend`, `dpkg`, `package lists`, `downloads`. `hint` is one plain sentence on what to do.
 - Looking only: it reads `/proc`. The phone can stop nothing, and nothing here deletes a lock file.
 - Since 6.58.0 the panel records one `warning` event `apt_held` when a program has held apt for 30 minutes while it needs a person (`stopped`, `waiting`, or `busy` holding a lock), naming the program, terminal and what to do, and one `ok` event `apt_free` when it has ended. `panel`, `automatic`, `installing` and `downloading` never make an event: they end by themselves.
+
+## 31. Release notes (since 6.60.0, `features.release_notes`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /release-notes` | anyone who may view | `{current, checked, github_off, github_error, newer: [{version, published, url, notes, source}], this: {title, date, notes} or null}` |
+
+- `newer`: the versions newer than `current`, newest first, at most 5. They come from GitHub's list of releases, read with each update check while GitHub is switched on (section 27), and from apt's candidate. `source` is `github` or `apt`; an apt-only version has empty `notes` and a link to its release page. `published` is a date like `2026-11-27`, or empty.
+- `this`: this server's own version's notes, from the `RELEASE_NOTES.md` the package installs, or null.
+- `notes` is plain text (often Markdown as written), at most 4000 characters, without control characters other than newlines and tabs. Show it as text, never as HTML.
+- Looking only: the phone cannot start a check.

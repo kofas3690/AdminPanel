@@ -262,9 +262,8 @@ def settings(body: Settings, request: Request, user: str = Depends(current_user)
     return summary()
 
 
-@router.get("/releases")
-def releases(user: str = Depends(current_user)):
-    """What is new since this server's version (GitHub, from the last check), and this version's own notes."""
+def release_view():
+    """What is new since this server's version (GitHub, from the last check, and apt), and this version's own notes."""
     res = state.get("last") or {}
     current = own_version()
     cur = vkey(current)
@@ -276,6 +275,25 @@ def releases(user: str = Depends(current_user)):
     newer.sort(key=lambda r: vkey(r["version"]), reverse=True)
     return {"current": current, "this": local_notes(current), "newer": newer, "checked": res.get("checked"),
             "github_off": not enabled(), "github_error": rel.get("error", "") if rel else "", "page": PAGE}
+
+
+@router.get("/releases")
+def releases(user: str = Depends(current_user)):
+    return release_view()
+
+
+@v1.get("/release-notes")
+def phone_releases(request: Request, user: str = Depends(current_user)):
+    """The same for the phone (6.60.0, contract section 31): at most 5 newer versions, each note up to 4000 characters."""
+    require(request, user, "view")
+    v = release_view()
+    cut = lambda t: t if len(t) <= 4000 else t[:4000].rstrip() + "\n\n(The rest is on the release page.)"
+    this = v["this"] or {}
+    return reply(request, {
+        "current": v["current"], "checked": v["checked"], "github_off": v["github_off"], "github_error": v["github_error"],
+        "newer": [{"version": r["version"], "published": r.get("published", ""), "url": r.get("url", ""), "notes": cut(r.get("notes", "")),
+                   "source": r.get("source", "github")} for r in v["newer"][:5]],
+        "this": {"title": this.get("title", ""), "date": this.get("date", ""), "notes": cut(this.get("notes", ""))} if this else None})
 
 
 @v1.get("/panel-update")
