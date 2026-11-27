@@ -51,7 +51,14 @@
     d.appendChild(s);
     const body = document.createElement("div");
     body.className = "reltext";
-    body.textContent = text || "No notes here for this version yet.";
+    // 6.60.1: headings, lists, tables and code shown as such, through mdlite (built from data, never from HTML)
+    if (text && window.mdlite) {
+      body.classList.add("md");
+      try { body.appendChild(window.mdlite.render(window.mdlite.parse(text))); }
+      catch (e) { body.classList.remove("md"); body.replaceChildren(); body.textContent = text; }
+    } else {
+      body.textContent = text || "No notes here for this version yet.";
+    }
     d.appendChild(body);
     if (url) {
       const a = document.createElement("a");
