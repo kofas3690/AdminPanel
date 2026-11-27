@@ -143,7 +143,9 @@ fi
 
 printf '\n%s passed, %s warnings, %s failed\n' "$pass" "$warns" "$fails"
 if [ "$fails" -gt 0 ]; then echo "NOT ready to release. Fix the FAIL lines above."; exit 1; fi
-echo "Ready to release. When you are:"
+echo "Ready to release. All at once (asks once, then tags, pushes, releases and publishes; run it again after a failure):"
+echo "  tools/release.sh"
+echo "Or step by step:"
 echo "  git tag -a v$V -m 'AdminPanel v$V' && git push origin main v$V"
 echo "  gh release create v$V dist/adminpanel_${V}_all.deb --title 'AdminPanel v$V' --notes-file docs/release-v$V.md --verify-tag --latest"
 if [ -d "${APT_REPO:-$HOME/apt}/.git" ]; then
