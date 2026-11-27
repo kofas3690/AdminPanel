@@ -175,6 +175,12 @@ r = subprocess.run(["bash", str(TOOL), "--repo", str(fresh), str(d3)], env=e3, c
 check(r.returncode != 0 and list(fresh.iterdir()) == [], f"a first publish that fails leaves an empty folder: {[x.name for x in fresh.iterdir()]}")
 rc, out = push(d3)
 check(rc == 0 and "Pushed: AdminPanel 7.1.2" in out and "Checking that the key can sign" in out, f"then it publishes normally: {out[-300:]}")
+# a path relative to where it is run, as in the release steps (dist/...): 6.57.1 lost it after changing folder
+d4 = deb("p4", "7.1.4")
+e = {**env, "APT_URL": f"file://{repo2}", "APT_WAIT": "5"}
+r = subprocess.run(["bash", str(TOOL), "--repo", str(repo2), "--push", d4.name], cwd=str(d4.parent), env=e, capture_output=True, text=True, timeout=120)
+check(r.returncode == 0 and "Pushed: AdminPanel 7.1.4" in r.stdout and (repo2 / "pool/main/a/adminpanel/adminpanel_7.1.4_all.deb").exists(),
+      f"a relative path works: {(r.stdout + r.stderr)[-300:]}")
 src = TOOL.read_text()
 check(src.index("Checking that the key can sign") < src.index('install -Dm644 "$src"'), "the key is tried before anything is copied")
 rel = (ROOT / "tools/release-check.sh").read_text()

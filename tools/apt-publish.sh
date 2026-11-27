@@ -153,6 +153,7 @@ ADDED=()
 NEW=()          # "source|name" of the packages to copy
 for deb in "${DEBS[@]}"; do
     [ -f "$deb" ] || die "$deb does not exist"
+    deb="$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb")"    # a full path: the copy happens later, inside the APT repository (6.57.2)
     pkg="$(dpkg-deb -f "$deb" Package 2>/dev/null)" || die "$deb is not a Debian package"
     ver="$(dpkg-deb -f "$deb" Version)"; arch="$(dpkg-deb -f "$deb" Architecture)"
     [ "$pkg" = adminpanel ] || die "$deb is the package \"$pkg\". Only AdminPanel is published here."

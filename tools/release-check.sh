@@ -83,11 +83,12 @@ if have node; then
     for f in static/*.js static/page/*.js; do [ -f "$f" ] || continue; node --check "$f" 2>/tmp/ap-js.txt || { bad "JavaScript error in $f: $(head -1 /tmp/ap-js.txt)"; badjs=1; }; done
     [ "$badjs" = 0 ] && ok "every JavaScript file parses"
 else wn "node is not installed, so the page scripts were not checked"; fi
-if have visudo; then
+VISUDO="$(command -v visudo || true)"; [ -z "$VISUDO" ] && [ -x /usr/sbin/visudo ] && VISUDO=/usr/sbin/visudo
+if [ -n "$VISUDO" ]; then      # /usr/sbin is not on a normal user's PATH on Debian (6.57.2)
     bads=0
     for f in packaging/files/usr/share/adminpanel/sudoers/*; do
         [ -f "$f" ] || continue
-        r="$(visudo -cf "$f" 2>&1)"
+        r="$("$VISUDO" -cf "$f" 2>&1)"
         echo "$r" | grep -q "parsed OK" || { bad "sudoers file $f: $r"; bads=1; }
     done
     [ "$bads" = 0 ] && ok "every sudoers file parses"

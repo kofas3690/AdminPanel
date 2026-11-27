@@ -63,10 +63,31 @@ for h in "${HELPERS[@]}"; do
         python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$p" || die "$p has a syntax error"
     fi
 done
-for f in "$FILES"/usr/share/adminpanel/sudoers/*; do
-    visudo -cf "$f" >/dev/null 2>&1 || sudo visudo -cf "$f" >/dev/null 2>&1 || die "invalid sudo rule: $f"
-done
-echo "sudo rules OK"
+# The sudo rules are checked with visudo, which any user may run on a file (6.57.2). It lives in /usr/sbin, which is not
+# on a normal user's PATH on Debian, so look there too. Never ask for a password: the build must not stop and wait
+# for one (it used to fall back to `sudo visudo`, which waited silently for a password). sudo is used only with -n,
+# when it needs no password; otherwise the check is left to tools/release-check.sh with a note.
+VISUDO="$(command -v visudo || true)"
+[ -z "$VISUDO" ] && [ -x /usr/sbin/visudo ] && VISUDO=/usr/sbin/visudo
+if [ -z "$VISUDO" ]; then
+    echo "NOTE: visudo is not installed here (it comes with sudo), so the sudo rules were not checked"
+else
+    unchecked=0
+    for f in "$FILES"/usr/share/adminpanel/sudoers/*; do
+        [ -f "$f" ] || continue
+        r="$("$VISUDO" -cf "$f" 2>&1)" && continue
+        if echo "$r" | grep -qiE "syntax error|parse error|near line"; then die "invalid sudo rule: $f
+$r"; fi
+        # visudo could not run as this user (not a mistake in the file): use sudo only if it needs no password
+        if sudo -n true >/dev/null 2>&1 </dev/null; then
+            sudo -n "$VISUDO" -cf "$f" >/dev/null 2>&1 </dev/null || die "invalid sudo rule: $f"
+        else
+            echo "NOTE: could not check $(basename "$f") as $(id -un) ($r); tools/release-check.sh checks it"
+            unchecked=1
+        fi
+    done
+    if [ "$unchecked" = 0 ]; then echo "sudo rules OK"; fi
+fi
 
 say "Staging the package"
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
