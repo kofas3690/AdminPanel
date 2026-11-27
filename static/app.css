@@ -289,3 +289,7 @@ body.login { visibility: visible; animation: none; display: grid; place-items: c
 .tsrow .tsuse span { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); }
 .tsadd { display: flex; gap: 6px; flex-wrap: wrap; }
 .tsadd input { flex: 1; min-width: 10em; }
+/* 6.56.0 Software updates: another program is using apt */
+.busybox { border-left: 4px solid var(--warn); padding: .3em .9em; margin: .6em 0; overflow-wrap: anywhere; }
+.busybox > p:first-child { color: var(--warn); font-weight: 600; }
+.busybox code { white-space: pre-wrap; word-break: break-all; }

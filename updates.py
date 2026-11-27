@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from auth import current_user
 from audit import audit
+import aptbusy
 
 router = APIRouter(prefix="/api/updates")
 
@@ -72,6 +73,12 @@ def read_log():
     if size > MAX_BYTES:
         lines.append("[output truncated]")
     return lines
+
+
+@router.get("/busy")
+def busy(user: str = Depends(current_user)):
+    """Which other programs are using apt (6.56.0): see aptbusy.py. Only reads /proc."""
+    return {"busy": aptbusy.scan(), "checked": int(time.time())}
 
 
 @router.post("/run/{kind}")

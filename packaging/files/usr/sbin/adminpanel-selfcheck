@@ -173,6 +173,16 @@ else
     note "no logo of this distribution was found for the sign-in page (optional; the panel's own mark is shown). Put <id>.svg or <id>.png in /etc/adminpanel/logos to add one"
 fi
 
+# Another program using apt (6.56.0): which one, in which terminal, and what to do. Only reads /proc.
+if [ -f /opt/adminpanel/aptbusy.py ]; then
+    aptlines=$(python3 -I /opt/adminpanel/aptbusy.py 2>/dev/null)
+    if [ -n "$aptlines" ]; then
+        while IFS= read -r l; do note "apt is busy: $l"; done <<EOT
+$aptlines
+EOT
+        note "never delete apt's lock files to get past a busy apt: it can break the package database"
+    else ok "no other program is using apt"; fi
+fi
 echo
 echo "$fails failed, $warns warnings"
 [ "$fails" -eq 0 ]

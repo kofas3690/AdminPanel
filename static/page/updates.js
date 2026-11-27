@@ -79,11 +79,63 @@ async function poll() {
   } else if (wasRunning) {
     wasRunning = false;
     loadOverview();
+    if (d.status === "failed" && d.lines.concat(box.textContent.split("\n").slice(-40)).some(l => LOCK_RE.test(l))) loadBusy();
   }
+}
+
+// 6.56.0: when another program holds apt's lock, say which one, where, and what to do
+const LOCK_RE = /Could not get lock|Unable to acquire the dpkg|Unable to lock|is another process using it/i;
+let busyTimer = null;
+
+function busyAge(s) {
+  if (s === null || s === undefined) return "";
+  if (s < 120) return ` for ${s} s`;
+  if (s < 7200) return ` for ${Math.floor(s / 60)} min`;
+  return ` for ${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+async function loadBusy() {
+  clearTimeout(busyTimer);
+  let d;
+  try { d = await (await api("/api/updates/busy")).json(); } catch (e) { return; }
+  const list = (d.busy || []).filter(x => x.kind !== "panel");
+  const el = document.getElementById("busy");
+  el.replaceChildren();
+  el.hidden = list.length === 0;
+  if (!list.length) return;
+  const h = document.createElement("p");
+  h.textContent = list.length === 1 ? "Another program is using apt, so updates here have to wait for it:"
+                                    : "Other programs are using apt, so updates here have to wait for them:";
+  el.appendChild(h);
+  const ul = document.createElement("ul");
+  for (const x of list) {
+    const li = document.createElement("li");
+    const b = document.createElement("b");
+    b.textContent = x.program + (x.tty ? ` in terminal ${x.tty}` : "");
+    const by = x.started_by && x.started_by !== x.user ? `, started by ${x.started_by}` : "";
+    const L = x.locks || [];
+    const lock = L.length === 1 ? `, holds the ${L[0]} lock`
+               : L.length > 1 ? `, holds the ${L.slice(0, -1).join(", ")} and ${L[L.length - 1]} locks` : "";
+    const info = document.createElement("span");
+    info.textContent = ` (process ${x.pid}, as ${x.user}${by}${busyAge(x.seconds)}${lock})`;
+    const cmd = document.createElement("code");
+    cmd.textContent = x.command;
+    const hint = document.createElement("div");
+    hint.textContent = x.hint;
+    li.append(b, info, document.createElement("br"), cmd, hint);
+    ul.appendChild(li);
+  }
+  el.appendChild(ul);
+  const foot = document.createElement("p");
+  foot.className = "muted";
+  foot.textContent = "Never delete the lock files to get past this: that can break the package database. This list refreshes by itself.";
+  el.appendChild(foot);
+  busyTimer = setTimeout(loadBusy, 5000);
 }
 
 loadOverview();
 poll();
+loadBusy();
 
 document.getElementById("upd").addEventListener("click", () => startJob("update"));
 document.getElementById("upg").addEventListener("click", () => startJob("upgrade"));
