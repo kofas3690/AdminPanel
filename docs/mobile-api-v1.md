@@ -375,3 +375,13 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `temp` is in °C, `hours` is power-on hours, `cycles` power cycles, `wear` the NVMe percentage used; each is a number or null. `size` is in bytes (0 when unknown). Serial numbers are never sent.
 - Looking only: the phone cannot start a reading (it takes minutes and runs a root helper).
 - A `disk_health` alert's `deep_link.screen` is `disks` since 6.55.0.
+
+## 30. Who is holding apt (since 6.57.0, `features.apt_busy`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /apt-busy` | anyone who may view | `{free, busy: [{pid, program, command, user, started_by, tty, seconds, locks, kind, stopped, hint}]}`: the programs using apt right now, oldest first, at most 16. `free` is true when nothing but the panel's own job is using it |
+
+- `kind` is `panel` (the panel's own update job), `automatic` (automatic updates), `stopped` (paused with Ctrl+Z; it keeps the lock), `installing` (dpkg is running; do not stop it), `downloading`, `waiting` (most likely waiting for an answer in its terminal), `busy`, or `hidden` (holds a lock, but this server hides the program; only `pid` and `locks` are known).
+- `tty` is the terminal the person typed in, such as `pts/2` (empty when none). `user` is who it runs as, `started_by` who owns that terminal. `seconds` is how long it has run, or null. `locks` names the apt locks it holds: `dpkg frontend`, `dpkg`, `package lists`, `downloads`. `hint` is one plain sentence on what to do.
+- Looking only: it reads `/proc`. The phone can stop nothing, and nothing here deletes a lock file.
