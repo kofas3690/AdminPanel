@@ -128,6 +128,7 @@ def sweep(force=False):
         _sweep_maintenance()
         _sweep_alerts()
         _sweep_reboot()
+        _sweep_apt()
         if force or now - _last["updates"] >= UPDATES_EVERY:
             _last["updates"] = now
             _sweep_updates()
@@ -206,6 +207,52 @@ def _sweep_alerts():
     state["active"] = {k: {"title": a["title"], "type": classify(a)[0], "name": classify(a)[2],
                            **({"label": a["title"][len("Server "):-len(" lost its VPN link")]} if a.get("id", "").startswith("vpn-server:") else {})}
                        for k, a in cur.items()}
+
+
+APT_HELD_AFTER = 1800          # 6.58.0: tell phones when apt has been held this long by someone who must act
+APT_TITLES = {"stopped": "{prog} is paused and holding apt ({age})", "waiting": "{prog} is waiting for an answer and holding apt ({age})",
+              "busy": "{prog} has held apt's lock for {age}"}
+
+
+def _apt_age(s):
+    return f"{s // 60} min" if s < 7200 else f"{s // 3600} h {s % 3600 // 60} min"
+
+
+def _sweep_apt():
+    """One warning when a program has held apt for 30 minutes while it needs a person (paused with Ctrl+Z, waiting for an
+    answer, or another program holding a lock), and one ok event when apt is free of it again. Automatic updates, the
+    panel's own job, and a program that is installing or downloading are left alone: they end by themselves."""
+    try:
+        import aptbusy
+        rows = aptbusy.scan()
+    except Exception:
+        return
+    told = state.get("apt_held") or {}
+    if not isinstance(told, dict):
+        told = {}
+    now = {}
+    for x in rows:
+        key = f"{x.get('pid')}:{x.get('program')}:{x.get('command', '')[:60]}"
+        if key in told:                   # already told; it may have moved on (answered, now installing): free only when gone
+            now[key] = told[key]
+            continue
+        k, sec = x.get("kind"), x.get("seconds")
+        if k not in APT_TITLES or (k == "busy" and not x.get("locks")):
+            continue
+        if not isinstance(sec, int) or sec < APT_HELD_AFTER:
+            continue
+        where = f" in terminal {x['tty']}" if x.get("tty") else ""
+        who = f", started by {x['started_by']}" if x.get("started_by") and x.get("started_by") != x.get("user") else ""
+        title = APT_TITLES[k].format(prog=x.get("program") or "A program", age=_apt_age(sec))
+        detail = f"{x.get('program')}{where} (process {x.get('pid')}{who}): {x.get('command', '')[:120]}. {x.get('hint', '')} Updates wait until it is done."
+        emit("apt_held", "warning", title, detail, "host", None, "updates", None)
+        now[key] = {"program": x.get("program"), "tty": x.get("tty", "")}
+    for key, v in told.items():
+        if key not in now:
+            where = f" in terminal {v.get('tty')}" if isinstance(v, dict) and v.get("tty") else ""
+            prog = v.get("program") if isinstance(v, dict) else "apt"
+            emit("apt_free", "ok", "apt is free again", f"{prog}{where} has ended. Updates can run.", "host", None, "updates", None)
+    state["apt_held"] = now
 
 
 def _sweep_reboot():
