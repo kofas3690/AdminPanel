@@ -293,3 +293,9 @@ body.login { visibility: visible; animation: none; display: grid; place-items: c
 .busybox { border-left: 4px solid var(--warn); padding: .3em .9em; margin: .6em 0; overflow-wrap: anywhere; }
 .busybox > p:first-child { color: var(--warn); font-weight: 600; }
 .busybox code { white-space: pre-wrap; word-break: break-all; }
+/* 6.59.0 Software updates: release notes, as plain text */
+.relbox { margin: .4em 0 .8em; }
+.relbox > summary { cursor: pointer; font-weight: 600; }
+.relnote { margin: .5em 0 .5em .6em; }
+.relnote > summary { cursor: pointer; }
+.reltext { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92em; max-height: 28em; overflow: auto; padding: .4em .6em; margin: .3em 0; border-left: 3px solid var(--line, #8884); }

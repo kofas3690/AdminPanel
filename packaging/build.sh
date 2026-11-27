@@ -133,6 +133,7 @@ else echo "NOTE: no packaging/live/requirements.lock. The newest compatible pack
 find "$PKG/usr/share/adminpanel" -type d -exec chmod 755 {} +
 find "$PKG/usr/share/adminpanel" -type f -exec chmod 644 {} +
 install -m 644 "$FILES/usr/share/doc/adminpanel/README.md" "$PKG/usr/share/doc/adminpanel/README.md"
+install -m 644 "$ROOT/RELEASE_NOTES.md" "$PKG/usr/share/adminpanel/RELEASE_NOTES.md"      # Software updates shows this version's notes (6.59.0); not under /usr/share/doc, which minimal images leave out
 install -D -m 644 "$FILES/etc/logrotate.d/adminpanel" "$PKG/etc/logrotate.d/adminpanel"
 install -D -m 755 "$FILES/etc/update-motd.d/90-adminpanel" "$PKG/etc/update-motd.d/90-adminpanel"
 

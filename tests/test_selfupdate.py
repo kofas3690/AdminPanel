@@ -70,7 +70,7 @@ class Resp:
 class Opener:
     def __init__(s, handlers): GH["redir"] = U._NoRedirect in handlers
     def open(s, req, timeout):
-        GH["calls"] += 1; GH["url"] = req.full_url
+        GH["calls"] += 1; GH["url"] = req.full_url; GH.setdefault("urls", set()).add(req.full_url)
         if GH["status"] == "down": raise OSError("no route")
         if GH["status"] != 200: raise U.urllib.error.HTTPError(req.full_url, GH["status"], "x", {}, None)
         return Resp(GH["body"] if isinstance(GH["body"], bytes) else J.dumps(GH["body"]).encode())
@@ -81,7 +81,8 @@ S = "/api/selfupdate"
 # nothing newer
 r = boss.post(S + "/check"); d = r.json()
 check(r.status_code == 200 and d["newer"] is False and d["current"] == "6.50.0" and d["github_version"] == "6.50.0", f"up to date: {d}")
-check(GH["url"] == "https://api.github.com/repos/kofas3690/AdminPanel/releases/latest" and GH["redir"], "the one fixed address, no redirects")
+check(GH["urls"] == {"https://api.github.com/repos/kofas3690/AdminPanel/releases/latest", "https://api.github.com/repos/kofas3690/AdminPanel/releases?per_page=10"} and GH["redir"],
+      f"only the two fixed addresses (6.59.0: the list of releases too), no redirects: {GH.get('urls')}")
 check(not EV.q("SELECT 1 FROM events WHERE type='panel_update'"), "no alert when up to date")
 
 # GitHub has a newer one, apt does not know it (no repository): download command

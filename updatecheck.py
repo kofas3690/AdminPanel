@@ -13,8 +13,13 @@ Two places are asked:
     releases page. An administrator can switch this part off (Software updates page); apt is still read.
 
 Every 12 hours, and when an administrator presses Check now (at most every 30 seconds). When a newer version is
-found for the first time, one info alert is recorded (type panel_update), so phones see it in Alerts too."""
-import json, re, ssl, subprocess, threading, time, urllib.error, urllib.request
+found for the first time, one info alert is recorded (type panel_update), so phones see it in Alerts too.
+
+Release notes (6.59.0): GET /api/selfupdate/releases. With GitHub switched on, each check also reads the newest 10
+releases (one more fixed address, .../releases?per_page=10; no drafts or pre-releases, each text capped), so the
+Software updates page can show what is new since this server's version before anyone updates. This server's own
+version's notes come from the RELEASE_NOTES.md the package installs. All of it is shown as plain text, never as HTML."""
+import json, os, re, ssl, subprocess, threading, time, urllib.error, urllib.request
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 import store
@@ -26,6 +31,10 @@ from mobileapi import router as v1, reply, require
 router = APIRouter(prefix="/api/selfupdate")
 REPO = "kofas3690/AdminPanel"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
+LIST = f"https://api.github.com/repos/{REPO}/releases?per_page=10"
+NOTES = ("/usr/share/adminpanel/RELEASE_NOTES.md", os.path.join(os.path.dirname(os.path.abspath(__file__)), "RELEASE_NOTES.md"))
+NOTE_MAX = 8000                  # characters of one release's notes
+LIST_MAX = 1024 * 1024
 PAGE = f"https://github.com/{REPO}/releases"
 EVERY = 12 * 3600
 FIRST = 120                      # the first check, a little after start-up
@@ -66,6 +75,82 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _get(url, cap):
+    """The body of a fixed GitHub address (no redirects, capped), or {"error"}."""
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "AdminPanel-update-check",
+                                               "X-GitHub-Api-Version": "2022-11-28"})
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    try:
+        with opener.open(req, timeout=15) as r:              # nosec B310: a fixed https address
+            body = r.read(cap + 1)
+    except urllib.error.HTTPError as e:
+        return {"error": f"GitHub answered {e.code}"}
+    except (OSError, ValueError, ssl.SSLError):
+        return {"error": "Could not reach GitHub (no internet from this server, or blocked)"}
+    if len(body) > cap:
+        return {"error": "GitHub's answer was too large"}
+    return {"body": body}
+
+
+def _clean_text(t, n=NOTE_MAX):
+    """Plain text only: no control characters except newlines and tabs, at most n characters."""
+    if not isinstance(t, str):
+        return ""
+    t = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", t.replace("\r\n", "\n"))
+    return t if len(t) <= n else t[:n].rstrip() + "\n\n(The rest is on the release page.)"
+
+
+def parse_releases(body):
+    """GitHub's list of releases -> [{"version", "published", "url", "notes"}], newest version first."""
+    try:
+        d = json.loads(body)
+    except (ValueError, TypeError):
+        return []
+    out, seen = [], set()
+    for x in d if isinstance(d, list) else []:
+        if not isinstance(x, dict) or x.get("draft") or x.get("prerelease"):
+            continue
+        tag = x.get("tag_name")
+        if not isinstance(tag, str) or not vkey(tag):
+            continue
+        ver = VER_RE.match(tag).group(1)
+        if ver in seen:
+            continue
+        seen.add(ver)
+        url = x.get("html_url")
+        if not (isinstance(url, str) and url.startswith(PAGE + "/") and len(url) < 200 and re.fullmatch(r"[\w./:-]+", url)):
+            url = f"{PAGE}/tag/v{ver}"
+        pub = x.get("published_at")
+        out.append({"version": ver, "published": pub[:10] if isinstance(pub, str) and re.match(r"\d{4}-\d\d-\d\d", pub) else "",
+                    "url": url, "notes": _clean_text(x.get("body"))})
+    return sorted(out, key=lambda r: vkey(r["version"]), reverse=True)[:10]
+
+
+def github_releases():
+    r = _get(LIST, LIST_MAX)
+    return {"error": r["error"]} if "error" in r else {"list": parse_releases(r["body"])}
+
+
+def local_notes(version):
+    """This version's section of the installed RELEASE_NOTES.md: {"title", "date", "notes"}, or {}."""
+    for path in NOTES:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read(4 * 1024 * 1024)
+        except OSError:
+            continue
+        m = re.search(r"^## v" + re.escape(version) + r"(?::\s*(.*?))?\s*$", text, re.M)
+        if not m:
+            return {}
+        rest = text[m.end():]
+        end = re.search(r"^(## v\d|---\s*$)", rest, re.M)
+        head = (m.group(1) or "").strip()
+        date = re.search(r"\((\d{4}-\d\d-\d\d)\)$", head)
+        return {"title": head[:date.start()].strip() if date else head, "date": date.group(1) if date else "",
+                "notes": _clean_text((rest[:end.start()] if end else rest).strip())}
+    return {}
+
+
 def github_latest():
     """{"version", "url", "published"} or {"error"}."""
     req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "AdminPanel-update-check",
@@ -100,6 +185,8 @@ def check():
         current = own_version()
         res = {"checked": int(time.time()), "current": current, "apt": apt_info(),
                "github": github_latest() if enabled() else {"off": True}}
+        if enabled():
+            res["releases"] = github_releases()
         state["last"] = res
     view = summary(res)
     if view["newer"] and state.get("announced") != view["latest"]:
@@ -173,6 +260,22 @@ def settings(body: Settings, request: Request, user: str = Depends(current_user)
     state["enabled"] = bool(body.enabled)
     audit(user, request.client.host, "selfupdate_settings", github=bool(body.enabled))
     return summary()
+
+
+@router.get("/releases")
+def releases(user: str = Depends(current_user)):
+    """What is new since this server's version (GitHub, from the last check), and this version's own notes."""
+    res = state.get("last") or {}
+    current = own_version()
+    cur = vkey(current)
+    rel = res.get("releases") or {}
+    newer = [r for r in (rel.get("list") or []) if isinstance(r, dict) and cur and vkey(r.get("version")) and vkey(r["version"]) > cur]
+    cand = (res.get("apt") or {}).get("candidate", "")
+    if cand and cur and vkey(cand) and vkey(cand) > cur and not any(r["version"] == cand for r in newer):
+        newer.insert(0, {"version": cand, "published": "", "url": f"{PAGE}/tag/v{cand}", "notes": "", "source": "apt"})
+    newer.sort(key=lambda r: vkey(r["version"]), reverse=True)
+    return {"current": current, "this": local_notes(current), "newer": newer, "checked": res.get("checked"),
+            "github_off": not enabled(), "github_error": rel.get("error", "") if rel else "", "page": PAGE}
 
 
 @v1.get("/panel-update")
