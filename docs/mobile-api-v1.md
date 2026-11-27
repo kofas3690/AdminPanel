@@ -364,3 +364,14 @@ Looking only: the phone cannot start a check or an update. When a newer version 
 | `GET /snippets` | `capabilities.snippets`: an administrator on a full phone | `{snippets: [{id, name, cmd}], max}`: the Terminal snippets of the panel user this phone was paired as, in the order they were saved |
 
 Look and copy only. Snippets are made, changed and deleted on the web panel's Terminal page; the phone has no Terminal, so nothing runs from it. A snippet is one line of up to 1000 characters; treat it as text, never as a link.
+
+## 29. Disk health (since 6.55.0, `features.disk_health`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /disks` | anyone who may view | `{checked, installed, disks: [{device, model, kind, size, status, reasons, temp, hours, cycles, wear}], counts}`: the panel's last SMART reading (hourly, the same as Storage > Health). `checked` is when it was read (Unix time), or null when there is no reading yet; `installed` is whether smartctl is there |
+
+- `kind` is `nvme`, `ssd`, `hdd` or `disk`; `status` is `ok`, `warning`, `failing`, `asleep` (in standby, not woken) or `unavailable` (no SMART, usual for virtual disks). `reasons` are plain sentences, at most 6.
+- `temp` is in °C, `hours` is power-on hours, `cycles` power cycles, `wear` the NVMe percentage used; each is a number or null. `size` is in bytes (0 when unknown). Serial numbers are never sent.
+- Looking only: the phone cannot start a reading (it takes minutes and runs a root helper).
+- A `disk_health` alert's `deep_link.screen` is `disks` since 6.55.0.

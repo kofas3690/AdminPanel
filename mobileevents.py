@@ -92,7 +92,7 @@ def classify(a):
     if kind == "memory":
         return "memory_high", "host", None, "performance", {"metric": "memory"}
     if kind == "disk-health":
-        return "disk_health", "host", aid.split(":", 1)[-1], None, None
+        return "disk_health", "host", aid.split(":", 1)[-1], "disks", None      # 6.55.0: opens the phone's Disk health screen
     if kind == "certificate":
         return "certificate_expiring", "host", None, None, None
     if kind == "vpn":
