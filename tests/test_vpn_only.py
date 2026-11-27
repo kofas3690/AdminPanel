@@ -190,7 +190,14 @@ check(cmd("vpnonly-off", "extra")[0] != 0 and cmd("vpnonly-undo", "x")[0] != 0, 
 
 # ---- the console way back
 setup_sh = (ROOT / "packaging/files/usr/sbin/adminpanel-setup").read_text()
-check("vpnonly)        step_vpnonly" in setup_sh and "/usr/local/sbin/adminpanel-ufw vpnonly-off" in setup_sh and "sed -n '2,18p'" in setup_sh,
+def help_covers_vpnonly(sh):
+    """The usage text (`sed -n '2,Np'`) reaches down to the vpnonly line (6.61.0 added a line above it)."""
+    import re as _re
+    m = _re.search(r"sed -n '2,(\d+)p'", sh)
+    lines = sh.splitlines()
+    at = next((i + 1 for i, l in enumerate(lines) if l.startswith("#   sudo adminpanel-setup vpnonly")), 0)
+    return bool(m and at and 2 <= at <= int(m.group(1)))
+check("vpnonly)        step_vpnonly" in setup_sh and "/usr/local/sbin/adminpanel-ufw vpnonly-off" in setup_sh and help_covers_vpnonly(setup_sh),
       "sudo adminpanel-setup vpnonly off opens the port again")
 
 print("\n".join(fails) if fails else "vpn only ok")

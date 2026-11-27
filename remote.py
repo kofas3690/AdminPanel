@@ -4,7 +4,7 @@ One short SSH connection per call. The other machine's host key must already be 
 known-hosts file (REMOTE_KNOWN_HOSTS), the same way the local Terminal pins this machine's key, so
 the panel cannot be tricked into talking to an impostor and cannot change the file itself.
 """
-import json, os, re, socket, threading
+import json, os, re, socket, threading, time
 from pathlib import Path
 
 import paramiko
@@ -97,7 +97,7 @@ def call(host_id, op, args=None):
         raise RemoteError(502, "No usable answer from that server")
     if not ans.get("ok"):
         st = ans.get("status")
-        raise RemoteError(st if st in (400, 403, 404, 413, 500) else 502,
+        raise RemoteError(st if st in (400, 403, 404, 409, 413, 500) else 502,
                           str(ans.get("error", "failed"))[:200])
     return ans.get("result")
 
@@ -209,3 +209,104 @@ def api_power(action: str, body: PowerBody, request: Request, user: str = Depend
         audit(user, ip, "remote_power_failed", host=body.host, host_name=name, action=action, error=msg[:200])
         raise HTTPException(e.status if e.status != 404 else 409, msg)
     return {"ok": True, "message": name + (" is rebooting now." if action == "reboot" else " is shutting down now.")}
+
+
+# ------------------------------------------------------------------ updating a listed machine (6.61.0)
+# From the Servers page: refresh the package lists there, then install its updates (both as that machine's own update
+# job, through the bridge), then read its version again. It runs here in the background, so the page can be closed;
+# the page asks GET /api/remote/updates for how it is going. One at a time per machine.
+STEPS = (("update", "Refreshing the package lists"), ("upgrade", "Installing the updates"))
+POLL = 5                        # seconds between looks at the job
+STEP_LIMIT = 60 * 60            # the longest one step may take
+LOST_LIMIT = 24                 # looks in a row without an answer (2 minutes) before giving up
+_jobs = {}                      # host id -> state
+_jobs_lock = threading.Lock()
+
+
+def _set(hid, **kw):
+    with _jobs_lock:
+        _jobs[hid] = {**_jobs.get(hid, {}), **kw, "changed": int(time.time())}
+
+
+def _wait(hid, before):
+    """Follows the job that was just started on that machine until it ends. Returns its last state."""
+    lost, started = 0, time.time()
+    while time.time() - started < STEP_LIMIT:
+        time.sleep(POLL)
+        try:
+            job = call(hid, "updates.job")
+            lost = 0
+        except RemoteError as e:
+            lost += 1
+            if lost >= LOST_LIMIT:
+                raise RemoteError(502, f"Lost contact with that machine for two minutes ({e.message}). Its update may still be running; look at its own Software updates page.")
+            continue
+        if not isinstance(job, dict):
+            continue
+        _set(hid, tail=[str(x)[:300] for x in (job.get("tail") or [])][-15:])
+        if job.get("id") != before and not job.get("running") and job.get("rc") is not None:
+            return job
+    raise RemoteError(504, "The update took more than an hour. Look at that machine's own Software updates page.")
+
+
+def _run_updates(hid, name, user, ip):
+    try:
+        for kind, words in STEPS:
+            _set(hid, step=kind, words=words, tail=[])
+            before = (call(hid, "updates.job") or {}).get("id")
+            call(hid, "updates.start", {"kind": kind})
+            job = _wait(hid, before)
+            if job.get("rc") != 0:
+                raise RemoteError(500, f"{words} failed there (exit status {job.get('rc')}). The last lines it printed are below.")
+        version = ""
+        try:
+            version = str((call(hid, "ping") or {}).get("version", ""))[:40]
+        except RemoteError:
+            pass
+        _set(hid, state="done", step="", words="Done", version=version, finished=int(time.time()))
+        audit(user, ip, "remote_updates_done", host=hid, host_name=name, version=version)
+    except RemoteError as e:
+        msg = e.message
+        if e.status == 404 and "unknown operation" in msg:
+            msg = "That machine has an older AdminPanel (before 6.61.0). Update it once on its own panel, then run 'sudo adminpanel-setup remote-updates on' there."
+        _set(hid, state="failed", error=msg[:300], finished=int(time.time()))
+        audit(user, ip, "remote_updates_failed", host=hid, host_name=name, error=msg[:200])
+    except Exception:
+        _set(hid, state="failed", error="Something went wrong here while following the update.", finished=int(time.time()))
+
+
+class UpdatesBody(BaseModel):
+    host: str
+    confirm: str = ""
+
+
+@router.post("/updates")
+def api_updates(body: UpdatesBody, request: Request, user: str = Depends(current_user)):
+    """Update a listed machine: its package lists, then all its updates (AdminPanel too). Type its name to confirm."""
+    try:
+        get_host(body.host)
+    except RemoteError as e:
+        raise HTTPException(e.status, e.message)
+    name = host_label(body.host)
+    if body.confirm.strip().lower() != name.lower():
+        raise HTTPException(400, f"Type the machine's name ({name}) to confirm")
+    with _jobs_lock:
+        cur = _jobs.get(body.host)
+        if cur and cur.get("state") == "running":
+            raise HTTPException(409, f"{name} is being updated already.")
+        _jobs[body.host] = {"state": "running", "step": "", "words": "Starting", "tail": [], "started": int(time.time()),
+                            "by": user, "changed": int(time.time())}
+    ip = request.client.host
+    audit(user, ip, "remote_updates_started", host=body.host, host_name=name)
+    threading.Thread(target=_run_updates, args=(body.host, name, user, ip), name=f"remote-updates-{body.host}", daemon=True).start()
+    return {"ok": True, "message": f"Updating {name}. This page shows how it is going; you can close it."}
+
+
+@router.get("/updates")
+def api_updates_state(host: str, user: str = Depends(current_user)):
+    try:
+        get_host(host)
+    except RemoteError as e:
+        raise HTTPException(e.status, e.message)
+    with _jobs_lock:
+        return dict(_jobs.get(host) or {"state": "none"})

@@ -77,6 +77,24 @@ next boot and nothing else. `ssh` accepts neither. `services.list` now returns a
 The remote user's sudo rule is a copy made by `remote-enable`, so after upgrading a machine to 1.2.0
 run `sudo adminpanel-setup remote-enable 'KEY'` there once more to refresh it.
 
+## Updating a machine from the Servers page (6.61.0)
+A server on the Servers page that is behind, and that is also on this remote list (the same address), gets an **Update now** button. It refreshes the package lists there, then installs all its updates, AdminPanel included. Both run as that machine's own update job, the same one its Software updates page runs. The central panel follows them in the background, so the page can be closed.
+
+This is **off** on every machine until you switch it on there:
+
+```bash
+sudo adminpanel-setup remote-updates on      # or: off, show
+```
+
+That adds one sudo rule, `/etc/sudoers.d/adminpanel-remote-apt`. It lets `adminpanel-remote` run only `/usr/local/sbin/adminpanel-apt update` and `/usr/local/sbin/adminpanel-apt upgrade`; install and remove are never allowed. `remote-disable` and removing the package delete the rule too.
+
+A machine needs AdminPanel 6.61.0 or later for this, so update each one once on its own panel first.
+
+**Who can do what:**
+- Only administrators can start an update, and they must type the machine's name.
+- Operators can watch it.
+- The audit log records `remote_updates_started`, then `remote_updates_done` or `remote_updates_failed`.
+
 ## Safety rules
 
 - The key in `authorized_keys` carries `command="/usr/bin/python3 /usr/lib/adminpanel-bridge/bridge.py",restrict`. Asking the server for any other command just runs the bridge, and `restrict` turns off shells, port forwarding and agent forwarding for that key.

@@ -37,7 +37,8 @@ function openLink(url) {
 }
 
 /* 6.52.0: the version cell says whether that server is behind the newest AdminPanel known here, and links to its own
-   Software updates page, where it shows the exact command. Nothing is updated from this page. */
+   Software updates page, where it shows the exact command. Since 6.61.0 such a server can also be updated from here
+   when it is on the remote list (see updateParts). */
 function versionCell(ver, behind, url) {
   const td = el("td", "", ver || "");
   if (behind) {
@@ -51,17 +52,85 @@ function versionCell(ver, behind, url) {
   return td;
 }
 
+/* 6.61.0: a server that is also on the remote list (adminpanel-setup add-host) can be updated from here: its package
+   lists are refreshed, then its updates installed (AdminPanel too), as that server's own update job. The work runs on
+   this server in the background; the row shows how it is going. */
+const upd = {};               // remote id -> last known state
+let updTimer = null;
+
+function updateParts(h, td) {
+  const st = upd[h.remote];
+  const running = st && st.state === "running";
+  if (h.behind && !running) {
+    const b = el("button", "", "Update now");
+    b.addEventListener("click", () => startUpdate(h));
+    td.append(document.createTextNode(" "), b);
+  }
+  if (st && st.state && st.state !== "none") {
+    const line = el("div", st.state === "failed" ? "bad" : "muted");
+    if (running) line.textContent = (st.words || "Starting") + "…";
+    else if (st.state === "done") line.textContent = "Updated" + (st.version ? " to " + st.version : "") + ".";
+    else line.textContent = "Update failed: " + (st.error || "");
+    td.append(line);
+    if ((running || st.state === "failed") && st.tail && st.tail.length) {
+      const d = el("details"); d.append(el("summary", "", "Last lines"));
+      const pre = el("pre", "updtail", st.tail.join("\n")); d.append(pre); td.append(d);
+    }
+  } else if (!upd[h.remote]) {
+    fetchUpdate(h.remote);
+  }
+}
+
+async function fetchUpdate(rid) {
+  try {
+    const r = await api("/api/remote/updates?host=" + encodeURIComponent(rid));
+    if (!r.ok) return;
+    const st = await r.json();
+    const was = upd[rid] && upd[rid].state;
+    upd[rid] = st;
+    if (st.state !== "none" && (was !== st.state || st.state === "running")) renderLast();
+    if (st.state === "running") pollSoon();
+    if (was === "running" && st.state === "done") setTimeout(load, 3000);   // its version, after the panel there restarts
+  } catch (e) {}
+}
+
+function pollSoon() {
+  if (updTimer) return;
+  updTimer = setTimeout(() => {
+    updTimer = null;
+    for (const [rid, st] of Object.entries(upd)) if (st && st.state === "running") fetchUpdate(rid);
+  }, 5000);
+}
+
+async function startUpdate(h) {
+  const typed = prompt("Update " + h.name + " now?\n\nIt refreshes the package lists there, then installs all its updates, " +
+    "AdminPanel too. The panel there restarts during it. Its users may notice services restarting.\n\nType its name (" + h.name + ") to confirm.");
+  if (typed === null) return;
+  const r = await post("/api/remote/updates", { host: h.remote, confirm: typed });
+  if (!r.ok) { say(await errText(r), true); return; }
+  say((await r.json()).message || "");
+  upd[h.remote] = { state: "running", words: "Starting" };
+  renderLast();
+  pollSoon();
+}
+
+let lastData = null;
+function renderLast() { if (lastData) render(lastData); }
+
 function summary(data) {
   const s = $("vsum");
   if (!s) return;
   const all = 1 + data.hosts.length;
   if (!data.newest) { s.textContent = ""; return; }
   if (!data.behind) { s.textContent = all > 1 ? `All ${all} servers that answered run AdminPanel ${data.newest}, the newest known here.` : `This server runs AdminPanel ${data.newest}, the newest known here.`; s.className = "muted"; return; }
-  s.textContent = `${data.behind} of ${all} server${all === 1 ? "" : "s"} ${data.behind === 1 ? "runs" : "run"} an older AdminPanel than ${data.newest}. Update each one on its own panel (How to update opens its Software updates page).`;
+  const can = data.hosts.filter((h) => h.behind && h.remote).length;
+  s.textContent = `${data.behind} of ${all} server${all === 1 ? "" : "s"} ${data.behind === 1 ? "runs" : "run"} an older AdminPanel than ${data.newest}. ` +
+    (can ? `Update now updates a server that is also on the remote list; ` : "") + `How to update opens a server's own Software updates page.`;
   s.className = "warn";
 }
 
 function render(data) {
+  lastData = data;
   const rows = $("rows");
   rows.replaceChildren();
   const me = el("tr");
@@ -76,7 +145,9 @@ function render(data) {
     const s = el("td"); s.append(pill(h.status));
     if (h.status === "down" && h.error) s.append(document.createTextNode(" "), el("span", "muted", h.error));
     tr.append(s);
-    tr.append(versionCell(h.version, h.behind, h.url));
+    const vc = versionCell(h.version, h.behind, h.url);
+    if (h.remote) updateParts(h, vc);
+    tr.append(vc);
     const act = el("td", "act");
     if (h.status === "cert_changed") {
       const b = el("button", "", "Trust new certificate");

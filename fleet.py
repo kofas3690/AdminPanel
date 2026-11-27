@@ -183,10 +183,26 @@ def list_hosts(user: str = Depends(current_user)):
     recs = sorted(hosts.items(), key=lambda kv: kv[1]["name"].lower())
     futures = [(hid, rec, _pool.submit(status_of, hid, rec)) for hid, rec in recs]
     out = [row(hid, rec, f.result()) for hid, rec, f in futures]
+    for x in out:
+        x["remote"] = remote_match(x["url"])
     me = {"name": socket.gethostname(), "version": own_version()}
     newest = behind_marks(me, out)
     return {"self": me, "hosts": out, "newest": newest,
             "behind": sum(1 for x in [me, *out] if x.get("behind"))}
+
+
+def remote_match(url):
+    """6.61.0: the id of the machine on the remote list (SSH bridge, `adminpanel-setup add-host`) whose address is this
+    server's host name or address, or "". Only such a server can be updated from this page."""
+    try:
+        host = (urlsplit(url).hostname or "").lower().strip("[]")
+        import remote
+        for hid, rec in remote.hosts.items():
+            if isinstance(rec, dict) and str(rec.get("address", "")).lower().strip("[]") == host and host:
+                return hid
+    except Exception:
+        pass
+    return ""
 
 
 def behind_marks(me, rows):

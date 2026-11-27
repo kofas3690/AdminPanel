@@ -125,6 +125,56 @@ def run_power(action):
     return True
 
 
+# ---- software updates started by a central panel (6.61.0)
+# Only the panel's own root helper, with only "update" or "upgrade". The sudo rule for it is separate and off until
+# `sudo adminpanel-setup remote-updates on` is run on this machine, so a central panel cannot do this by default.
+APT_HELPER = "/usr/local/sbin/adminpanel-apt"
+APT_STATE = "/var/lib/adminpanel"
+APT_UNIT = "adminpanel-apt-job.service"
+UPDATE_KINDS = ("update", "upgrade")
+
+
+def start_updates(kind):
+    """Starts `apt-get update` or `apt-get -y upgrade` as this machine's own update job (the same one its Software
+    updates page runs). Returns as soon as it has started; updates_job() follows it."""
+    if not isinstance(kind, str) or kind not in UPDATE_KINDS:
+        raise ActionError(403, "Not allowed")
+    r = _run(["sudo", "-n", APT_HELPER, kind])
+    if r.returncode == 0:
+        return True
+    err = (r.stderr or "").strip()
+    if r.returncode == 3:
+        raise ActionError(409, "An update job is already running there. Wait until it has finished.")
+    if err.startswith("sudo:") or "password is required" in err:
+        raise ActionError(403, "That machine does not let a central panel run updates. Run 'sudo adminpanel-setup remote-updates on' there to allow it.")
+    raise ActionError(500, err[-200:] or "Could not start the update")
+
+
+def _read(name, cap=200):
+    try:
+        with open(os.path.join(APT_STATE, name), encoding="utf-8", errors="replace") as f:
+            return f.read(cap).strip()
+    except OSError:
+        return ""
+
+
+def updates_job():
+    """The state of this machine's update job: its number, kind, whether it is running, its exit status and the
+    last lines it printed. Reads only files the job writes for everyone (mode 644) and asks systemd, without sudo."""
+    try:
+        size = os.path.getsize(os.path.join(APT_STATE, "apt-job.log"))
+        with open(os.path.join(APT_STATE, "apt-job.log"), "rb") as f:
+            f.seek(max(0, size - 8192))
+            tail = f.read().decode("utf-8", "replace")
+    except OSError:
+        tail = ""
+    lines = ["".join(ch for ch in l if ch == "\t" or ord(ch) >= 32)[:300] for l in tail.splitlines()[-15:]]
+    r = _run([SYSTEMCTL, "is-active", APT_UNIT])
+    rc = _read("apt-job.rc", 10)
+    return {"id": _read("apt-job.id", 40), "kind": _read("apt-job.kind", 100), "running": r.stdout.strip() in ("active", "activating", "deactivating", "reloading"),
+            "rc": int(rc) if rc.lstrip("-").isdigit() else None, "tail": lines, "busy": update_running()}
+
+
 def _meminfo():
     out = {}
     with open("/proc/meminfo") as f:

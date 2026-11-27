@@ -47,6 +47,14 @@ def op_logs_tail(args):
     return actions.service_logs(args.get("name"), args.get("lines", 100))
 
 
+def op_updates_start(args):
+    return actions.start_updates(args.get("kind"))
+
+
+def op_updates_job(args):
+    return actions.updates_job()
+
+
 def op_power_act(args):
     actions.check_power(args.get("action"))
     PENDING.append(args["action"])          # the machine goes down, so the answer must leave first
@@ -60,6 +68,8 @@ OPS = {                                  # operation -> (function, the argument 
     "system.info": (op_system_info, ()),
     "logs.tail": (op_logs_tail, ("name", "lines")),
     "power.act": (op_power_act, ("action",)),
+    "updates.start": (op_updates_start, ("kind",)),      # 6.61.0
+    "updates.job": (op_updates_job, ()),
 }
 
 

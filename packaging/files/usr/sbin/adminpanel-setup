@@ -10,6 +10,7 @@
 #   sudo adminpanel-setup remote-key               show this panel's key for managing other machines
 #   sudo adminpanel-setup remote-enable 'KEY'      (on the OTHER machine) let that key run the bridge, nothing else
 #   sudo adminpanel-setup remote-disable           (on the OTHER machine) undo remote-enable
+#   sudo adminpanel-setup remote-updates on|off|show   (on the OTHER machine) let the central panel run its updates
 #   sudo adminpanel-setup add-host NAME ADDRESS [PORT] [--fingerprint SHA256:...]   list another machine
 #   sudo adminpanel-setup remove-host NAME         remove a machine from the list
 #   sudo adminpanel-setup list-hosts               show the listed machines
@@ -325,9 +326,35 @@ step_remote_enable() {
     echo "On the central panel run:  sudo adminpanel-setup add-host NAME THIS-MACHINE-ADDRESS"
 }
 
+# 6.61.0: let the central panel's Servers page update this machine: only the panel's own update helper, with only
+# "update" (refresh the package lists) or "upgrade" (install the updates). Off until switched on here.
+REMOTE_APT_RULE=/etc/sudoers.d/adminpanel-remote-apt
+step_remote_updates() {
+    local tmp
+    case "${1:-show}" in
+        on)
+            id "$REMOTE_USER" >/dev/null 2>&1 || die "this machine is not set up for a central panel yet. Run 'sudo adminpanel-setup remote-enable KEY' first."
+            [ -x /usr/local/sbin/adminpanel-apt ] || die "/usr/local/sbin/adminpanel-apt is missing. Reinstall the adminpanel package."
+            tmp=$(mktemp)
+            printf '# Installed by: adminpanel-setup remote-updates on (undo with: adminpanel-setup remote-updates off)\n%s ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-apt update, /usr/local/sbin/adminpanel-apt upgrade\n' "$REMOTE_USER" > "$tmp"
+            if ! visudo -cf "$tmp" >/dev/null 2>&1; then rm -f "$tmp"; die "the generated sudo rule is invalid. Nothing was installed."; fi
+            install -m 0440 -o root -g root "$tmp" "$REMOTE_APT_RULE"; rm -f "$tmp"
+            echo "done. The central panel can now refresh the package lists and install the updates here (nothing else)."
+            ;;
+        off)
+            rm -f "$REMOTE_APT_RULE"
+            echo "done. The central panel can no longer run updates here."
+            ;;
+        show)
+            if [ -f "$REMOTE_APT_RULE" ]; then echo "on: the central panel may run updates here"; else echo "off: the central panel may not run updates here (sudo adminpanel-setup remote-updates on)"; fi
+            ;;
+        *) die "usage: adminpanel-setup remote-updates on|off|show" ;;
+    esac
+}
+
 step_remote_disable() {
     say "Removing the central panel's access to this machine"
-    rm -f "/etc/sudoers.d/$REMOTE_USER"
+    rm -f "/etc/sudoers.d/$REMOTE_USER" "$REMOTE_APT_RULE"
     if id "$REMOTE_USER" >/dev/null 2>&1; then userdel -r "$REMOTE_USER" 2>/dev/null || userdel "$REMOTE_USER"; fi
     echo "done"
 }
@@ -457,10 +484,11 @@ case "$cmd" in
     remote-key)     step_remote_key ;;
     remote-enable)  step_remote_enable "$@" ;;
     remote-disable) step_remote_disable ;;
+    remote-updates) step_remote_updates "$@" ;;
     add-host)       step_add_host "$@" ;;
     remove-host)    step_remove_host "$@" ;;
     list-hosts)     step_list_hosts ;;
     ipallow)        step_ipallow "$@" ;;
     vpnonly)        step_vpnonly "$@" ;;
-    *)          sed -n '2,18p' "$0"; exit 2 ;;
+    *)          sed -n '2,19p' "$0"; exit 2 ;;
 esac
