@@ -25,6 +25,11 @@
 #   * a version is already published with different contents (people who have it would get a mismatch)
 #   * the signing key is not here, or has expired
 # Without --push nothing is committed or pushed: it prints the commands.
+#
+# Signing safely (6.57.1): before it changes anything it signs a small test text, so gpg asks for the key's passphrase
+# first (gpg then remembers it for a few minutes). If that fails, for example "signing failed: Timeout" because no one
+# typed the passphrase, nothing has been changed. If anything fails later, it undoes its own changes in the APT
+# repository (the copied packages, the index, the signatures), so a failed run never leaves it half-published.
 set -euo pipefail
 
 REPO="${APT_REPO:-$HOME/apt}"
@@ -35,6 +40,27 @@ DEBS=()
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 
 die() { echo "REFUSED: $*" >&2; exit 1; }
+STARTED=0; DONE=0; SAVED=""; tmp=""; COPIED=()
+finish() {      # on every exit: remove temporary files; after a failure part-way, put the APT repository back
+    local rc=$?
+    [ -n "$tmp" ] && rm -f "$tmp"
+    if [ "$STARTED" = 1 ] && [ "$DONE" = 0 ]; then
+        echo "Undoing this run's changes in $REPO..." >&2
+        for f in ${COPIED[@]+"${COPIED[@]}"}; do rm -f "$REPO/$f"; done
+        (cd "$REPO" && rmdir -p --ignore-fail-on-non-empty pool/main/a/adminpanel 2>/dev/null) || true
+        rm -rf "$REPO/dists"
+        [ -d "$SAVED/dists" ] && cp -a "$SAVED/dists" "$REPO/dists"
+        for f in key.asc fingerprint.txt README.md .nojekyll; do
+            rm -f "$REPO/$f"; [ -e "$SAVED/$f" ] && cp -a "$SAVED/$f" "$REPO/$f"
+        done
+        echo "Undone: $REPO is as it was before this run. Nothing was published." >&2
+        [ "$rc" = 0 ] && rc=1
+    fi
+    [ -n "$SAVED" ] && rm -rf "$SAVED"
+    exit "$rc"
+}
+trap finish EXIT
+trap 'echo >&2; echo "Stopped." >&2; exit 130' INT TERM
 usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 PUSH=0
 URL="${APT_URL:-}"
@@ -121,9 +147,10 @@ if [ "$PUSH" = 1 ]; then
     URL="${URL%/}"
 fi
 
-# ---- add packages
+# ---- check the packages (nothing is copied yet)
 POOL="pool/main/a/adminpanel"
 ADDED=()
+NEW=()          # "source|name" of the packages to copy
 for deb in "${DEBS[@]}"; do
     [ -f "$deb" ] || die "$deb does not exist"
     pkg="$(dpkg-deb -f "$deb" Package 2>/dev/null)" || die "$deb is not a Debian package"
@@ -138,12 +165,10 @@ for deb in "${DEBS[@]}"; do
         fi
         die "$name is already published with different contents. Never replace a published version: release a new version instead."
     fi
-    install -Dm644 "$deb" "$REPO/$POOL/$name"
+    NEW+=("$deb|$name")
     ADDED+=("$ver")
-    echo "Added $name"
 done
 
-# ---- index and signatures
 cd "$REPO"
 if [ "$MODE" = publish ] && [ ${#ADDED[@]} -eq 0 ] && [ -f dists/stable/InRelease ]; then
     # every package given is already there, unchanged: leave the signed index as it is (6.50.1), so running the same
@@ -151,7 +176,32 @@ if [ "$MODE" = publish ] && [ ${#ADDED[@]} -eq 0 ] && [ -f dists/stable/InReleas
     echo "Nothing new to publish: every package given is already in the repository. (--resign signs the index again.)"
     exit 0
 fi
-[ -d "$POOL" ] && ls "$POOL"/*.deb >/dev/null 2>&1 || die "nothing is published yet. Give a package: tools/apt-publish.sh dist/adminpanel_X.Y.Z_all.deb"
+[ ${#NEW[@]} -gt 0 ] || { [ -d "$POOL" ] && ls "$POOL"/*.deb >/dev/null 2>&1; } || die "nothing is published yet. Give a package: tools/apt-publish.sh dist/adminpanel_X.Y.Z_all.deb"
+
+# ---- unlock the key first (6.57.1): if gpg cannot sign now, stop before anything is changed
+export GPG_TTY="$(tty 2>/dev/null || true)"
+probe="$(mktemp)"; echo "AdminPanel APT signing check $(date +%s)" > "$probe"
+echo "Checking that the key can sign (gpg may ask for its passphrase now; type it and press Enter)..."
+if ! gpg --yes --local-user "$FPR" --clearsign -o "$probe.asc" "$probe" || ! gpg --batch --verify "$probe.asc" >/dev/null 2>&1; then
+    rm -f "$probe" "$probe.asc"
+    die "the key $FPR could not sign, so nothing was changed in $REPO.
+Run this command again on its own line (not pasted together with other commands) and type the passphrase when gpg asks.
+If gpg says Timeout straight away, run first:  export GPG_TTY=\$(tty)"
+fi
+rm -f "$probe" "$probe.asc"
+
+# ---- from here on, a failure undoes this run's changes in the APT repository (6.57.1)
+SAVED="$(mktemp -d)"; STARTED=1; DONE=0; COPIED=()
+[ -d dists ] && cp -a dists "$SAVED/"
+for f in key.asc fingerprint.txt README.md .nojekyll; do [ -e "$f" ] && cp -a "$f" "$SAVED/"; done
+for item in ${NEW[@]+"${NEW[@]}"}; do
+    src="${item%%|*}"; name="${item#*|}"
+    install -Dm644 "$src" "$POOL/$name"
+    COPIED+=("$POOL/$name")
+    echo "Added $name"
+done
+
+# ---- index and signatures
 ARCHES="all amd64 arm64 armhf"
 for a in $ARCHES; do
     d="dists/stable/main/binary-$a"; mkdir -p "$d"
@@ -163,13 +213,12 @@ opts=(-o APT::FTPArchive::Release::Origin=AdminPanel -o APT::FTPArchive::Release
       -o "APT::FTPArchive::Release::Architectures=$ARCHES" -o APT::FTPArchive::Release::Components=main
       -o "APT::FTPArchive::Release::Description=AdminPanel, a web control panel for Ubuntu and Debian servers")
 [ "$DAYS" -gt 0 ] && opts+=(-o "APT::FTPArchive::Release::ValidTime=$((DAYS*86400))")
-tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
+tmp="$(mktemp)"
 rm -f dists/stable/Release dists/stable/InRelease dists/stable/Release.gpg
 apt-ftparchive "${opts[@]}" release dists/stable > "$tmp"
 install -m644 "$tmp" dists/stable/Release
-export GPG_TTY="$(tty 2>/dev/null || true)"
-gpg --yes --local-user "$FPR" --clearsign -o dists/stable/InRelease dists/stable/Release
-gpg --yes --local-user "$FPR" -abs -o dists/stable/Release.gpg dists/stable/Release
+gpg --yes --local-user "$FPR" --clearsign -o dists/stable/InRelease dists/stable/Release || die "signing the index failed"
+gpg --yes --local-user "$FPR" -abs -o dists/stable/Release.gpg dists/stable/Release || die "signing the index failed"
 gpg --batch --verify dists/stable/InRelease >/dev/null 2>&1 || die "the new signature does not verify"
 gpg --batch --armor --export "$FPR" > key.asc
 grep -qE "$KEYLINE" key.asc && die "key.asc holds a private key"
@@ -186,6 +235,7 @@ How to add it (and limit it to AdminPanel): see "Install with apt" in
 [docs/INSTALL.md](https://github.com/kofas3690/AdminPanel/blob/main/docs/INSTALL.md).
 EOF
 l="$(leak "$REPO")"; [ -z "$l" ] || die "a private key ended up in the repository: $l"
+DONE=1          # complete and signed: from here on nothing is undone (a failed push keeps its commit)
 
 echo
 echo "Published: $(cd "$POOL" && ls -1 *.deb | sort -V | tr '\n' ' ')"

@@ -140,6 +140,43 @@ rc, out = push("--check")
 check(rc != 0 and "cannot go with --check" in out, "--push with --check is refused")
 rc, out = push(d3, wait="x")
 check(rc != 0 and "--wait must be" in out, "a bad --wait is refused")
+# signing safely (6.57.1): a key that cannot sign stops it before anything changes; a failure later is undone
+REALGPG = shutil.which("gpg")
+fb = tmp / "fakebin"; fb.mkdir()
+(fb / "gpg").write_text(f"""#!/bin/bash
+case " $* " in *" --clearsign "*|*" -abs "*)
+    n=$(cat "$FAKE_COUNT" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_COUNT"
+    if [ "$n" -ge "$FAKE_FAIL_AT" ]; then echo "gpg: signing failed: Timeout" >&2; exit 2; fi;;
+esac
+exec {REALGPG} "$@"
+""")
+(fb / "gpg").chmod(0o755)
+def status():
+    return subprocess.run(["git", "-C", str(repo2), "status", "--porcelain"], capture_output=True, text=True).stdout
+def tree():
+    return sorted((str(p.relative_to(repo2)), p.read_bytes() if p.is_file() else b"") for p in repo2.rglob("*") if ".git" not in p.parts)
+def failing(at, *args):
+    cnt = tmp / f"count{at}"; cnt.unlink(missing_ok=True)
+    e = {**env, "PATH": f"{fb}:{os.environ['PATH']}", "FAKE_COUNT": str(cnt), "FAKE_FAIL_AT": str(at), "APT_URL": f"file://{repo2}", "APT_WAIT": "5"}
+    r = subprocess.run(["bash", str(TOOL), "--repo", str(repo2), *map(str, args)], env=e, capture_output=True, text=True, timeout=120)
+    return r.returncode, r.stdout + r.stderr
+before = tree(); head = log("%H")
+rc, out = failing(1, "--push", d3)
+check(rc != 0 and "could not sign, so nothing was changed" in out and "Added" not in out and tree() == before and status() == "" and log("%H") == head,
+      f"the key cannot sign at all (a passphrase timeout): stopped before any change: {out[-400:]}")
+rc, out = failing(2, "--push", d3)
+check(rc != 0 and "signing the index failed" in out and "Undone:" in out and tree() == before and status() == "" and log("%H") == head,
+      f"signing the index fails: the copied package and the new index are taken back: {out[-400:]}")
+rc, out = failing(3, d3)
+check(rc != 0 and "Undone:" in out and tree() == before and status() == "", f"the second signature fails, without --push too: undone: {out[-300:]}")
+fresh = tmp / "apt3"; fresh.mkdir()
+e3 = {**env, "PATH": f"{fb}:{os.environ['PATH']}", "FAKE_COUNT": str(tmp / "c3"), "FAKE_FAIL_AT": "2"}
+r = subprocess.run(["bash", str(TOOL), "--repo", str(fresh), str(d3)], env=e3, capture_output=True, text=True, timeout=120)
+check(r.returncode != 0 and list(fresh.iterdir()) == [], f"a first publish that fails leaves an empty folder: {[x.name for x in fresh.iterdir()]}")
+rc, out = push(d3)
+check(rc == 0 and "Pushed: AdminPanel 7.1.2" in out and "Checking that the key can sign" in out, f"then it publishes normally: {out[-300:]}")
+src = TOOL.read_text()
+check(src.index("Checking that the key can sign") < src.index('install -Dm644 "$src"'), "the key is tried before anything is copied")
 rel = (ROOT / "tools/release-check.sh").read_text()
 check("tools/apt-publish.sh --push dist/adminpanel_${V}_all.deb" in rel, "the release check prints the one command")
 
