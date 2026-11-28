@@ -139,7 +139,7 @@ check(boss.post(S + "/check").status_code == 429, "Check now at most every 30 se
 
 # the phone
 r = a.get("/api/mobile/v1/panel-update"); d = r.json()["data"]
-check(r.status_code == 200 and set(d) == {"current", "latest", "newer", "source", "url", "how", "checked"}, f"phone call: {d}")
+check(r.status_code == 200 and set(d) == {"current", "latest", "newer", "source", "url", "how", "checked", "host", "can_update", "needs_approval", "run"}, f"phone call: {d}")
 check(v.get("/api/mobile/v1/panel-update").status_code == 200, "a viewer's phone may look")
 check(a.post(S + "/check").status_code in (401, 403), "a phone cannot press Check now")
 save("panel_update", r)

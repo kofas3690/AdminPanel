@@ -397,3 +397,17 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `this`: this server's own version's notes, from the `RELEASE_NOTES.md` the package installs, or null.
 - `notes` is plain text (often Markdown as written), at most 4000 characters, without control characters other than newlines and tabs. Show it as text, never as HTML.
 - Looking only: the phone cannot start a check.
+
+## 32. Update this server from the phone (since 6.62.0, `features.panel_update_run`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /panel-update` (section 27) | anyone who may view | also `host`, `can_update`, `needs_approval`, `run` (below) |
+| `POST /panel-update/run` `{confirm}` | `updates_run`, and only when installing updates is not approval-only for phones; Idempotency-Key | 202 `{started, message}` |
+| `GET /panel-update/run` | anyone who may view | `run`: `{state, step, words, started, finished, from, version, error, by, tail}` |
+
+- `confirm` is this server's host name (`host`), typed by the person; anything else is 400.
+- It refreshes the package lists, then installs all updates (AdminPanel included), as this server's own update job. A failed refresh installs nothing. 409 when an update job or another phone update is already running.
+- `can_update` is true when this phone may start it; `needs_approval` is true when its role could, but this server wants an approval first (ask with `POST /approvals` `updates_install`, section 15).
+- `state` is `none`, `running`, `done` or `failed`. `step` is `update` or `upgrade`, and `words` says it in plain English. `from` is the version before; `version` is this panel's version now (after a done update, the new one). `tail` has the last lines the job printed, while running or after a failure.
+- Installing AdminPanel restarts the panel, so a phone following it sees the server go away for a short while; keep asking `GET /panel-update/run`. The result survives the restart.

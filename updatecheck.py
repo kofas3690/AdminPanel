@@ -300,7 +300,13 @@ def phone_releases(request: Request, user: str = Depends(current_user)):
 def phone_view(request: Request, user: str = Depends(current_user)):
     require(request, user, "view")
     s = summary()
-    return reply(request, {k: s[k] for k in ("current", "latest", "newer", "source", "url", "how", "checked")})
+    out = {k: s[k] for k in ("current", "latest", "newer", "source", "url", "how", "checked")}
+    try:
+        import mobileselfupdate                  # 6.62.0: host, can_update, needs_approval, run
+        out.update(mobileselfupdate.run_info(request, user))
+    except Exception:
+        pass
+    return reply(request, out)
 
 
 def worker():
