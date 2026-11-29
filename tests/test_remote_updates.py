@@ -161,6 +161,58 @@ st = wait_done()
 check(st["state"] == "failed" and "Lost contact" in st["error"], f"no answer for long: failed, saying it may still run: {st}")
 remote.LOST_LIMIT = 24
 
+# ---- 6.62.1: update all behind, one after another
+remote.hosts["4567cdef"] = {"name": "hub", "address": "10.77.0.1", "port": 22, "user": "adminpanel-remote", "key": "remote_key"}
+remote.hosts["89abcdef"] = {"name": "member", "address": "10.77.0.129", "port": 22, "user": "adminpanel-remote", "key": "remote_key"}
+machines = {}
+def many(hid, op, args=None):
+    return machines[hid](hid, op, args)
+def wait_batch(limit=10):
+    t = time.time()
+    while time.time() - t < limit:
+        b = boss.get("/api/remote/updates/all").json()
+        if b.get("state") != "running":
+            return b
+        time.sleep(0.02)
+    return b
+remote.call = many
+machines.update({"0123abcd": Machine(), "4567cdef": Machine(), "89abcdef": Machine()})
+ALL = ["0123abcd", "4567cdef", "89abcdef"]
+check(boss.post("/api/remote/updates/all", json={"hosts": ALL, "confirm": "yes"}).status_code == 400, "update all must be typed")
+check(ops.post("/api/remote/updates/all", json={"hosts": ALL, "confirm": "update all"}).status_code == 403, "an operator may not start it")
+check(boss.post("/api/remote/updates/all", json={"hosts": ["0123abcd", "nope"], "confirm": "update all"}).status_code == 404, "an unknown machine: refused before anything")
+check(boss.post("/api/remote/updates/all", json={"hosts": [], "confirm": "update all"}).status_code == 400, "no machines")
+r = boss.post("/api/remote/updates/all", json={"hosts": ALL + ["0123abcd"], "confirm": " Update All "})
+check(r.status_code == 200 and "3 machines" in r.json()["message"], f"started, a repeat counted once: {r.text}")
+b = wait_batch()
+check(b["state"] == "finished" and b["note"] == "All 3 updated." and b["names"] == ["debian1", "hub", "member"], f"all three, in order: {b}")
+check(all(machines[h].version == "6.61.0" for h in ALL) and all(boss.get(f"/api/remote/updates?host={h}").json()["state"] == "done" for h in ALL), "each one done")
+# the second fails: the third is not started
+machines.update({"0123abcd": Machine(), "4567cdef": Machine(fail_kind="upgrade"), "89abcdef": Machine()})
+boss.post("/api/remote/updates/all", json={"hosts": ALL, "confirm": "update all"})
+b = wait_batch()
+check(b["state"] == "finished" and b["note"].startswith("hub: Installing the updates failed") and "the others were not started" in b["note"], f"stops at the first failure: {b['note']}")
+check(machines["89abcdef"].calls == [], "the one after it was never touched")
+# stop after this server
+machines.update({"0123abcd": Machine(), "4567cdef": Machine(), "89abcdef": Machine()})
+remote.POLL = 0.05
+boss.post("/api/remote/updates/all", json={"hosts": ALL, "confirm": "update all"})
+r = ops.post("/api/remote/updates/all/stop")
+check(r.status_code == 403, "an operator may not stop it either")
+r = boss.post("/api/remote/updates/all/stop")
+check(r.status_code == 200, f"stop: {r.text}")
+b = wait_batch()
+check(b["note"] == "Stopped after 1 of 3." and machines["4567cdef"].calls == [] and machines["0123abcd"].version == "6.61.0", f"the current one finishes, no further one starts: {b}")
+remote.POLL = 0.01
+check(boss.post("/api/remote/updates/all/stop").status_code == 409, "stop with nothing running: 409")
+# one already being updated on its own: refused
+machines["0123abcd"] = Machine(); machines["0123abcd"].hold = True
+remote._jobs["0123abcd"] = {"state": "running"}
+r = boss.post("/api/remote/updates/all", json={"hosts": ALL, "confirm": "update all"})
+check(r.status_code == 409 and "debian1" in r.text, f"one is being updated already: 409: {r.text}")
+remote._jobs["0123abcd"] = {"state": "done"}
+remote.call = Machine()
+
 # ---- the Servers page knows which servers it can update
 import fleet
 fleet.hosts["f1"] = {"name": "debian1", "url": "https://10.77.0.130:8443", "fp": "ab" * 32, "by": "boss", "added": 1}
@@ -187,5 +239,6 @@ check("adminpanel-remote-apt" in open("packaging/debian/postrm").read(), "removi
 check("adminpanel-remote-apt" not in " ".join(os.listdir("packaging/files/usr/share/adminpanel/sudoers")), "it is never installed by the package itself (off until switched on)")
 js = open("static/page/fleet.js").read()
 check("/api/remote/updates" in js and "Type its name" in js and "innerHTML" not in js, "the page: typed name, text only")
+check("/api/remote/updates/all" in js and "Type update all to confirm" in js and 'id="updall"' in open("static/fleet.html").read(), "the page: update all behind")
 print("\n".join(fails) if fails else "remote updates ok")
 sys.exit(1 if fails else 0)

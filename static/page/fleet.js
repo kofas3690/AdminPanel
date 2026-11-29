@@ -61,7 +61,7 @@ let updTimer = null;
 function updateParts(h, td) {
   const st = upd[h.remote];
   const running = st && st.state === "running";
-  if (h.behind && !running) {
+  if (h.behind && !running && batch.state !== "running") {
     const b = el("button", "", "Update now");
     b.addEventListener("click", () => startUpdate(h));
     td.append(document.createTextNode(" "), b);
@@ -129,6 +129,61 @@ function summary(data) {
   s.className = "warn";
 }
 
+/* 6.62.1: update all behind (on the remote list), one after another, on this server in the background. */
+let batch = { state: "none" };
+let batchTimer = null;
+
+async function fetchBatch() {
+  try {
+    const r = await api("/api/remote/updates/all");
+    if (!r.ok) return;
+    const was = batch.state;
+    batch = await r.json();
+    if (batch.state === "running") {
+      for (const id of batch.ids || []) fetchUpdate(id);
+      clearTimeout(batchTimer); batchTimer = setTimeout(fetchBatch, 5000);
+    } else if (was === "running") {
+      setTimeout(load, 3000);
+    }
+    renderLast();
+  } catch (e) {}
+}
+
+function batchParts(data) {
+  const box = $("updall");
+  if (!box) return;
+  box.replaceChildren();
+  if (batch.state === "running") {
+    const names = batch.names || [];
+    const p = el("p", "", `Updating ${(batch.at || 0) + 1} of ${names.length}: ${names[batch.at || 0] || ""}` + (batch.stop ? " (stopping after this one)" : ""));
+    box.append(p);
+    if (!batch.stop) {
+      const b = el("button", "", "Stop after this server");
+      b.addEventListener("click", async () => { const r = await post("/api/remote/updates/all/stop", {}); say(r.ok ? (await r.json()).message : await errText(r), !r.ok); fetchBatch(); });
+      box.append(b);
+    }
+    return;
+  }
+  if (batch.state === "finished" && batch.note) box.append(el("p", "muted", batch.note));
+  const can = data.hosts.filter((h) => h.behind && h.remote && !(upd[h.remote] && upd[h.remote].state === "running"));
+  if (can.length >= 2) {
+    const b = el("button", "", `Update all behind (${can.length})`);
+    b.addEventListener("click", () => startAll(can));
+    box.append(b);
+  }
+}
+
+async function startAll(list) {
+  const names = list.map((h) => h.name).join(", ");
+  const typed = prompt(`Update ${list.length} servers, one after another?\n\n${names}\n\nEach refreshes its package lists, then installs all its updates, AdminPanel too; its panel restarts. ` +
+    "It stops at the first one that fails. It runs on this server, so you can close the page.\n\nType update all to confirm.");
+  if (typed === null) return;
+  const r = await post("/api/remote/updates/all", { hosts: list.map((h) => h.remote), confirm: typed });
+  if (!r.ok) { say(await errText(r), true); return; }
+  say((await r.json()).message || "");
+  fetchBatch();
+}
+
 function render(data) {
   lastData = data;
   const rows = $("rows");
@@ -161,6 +216,7 @@ function render(data) {
     rows.append(tr);
   }
   summary(data);
+  batchParts(data);
   if (!data.hosts.length) {
     const tr = el("tr"); const td = el("td", "muted", "No other servers yet. Use “Add a server” below.");
     td.colSpan = 5; tr.append(td); rows.append(tr);
@@ -224,4 +280,5 @@ $("save").addEventListener("submit", async (e) => {
 });
 
 load();
+fetchBatch();               // 6.62.1: an update of several servers that is running already
 setInterval(() => { if (!document.hidden) load(); }, 30000);

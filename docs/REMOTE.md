@@ -88,6 +88,8 @@ sudo adminpanel-setup remote-updates on      # or: off, show
 
 That adds one sudo rule, `/etc/sudoers.d/adminpanel-remote-apt`. It lets `adminpanel-remote` run only `/usr/local/sbin/adminpanel-apt update` and `/usr/local/sbin/adminpanel-apt upgrade`; install and remove are never allowed. `remote-disable` and removing the package delete the rule too.
 
+**Several at once (6.62.1).** With two or more such servers behind, **Update all behind (N)** updates them one after another, here in the background. Type *update all* to confirm. It stops at the first that fails; **Stop after this server** ends it once the current one is done.
+
 A machine needs AdminPanel 6.61.0 or later for this, so update each one once on its own panel first.
 
 **Who can do what:**

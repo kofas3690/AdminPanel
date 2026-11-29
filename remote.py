@@ -310,3 +310,82 @@ def api_updates_state(host: str, user: str = Depends(current_user)):
         raise HTTPException(e.status, e.message)
     with _jobs_lock:
         return dict(_jobs.get(host) or {"state": "none"})
+
+
+# ---- 6.62.1: update all behind, one machine after another; stops at the first that fails
+_batch = {"state": "none"}
+
+
+class AllBody(BaseModel):
+    hosts: list[str]
+    confirm: str = ""
+
+
+def _run_batch(ids, names, user, ip):
+    note = ""
+    for i, hid in enumerate(ids):
+        with _jobs_lock:
+            if _batch.get("stop"):
+                note = f"Stopped after {i} of {len(ids)}."
+                break
+            _batch.update(at=i, changed=int(time.time()))
+            _jobs[hid] = {"state": "running", "step": "", "words": "Starting", "tail": [], "started": int(time.time()),
+                          "by": user, "changed": int(time.time())}
+        audit(user, ip, "remote_updates_started", host=hid, host_name=names[i], batch=True)
+        _run_updates(hid, names[i], user, ip)
+        with _jobs_lock:
+            st = dict(_jobs.get(hid) or {})
+        if st.get("state") != "done":
+            note = f"{names[i]}: {st.get('error') or 'the update failed.'} Stopped there; the others were not started."
+            break
+    else:
+        note = f"All {len(ids)} updated."
+    with _jobs_lock:
+        _batch.update(state="finished", note=note, finished=int(time.time()), changed=int(time.time()))
+    audit(user, ip, "remote_updates_all_finished", count=len(ids), note=note[:200])
+
+
+@router.post("/updates/all")
+def api_updates_all(body: AllBody, request: Request, user: str = Depends(current_user)):
+    """Update several listed machines one after another (6.62.1). Type "update all" to confirm."""
+    if body.confirm.strip().lower() != "update all":
+        raise HTTPException(400, "Type update all to confirm")
+    ids = []
+    for hid in body.hosts[:50]:
+        if hid not in ids:
+            try:
+                get_host(hid)
+            except RemoteError as e:
+                raise HTTPException(e.status, e.message)
+            ids.append(hid)
+    if not ids:
+        raise HTTPException(400, "No machines given")
+    with _jobs_lock:
+        if _batch.get("state") == "running":
+            raise HTTPException(409, "An update of several machines is running already.")
+        busy = [hid for hid in ids if (_jobs.get(hid) or {}).get("state") == "running"]
+        if busy:
+            raise HTTPException(409, f"{host_label(busy[0])} is being updated already.")
+        names = [host_label(h) for h in ids]
+        _batch.clear()
+        _batch.update(state="running", ids=ids, names=names, at=0, stop=False, note="", by=user, started=int(time.time()), changed=int(time.time()))
+    ip = request.client.host
+    audit(user, ip, "remote_updates_all_started", count=len(ids), hosts=",".join(names)[:200])
+    threading.Thread(target=_run_batch, args=(ids, names, user, ip), name="remote-updates-all", daemon=True).start()
+    return {"ok": True, "message": f"Updating {len(ids)} machines, one after another. You can close this page."}
+
+
+@router.post("/updates/all/stop")
+def api_updates_all_stop(request: Request, user: str = Depends(current_user)):
+    with _jobs_lock:
+        if _batch.get("state") != "running":
+            raise HTTPException(409, "No update of several machines is running.")
+        _batch["stop"] = True
+    audit(user, request.client.host, "remote_updates_all_stop")
+    return {"ok": True, "message": "It stops after the machine being updated now."}
+
+
+@router.get("/updates/all")
+def api_updates_all_state(user: str = Depends(current_user)):
+    with _jobs_lock:
+        return dict(_batch)
