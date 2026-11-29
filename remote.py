@@ -249,6 +249,15 @@ def _wait(hid, before):
     raise RemoteError(504, "The update took more than an hour. Look at that machine's own Software updates page.")
 
 
+def _tell(etype, severity, title, detail):
+    """6.62.2: the result as an alert, so phones learn it without watching the page."""
+    try:
+        import mobileevents
+        mobileevents.emit(etype, severity, title, detail, "host", None, None, None)
+    except Exception:
+        pass
+
+
 def _run_updates(hid, name, user, ip):
     try:
         for kind, words in STEPS:
@@ -265,14 +274,18 @@ def _run_updates(hid, name, user, ip):
             pass
         _set(hid, state="done", step="", words="Done", version=version, finished=int(time.time()))
         audit(user, ip, "remote_updates_done", host=hid, host_name=name, version=version)
+        _tell("fleet_update_done", "ok", f"{name} updated" + (f" to AdminPanel {version}" if version else ""),
+              f"Its package lists were refreshed and its updates installed (started by {user} on the Servers page).")
     except RemoteError as e:
         msg = e.message
         if e.status == 404 and "unknown operation" in msg:
             msg = "That machine has an older AdminPanel (before 6.61.0). Update it once on its own panel, then run 'sudo adminpanel-setup remote-updates on' there."
         _set(hid, state="failed", error=msg[:300], finished=int(time.time()))
         audit(user, ip, "remote_updates_failed", host=hid, host_name=name, error=msg[:200])
+        _tell("fleet_update_failed", "warning", f"Updating {name} failed", msg[:300])
     except Exception:
         _set(hid, state="failed", error="Something went wrong here while following the update.", finished=int(time.time()))
+        _tell("fleet_update_failed", "warning", f"Updating {name} failed", "Something went wrong here while following the update.")
 
 
 class UpdatesBody(BaseModel):

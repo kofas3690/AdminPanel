@@ -96,6 +96,13 @@ check(run(pa, HOST).status_code == 409, "a second start while it runs: 409")
 st = follow(pa)
 check(st["state"] == "done" and st["from"] == "6.61.0" and st["by"] == "ops" and st["words"] == "Done" and st["tail"] == [], f"done: {st}")
 check(job.kinds == ["update", "upgrade"], f"refresh, then install: {job.kinds}")
+import mobileevents as EVM
+EV = lambda: EVM.q("SELECT type, severity, title, detail, screen FROM events WHERE type LIKE 'self_update_%' ORDER BY seq")
+ev = EV()
+check(len(ev) == 1 and ev[0][:2] == ("self_update_done", "ok") and ev[0][2] == f"{HOST} updated to AdminPanel 6.61.0" and "ops" in ev[0][3] and ev[0][4] == "updates",
+      f"6.62.2: one ok alert, opening Updates: {ev}")
+follow(pa)
+check(len(EV()) == 1, "told once, not on every look")
 check(pa.get("/api/mobile/v1/panel-update").json()["data"]["run"]["state"] == "done", "GET /panel-update shows the result too")
 save("panel_update_run_662", pa.get("/api/mobile/v1/panel-update"))         # a finished update, for the app's tests
 
@@ -109,6 +116,8 @@ check(r1.status_code == 202 and r2.status_code == 202 and r2.headers.get("Idempo
 job = Job(fail="update"); use(job)
 run(pa, HOST); st = follow(pa)
 check(st["state"] == "failed" and "Nothing was installed" in st["error"] and job.kinds == ["update"] and len(st["tail"]) == 15, f"a failed refresh: {st}")
+ev = EV()
+check(ev[-1][:2] == ("self_update_failed", "warning") and "Nothing was installed" in ev[-1][3], f"6.62.2: a warning alert with the reason: {ev[-1:]}")
 # a failed install
 job = Job(fail="upgrade"); use(job)
 run(pa, HOST); st = follow(pa)
@@ -132,8 +141,13 @@ check(M.view()["state"] == "running" and M.view()["step"] == "upgrade", "install
 M._thread[0] = None                                      # as after a restart: no thread here any more
 fleet.own_version = lambda: "6.62.0"
 job.active = False; job.files["apt-job.rc"] = "0"
+n0 = len(EV())
+EVM._sweep_selfupdate()                                  # nobody asks: the event check finishes it
+check(len(EV()) == n0 + 1 and EV()[-1][2] == f"{HOST} updated to AdminPanel 6.62.0", f"6.62.2: after the restart the event check records the result: {EV()[-1:]}")
 st = pa.get("/api/mobile/v1/panel-update/run").json()["data"]
 check(st["state"] == "done" and st["from"] == "6.61.0" and st["version"] == "6.62.0", f"after the restart: done, with the new version: {st}")
+check(len(EV()) == n0 + 1, "and not twice")
+check("_sweep_selfupdate()" in open("mobileevents.py").read().split("def sweep")[1].split("\ndef ")[0], "the event check runs it")
 
 # a restart during the refresh: said, nothing installed
 job = Job(hold=10 ** 6); use(job)

@@ -129,6 +129,7 @@ def sweep(force=False):
         _sweep_alerts()
         _sweep_reboot()
         _sweep_apt()
+        _sweep_selfupdate()
         if force or now - _last["updates"] >= UPDATES_EVERY:
             _last["updates"] = now
             _sweep_updates()
@@ -253,6 +254,17 @@ def _sweep_apt():
             prog = v.get("program") if isinstance(v, dict) else "apt"
             emit("apt_free", "ok", "apt is free again", f"{prog}{where} has ended. Updates can run.", "host", None, "updates", None)
     state["apt_held"] = now
+
+
+def _sweep_selfupdate():
+    """6.62.2: an update started from a phone ends while nobody asks (the phone closed, the panel restarted); reading
+    its state here finishes it, which records its alert."""
+    try:
+        import mobileselfupdate
+        if (mobileselfupdate.state.get("run") or {}).get("state") == "running":
+            mobileselfupdate.view()
+    except Exception:
+        pass
 
 
 def _sweep_reboot():

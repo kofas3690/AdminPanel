@@ -45,6 +45,19 @@ def _who(request):
     return {"phone": ph.get("id", "")}
 
 
+def _tell(ok, s):
+    """6.62.2: the result as an alert on this server, so every phone learns it, also after the panel restarted."""
+    try:
+        import mobileevents
+        if ok:
+            mobileevents.emit("self_update_done", "ok", f"{host()} updated" + (f" to AdminPanel {s.get('version')}" if s.get("version") else ""),
+                              f"From {s.get('from') or 'an older version'}; started by {s.get('by') or 'someone'} from a phone.", "host", None, "updates", None)
+        else:
+            mobileevents.emit("self_update_failed", "warning", f"Updating {host()} failed", (s.get("error") or "")[:300], "host", None, "updates", None)
+    except Exception:
+        pass
+
+
 def _save(**kw):
     with _lock:
         state["run"] = {**(state.get("run") or {}), **kw}
@@ -64,14 +77,17 @@ def view():
                      error="" if ok else f"Installing the updates failed (exit status {j['rc']}).")
             _save(**s)
             audit(s.get("by", "-"), "-", "phone_selfupdate_done" if ok else "phone_selfupdate_failed", version=s["version"], returncode=j["rc"])
+            _tell(ok, s)
         elif (s.get("step") == "update" and not (_thread[0] and _thread[0].is_alive()) and j["id"] == s.get("update_id")
               and not j["running"] and j["rc"] is not None):
             # the panel restarted while the lists were being refreshed, so the install was never started
             s.update(state="failed", finished=int(time.time()), error="The panel restarted before the updates were installed; nothing was installed. Start it again.")
             _save(**s)
+            _tell(False, s)
         elif time.time() - s.get("changed", 0) > STEP_LIMIT + 120 and not j["running"]:
             s.update(state="failed", finished=int(time.time()), error="It stopped without finishing (the panel or the machine restarted?). Look at the Updates screen.")
             _save(**s)
+            _tell(False, s)
     import updates
     out = {k: s.get(k) for k in ("state", "step", "started", "finished", "from", "version", "error", "by")}
     out["words"] = "Done" if s.get("state") == "done" else WORDS.get(s.get("step"), "")
@@ -98,9 +114,11 @@ def _follow(request_like, user, who):
     except HTTPException as e:
         _save(state="failed", finished=int(time.time()), error=str(e.detail)[:300])
         audit(user, "-", "phone_selfupdate_failed", error=str(e.detail)[:200], **who)
+        _tell(False, state.get("run") or {})
     except Exception as e:
         _save(state="failed", finished=int(time.time()), error=str(e)[:300] or "Something went wrong.")
         audit(user, "-", "phone_selfupdate_failed", error=str(e)[:200], **who)
+        _tell(False, state.get("run") or {})
 
 
 class RunBody(BaseModel):

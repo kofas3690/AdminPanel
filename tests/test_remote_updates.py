@@ -138,10 +138,15 @@ check(st["state"] == "done" and st["version"] == "6.61.0", f"done, with the new 
 ops_seq = [c for c in m.calls if c[0] != "updates.job"]
 check(ops_seq == [("updates.start", "update"), ("updates.start", "upgrade"), ("ping", None)], f"refresh, then install, then ask the version: {ops_seq}")
 check(ops.get("/api/remote/updates?host=0123abcd").json()["state"] == "done", "an operator may look")
+EV = lambda: E.q("SELECT type, severity, title, detail FROM events WHERE type LIKE 'fleet_update_%' ORDER BY seq")
+ev = EV()
+check(ev and ev[-1][:3] == ("fleet_update_done", "ok", "debian1 updated to AdminPanel 6.61.0") and "boss" in ev[-1][3], f"6.62.2: an ok alert names the server and version: {ev[-1:]}")
 m = Machine(fail_kind="upgrade"); remote.call = m
 boss.post("/api/remote/updates", json={"host": "0123abcd", "confirm": "debian1"})
 st = wait_done()
 check(st["state"] == "failed" and "Installing the updates failed" in st["error"] and "exit status 100" in st["error"] and st["tail"] == ["upgrade line"], f"a failed upgrade: said, with its last lines: {st}")
+ev = EV()
+check(ev[-1][:3] == ("fleet_update_failed", "warning", "Updating debian1 failed") and "exit status 100" in ev[-1][3], f"6.62.2: a warning alert with the reason: {ev[-1:]}")
 m = Machine(fail_kind="update"); remote.call = m
 boss.post("/api/remote/updates", json={"host": "0123abcd", "confirm": "debian1"})
 st = wait_done()
