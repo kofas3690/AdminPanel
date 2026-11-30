@@ -98,6 +98,14 @@ check(kinds == {200: "automatic", 300: "panel"}, f"automatic updates and the pan
 check(r[0]["pid"] == 200 and r[0]["program"] == "unattended-upgrade" and r[0]["tty"] == "" and r[0]["started_by"] == "", f"the oldest first, the full program name, no terminal: {r[0]}")
 check(r[0]["locks"] == ["dpkg frontend"] and r[1]["locks"] == [], "only the holder has a lock")
 
+# 6.64.1: unattended-upgrade-shutdown --wait-for-signal waits all the time; it is not "using apt" unless it holds a lock
+procs = dict(base)
+procs[1428] = dict(comm="unattended-upgr", cmd="/usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal",
+                   cgroup="0::/system.slice/unattended-upgrades.service", age=98760)
+check(make(procs) == [], "the shutdown waiter of unattended-upgrades is not reported")
+r = make(procs, [(1428, "lock-frontend")])
+check(len(r) == 1 and r[0]["kind"] == "automatic", f"unless it holds a lock (it installs at shutdown): {r}")
+
 # 7. a lock holder this user cannot see (hidepid)
 r = make(dict(base), [(4242, "lock-frontend")])
 check(len(r) == 1 and r[0]["pid"] == 4242 and r[0]["kind"] == "hidden" and "sudo ps" in r[0]["hint"], f"a hidden holder is still named by number: {r}")

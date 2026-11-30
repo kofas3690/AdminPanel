@@ -153,8 +153,13 @@ def scan(me=None):
         return t
 
     roots = {}
+    def idle_shutdown_waiter(pid):
+        # 6.64.1: unattended-upgrade-shutdown --wait-for-signal runs all the time (its name is cut to the same 15
+        # letters as unattended-upgrade); it only waits for the machine to shut down
+        return b"unattended-upgrade-shutdown" in _bytes(pid, "cmdline", 400)
+
     for pid, st in procs.items():
-        if st[0] in WATCH:
+        if st[0] in WATCH and not (st[0] == "unattended-upgr" and pid not in holders and idle_shutdown_waiter(pid)):
             t = top(pid)
             roots.setdefault(t, [])
     for pid, names_ in holders.items():

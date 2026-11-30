@@ -237,13 +237,12 @@ step_user() {
 }
 
 step_2fa() {
-    local try ok=0
+    # 6.64.1: one QR code with three tries inside enroll_2fa.py (a new code on every try filled the app with entries)
     say "Two-step verification: scan the QR code with an authenticator app, then type the 6-digit code"
-    for try in 1 2 3; do
-        if ( cd "$APP" && runuser -u adminpanel -- "$PY" enroll_2fa.py ); then ok=1; break; fi
-        echo "That did not work. Trying again ($try of 3)."
-    done
-    [ "$ok" = 1 ] || warn "two-step verification was not set up. Run: sudo adminpanel-setup 2fa"
+    if command -v timedatectl >/dev/null 2>&1 && timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx no; then
+        warn "this server's clock is not synchronized, and the codes depend on the time. If the code is refused: sudo timedatectl set-ntp true"
+    fi
+    ( cd "$APP" && runuser -u adminpanel -- "$PY" enroll_2fa.py ) || warn "two-step verification was not set up. Run: sudo adminpanel-setup 2fa"
 }
 
 finish() {
