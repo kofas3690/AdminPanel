@@ -95,6 +95,8 @@ def classify(a):
         return "disk_health", "host", aid.split(":", 1)[-1], "disks", None      # 6.55.0: opens the phone's Disk health screen
     if kind == "certificate":
         return "certificate_expiring", "host", None, None, None
+    if kind == "clock":                       # 6.65.0
+        return {"clock-off": "clock_ntp_off", "clock-far": "clock_wrong"}.get(aid, "clock_unsynced"), "host", None, None, None
     if kind == "vpn":
         t = {"vpn-down": "vpn_down", "vpn-unprotected": "vpn_unprotected", "vpn-panel-open": "vpn_panel_open", "vpn-link": "vpn_link_lost", "vpn-never": "vpn_link_lost",
              "vpn-forwarding": "vpn_relay_broken", "vpn-relay-rule": "vpn_relay_broken", "vpn-udp": "vpn_port_closed"}.get(aid)

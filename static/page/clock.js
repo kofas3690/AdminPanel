@@ -41,6 +41,18 @@ function show(d) {
   $("ntpbtn").disabled = !d.can_ntp && !d.ntp;
   if (document.activeElement !== $("host")) $("host").value = d.hostname;
   fillZones(); tick();
+  health(d.health);
+}
+
+/* 6.65.0: a clock that is wrong breaks sign-in codes, certificates and update signatures; say so, with the fix */
+function health(h) {
+  const box = $("clockwarn");
+  if (!h || !h.problem) { box.hidden = true; return; }
+  box.hidden = false;
+  $("cwtitle").textContent = h.title + ".";
+  $("cwhint").textContent = h.hint + (h.sources ? ` (time servers usable: ${h.sources.usable} of ${h.sources.total})` : "");
+  $("cwrtc").hidden = h.problem !== "far";
+  $("cwresync").hidden = h.problem === "off";
 }
 async function load() { try { show(await api("/api/clock")); } catch (e) { say(false, e.message); } }
 
@@ -52,6 +64,15 @@ $("zsave").onclick = async () => {
 $("ntpbtn").onclick = async () => {
   const want = S.ntp ? "off" : "on";
   try { show(await post("/api/clock/ntp", { ntp: want })); say(true, "Network time turned " + want + "."); } catch (e) { say(false, e.message); }
+};
+$("cwresync").onclick = async () => {
+  $("cwresync").disabled = true;
+  try { show(await post("/api/clock/resync", {})); say(true, "Network time restarted."); } catch (e) { say(false, e.message); }
+  $("cwresync").disabled = false;
+};
+$("cwrtc").onclick = async () => {
+  if (!confirm("Set this server's clock from its hardware clock? Do this when the hardware clock is right (usual after a virtual machine was paused).")) return;
+  try { show(await post("/api/clock/from-rtc", {})); say(true, "The clock was set from the hardware clock. Now restart network time."); } catch (e) { say(false, e.message); }
 };
 $("hsave").onclick = async () => {
   const h = $("host").value.trim().toLowerCase(); if (!h || h === S.hostname) return;

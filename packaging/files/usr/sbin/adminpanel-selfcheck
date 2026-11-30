@@ -163,7 +163,7 @@ missing=$(for m in $missing; do echo "$m"; done | sort -u | tr '\n' ' ')
 missing="${missing% }"
 if [ -n "$missing" ]; then bad "programs the panel needs are missing. Run: sudo apt install $missing"
 else ok "the programs the panel needs are installed"; fi
-for t in "certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-common)" "dmidecode:hardware details (dmidecode)" "docker:Docker pages (docker.io, docker-compose-v2)" "mariadb:MariaDB overview (mariadb-client)" "psql:PostgreSQL overview (postgresql-client)"; do
+for t in "certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-common)" "dmidecode:hardware details (dmidecode)" "hwclock:setting the clock from the hardware clock on the Date & time page (util-linux-extra)" "docker:Docker pages (docker.io, docker-compose-v2)" "mariadb:MariaDB overview (mariadb-client)" "psql:PostgreSQL overview (postgresql-client)"; do
     have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"
 done
 # optional: a logo of this distribution for the sign-in page (the panel ships no logos of its own)
@@ -173,6 +173,14 @@ else
     note "no logo of this distribution was found for the sign-in page (optional; the panel's own mark is shown). Put <id>.svg or <id>.png in /etc/adminpanel/logos to add one"
 fi
 
+# The clock (6.65.0): sign-in codes, certificates and update signatures depend on it. Only reads.
+if [ -f /opt/adminpanel/clockhealth.py ]; then
+    cl=$(python3 -I /opt/adminpanel/clockhealth.py 2>/dev/null | head -1)
+    case "$cl" in
+        OK\ *)   ok "${cl#OK }" ;;
+        WARN\ *) note "${cl#WARN }" ;;
+    esac
+fi
 # Another program using apt (6.56.0): which one, in which terminal, and what to do. Only reads /proc.
 if [ -f /opt/adminpanel/aptbusy.py ]; then
     aptlines=$(python3 -I /opt/adminpanel/aptbusy.py 2>/dev/null)

@@ -7,6 +7,10 @@ import json, os, re, socket, subprocess, sys, tempfile
 
 TIMEDATECTL = "/usr/bin/timedatectl"
 HOSTNAMECTL = "/usr/bin/hostnamectl"
+SYSTEMCTL = "/usr/bin/systemctl"
+HWCLOCK = "/usr/sbin/hwclock"
+CHRONYC = "/usr/bin/chronyc"
+TIME_SERVICES = ("chrony", "systemd-timesyncd", "ntpsec", "ntp", "openntpd")
 HOSTS = "/etc/hosts"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 ZONE_RE = re.compile(r"[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}")
@@ -77,6 +81,50 @@ def cmd_hostname(name):
     print(json.dumps({"ok": True, "hostname": name, "hosts_updated": fix_hosts(old, name) if old != name else False}))
 
 
+def _active_time_service():
+    for s in TIME_SERVICES:
+        r = subprocess.run([SYSTEMCTL, "is-active", s + ".service"], capture_output=True, text=True, timeout=10, env=ENV, stdin=subprocess.DEVNULL)
+        if r.stdout.strip() == "active":
+            return s
+    return ""
+
+
+def cmd_resync():
+    """6.65.0: restart the time service (a fresh start also redoes NTS with a right clock), then, with chrony, step
+    the clock at once to what the servers say instead of correcting it slowly."""
+    svc = _active_time_service()
+    if not svc:
+        die("No time service is running. Turn network time on first.")
+    run([SYSTEMCTL, "restart", svc + ".service"])
+    stepped = False
+    if svc == "chrony" and os.path.exists(CHRONYC):
+        import time
+        for _ in range(10):                      # give chrony a few seconds to hear from its servers
+            time.sleep(2)
+            r = subprocess.run([CHRONYC, "-n", "-c", "sources"], capture_output=True, text=True, timeout=10, env=ENV, stdin=subprocess.DEVNULL)
+            if any(l.split(",")[1:2] in (["*"], ["+"]) for l in r.stdout.splitlines()):
+                break
+        r = subprocess.run([CHRONYC, "makestep"], capture_output=True, text=True, timeout=10, env=ENV, stdin=subprocess.DEVNULL)
+        stepped = r.returncode == 0
+    print(json.dumps({"ok": True, "service": svc, "stepped": stepped}))
+
+
+def cmd_from_rtc():
+    """6.65.0: set the system clock from the hardware clock, only while network time has not synchronized it (a
+    synchronized clock is better than any hardware clock) and only to a plausible date."""
+    show = run([TIMEDATECTL, "show"])
+    if "NTPSynchronized=yes" in show.split("\n"):
+        die("The clock is synchronized with network time already; it is not set from the hardware clock.")
+    if not os.path.exists(HWCLOCK):
+        die("hwclock is not installed (it comes with util-linux)")
+    out = run([HWCLOCK, "--get"])
+    m = re.search(r"(\d{4})-\d\d-\d\d", out)
+    if not m or not (2024 <= int(m.group(1)) <= 2100):
+        die("The hardware clock does not show a plausible date; the clock was not changed.")
+    run([HWCLOCK, "--hctosys"])
+    print(json.dumps({"ok": True, "hardware_clock": out.strip()[:60]}))
+
+
 def main():
     a = sys.argv[1:]
     if len(a) == 2 and a[0] == "timezone":
@@ -85,9 +133,13 @@ def main():
         return cmd_ntp(a[1])
     if len(a) == 2 and a[0] == "hostname":
         return cmd_hostname(a[1])
+    if a == ["resync"]:
+        return cmd_resync()
+    if a == ["from-rtc"]:
+        return cmd_from_rtc()
     if a == ["check"]:
         return print(json.dumps({"ok": True, "timedatectl": os.path.exists(TIMEDATECTL)}))
-    die("usage: timezone ZONE | ntp on|off | hostname NAME | check")
+    die("usage: timezone ZONE | ntp on|off | hostname NAME | resync | from-rtc | check")
 
 
 main()

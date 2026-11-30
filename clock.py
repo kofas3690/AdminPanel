@@ -45,7 +45,12 @@ def zones():
 @router.get("")
 def status(user: str = Depends(current_user)):
     p = props()
-    return {"available": bool(p), "now": int(time.time()), "timezone": p.get("Timezone", ""),
+    try:
+        import clockhealth
+        health = clockhealth.info()
+    except Exception:
+        health = None
+    return {"available": bool(p), "now": int(time.time()), "timezone": p.get("Timezone", ""), "health": health,
             "ntp": p.get("NTP") == "yes", "can_ntp": p.get("CanNTP") == "yes", "synced": p.get("NTPSynchronized") == "yes",
             "rtc_local": p.get("LocalRTC") == "yes", "hostname": socket.gethostname(), "zones": zones()}
 
@@ -90,3 +95,15 @@ def set_host(body: Host, request: Request, user: str = Depends(current_user)):
     if not HOST_RE.fullmatch(name):
         raise HTTPException(400, "A hostname uses lower-case letters, digits and hyphens, in parts of up to 63 characters")
     return call(request, user, "clock_hostname", name, "hostname", name)
+
+
+@router.post("/resync")
+def resync(request: Request, user: str = Depends(current_user)):
+    """6.65.0: restart network time (and with chrony, step the clock to the servers' time at once)."""
+    return call(request, user, "clock_resync", "-", "resync")
+
+
+@router.post("/from-rtc")
+def from_rtc(request: Request, user: str = Depends(current_user)):
+    """6.65.0: set the clock from the hardware clock; the helper refuses while network time has synchronized it."""
+    return call(request, user, "clock_from_rtc", "-", "from-rtc")

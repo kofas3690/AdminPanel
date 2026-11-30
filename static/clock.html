@@ -19,6 +19,11 @@
 time; there is no box to type a time into, because a hand-set clock drifts and breaks certificates and logins.</p>
 <p id="err" class="crit"></p>
 <p id="msg" class="ok"></p>
+<div id="clockwarn" class="busybox" hidden>
+  <p id="cwtitle"></p>
+  <div id="cwhint"></div>
+  <p class="row"><button id="cwresync">Restart network time</button> <button id="cwrtc" hidden>Set the clock from the hardware clock</button></p>
+</div>
 
 <div class="card">
   <h2>Clock</h2>
