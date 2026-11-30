@@ -25,9 +25,10 @@ def mk(c, pw, ro=False, name="Pixel"):
     j = c.post("/api/mobile/pair/start", json={"password": pw, "code": "123456", "name": name, "read_only": ro}).json()
     t = TestClient(app, base_url="https://testserver", client=("198.51.100.9", 5555)).post("/api/mobile/pair", json={"code": j["code"], "device": "Pixel 8"}).json()["token"]
     return phone_client(t)
+import fixturesave                 # 6.67.1: writes new fixtures only, never over a recorded one
 FIX = os.environ.get("FIXDIR", d + "/fix"); os.makedirs(FIX, exist_ok=True)
 def save(name, r):
-    open(f"{FIX}/{name}.json", "w").write(json.dumps({"status": r.status_code, "request_id_header": r.headers.get("x-request-id"), "body": r.json()}, indent=1, sort_keys=True))
+    fixturesave.save(FIX, name, r)
 fails = []
 def check(c, m):
     if not c:

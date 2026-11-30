@@ -30,11 +30,12 @@ app.dependency_overrides[current_user] = lambda: who["u"]
 async def rid(request, call_next):
     request.state.request_id = "r1"; request.state.phone = None; return await call_next(request)
 c = TestClient(app); B = "/api/mobile/v1"; K = {"Idempotency-Key": "restore-key-01"}
+import fixturesave                 # 6.67.1: writes new fixtures only, never over a recorded one
 FIX = os.environ.get("FIXDIR")      # when set, the real answers are also written as fixtures for the phone app's tests
 def save(name, r):
     if FIX:
         os.makedirs(FIX, exist_ok=True)
-        open(f"{FIX}/{name}.json", "w").write(json.dumps({"status": r.status_code, "request_id_header": r.headers.get("x-request-id"), "body": r.json()}, indent=1, sort_keys=True))
+        fixturesave.save(FIX, name, r)
 # off by default: no capability, nothing reachable, nothing reaches the helper
 assert backupphone.enabled() is False
 caps = c.get(B + "/capabilities").json()["data"]; assert caps["capabilities"]["restore"] is False and caps["features"]["restore"] is True

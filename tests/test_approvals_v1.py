@@ -27,9 +27,10 @@ def phone_client(token, ip="198.51.100.9"):
     c = TestClient(app, base_url="https://testserver", client=(ip, 5555)); c.headers.update({"Authorization": "Bearer " + token}); return c
 def pair(code, ip="198.51.100.9"):
     return TestClient(app, base_url="https://testserver", client=(ip, 5555)).post("/api/mobile/pair", json={"code": code, "device": "Pixel 8"})
+import fixturesave                 # 6.67.1: writes new fixtures only, never over a recorded one
 FIX = os.environ.get("FIXDIR", d + "/fix"); os.makedirs(FIX, exist_ok=True)
 def save(name, r):
-    open(f"{FIX}/{name}.json", "w").write(json.dumps({"status": r.status_code, "request_id_header": r.headers.get("x-request-id"), "body": r.json()}, indent=1, sort_keys=True))
+    fixturesave.save(FIX, name, r)
 def mk(c, pw, ro=False, name="Pixel"):
     j = start(c, pw, name=name, ro=ro).json(); return phone_client(pair(j["code"]).json()["token"])
 

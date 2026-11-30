@@ -105,6 +105,7 @@ check([a["id"] for a in alerts.scan()[1]] == ["disk:/"], "a failing VPN check ne
 
 # ---- the phone's alert list: events, deep link to the VPN screen, and a calm event when it clears
 import mobileevents as E
+import fixturesave                 # 6.67.1: writes new fixtures only, never over a recorded one
 FIX = os.environ.get("FIXDIR", d + "/fix"); os.makedirs(FIX, exist_ok=True)
 M = {"alerts": []}
 alerts.scan = lambda: ({}, list(M["alerts"]), [])
@@ -155,7 +156,7 @@ check(r.status_code == 200, r.text[:200])
 items = r.json()["data"]["items"]
 check(any(i["type"] == "vpn_server_lost" and i["deep_link"]["screen"] == "vpn" and i["target"] == {"kind": "vpn_server", "name": "10.77.0.129"} for i in items),
       f"the phone sees the VPN events with their deep link: {items[:2]}")
-open(f"{FIX}/notifications_vpn_641.json", "w").write(json.dumps({"status": r.status_code, "request_id_header": r.headers.get("x-request-id"), "body": r.json()}, indent=1, sort_keys=True))
+fixturesave.save(FIX, "notifications_vpn_641", r)
 
 print("\n".join(fails) if fails else "vpn alerts ok")
 sys.exit(1 if fails else 0)

@@ -7,9 +7,10 @@ from fastapi.testclient import TestClient
 import network, mobilevpn as MV, mobileapi, roles, auth
 from auth import current_user
 
+import fixturesave                 # 6.67.1: writes new fixtures only, never over a recorded one
 FIX = os.environ.get("FIXDIR", d + "/fix"); os.makedirs(FIX, exist_ok=True)
 def save(name, r):
-    open(f"{FIX}/{name}.json", "w").write(json.dumps({"status": r.status_code, "request_id_header": r.headers.get("x-request-id"), "body": r.json()}, indent=1, sort_keys=True))
+    fixturesave.save(FIX, name, r)
 
 FW_OK = {"active": True, "udp_open": True, "panel_open": True, "relay_rule": True}
 HUB = {"available": True, "kernel": True, "pending": None, "enabled": True, "name": "adminvpn", "host": "16.192.106.140", "your_ip": "10.77.0.3",
