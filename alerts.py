@@ -164,6 +164,15 @@ def clock_alerts(cfg):
     return [{"id": "clock-" + h["problem"], "severity": "warning", "kind": "clock", "title": h["title"], "detail": h["hint"], "link": "/clock.html"}]
 
 
+def fleet_clock_alerts(cfg):
+    """6.67.0: a server on the Servers page whose clock is more than 2 minutes from this one's (fleet.py)."""
+    try:
+        import fleet
+        return fleet.clock_alerts(cfg)
+    except Exception:
+        return []
+
+
 def vpn_alerts(cfg):
     """The Quick VPN is not running, not protected, or lost a server (see vpnhealth.py). Never breaks the other alerts."""
     try:
@@ -175,7 +184,7 @@ def vpn_alerts(cfg):
 
 def scan():
     cfg = settings()
-    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg)
+    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg)
     active = [a for a in found if not a.get("muted")]
     active.sort(key=lambda a: (ORDER[a["severity"]], a["title"]))
     return cfg, active, [a for a in found if a.get("muted")]

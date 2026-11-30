@@ -5,7 +5,7 @@ administrators, 2FA and audit log. This page only asks each one "are you there, 
 are you?" (GET /api/health, which needs no login and tells nothing else), and pins the other
 server's TLS certificate so a changed or swapped certificate is noticed.
 """
-import hashlib, ipaddress, json, socket, ssl, threading, time, uuid
+import email.utils, hashlib, ipaddress, json, socket, ssl, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -105,6 +105,7 @@ def ask(url, pin=None):
         if pin and fp != pin:
             return {"status": "cert_changed", "fp": fp, "ms": int((time.time() - t0) * 1000)}
         shown = f"[{host}]" if ":" in host else host
+        t_send = time.time()
         tls.sendall((f"GET /api/health HTTP/1.1\r\nHost: {shown}:{port}\r\nUser-Agent: adminpanel-fleet\r\n"
                      "Accept: application/json\r\nConnection: close\r\n\r\n").encode())
         data = b""
@@ -113,6 +114,7 @@ def ask(url, pin=None):
             if not chunk:
                 break
             data += chunk
+        t_recv = time.time()
         head, _, body = data.partition(b"\r\n\r\n")
         if not head.startswith(b"HTTP/1.1 200") and not head.startswith(b"HTTP/1.0 200"):
             return {"status": "not_adminpanel", "fp": fp, "ms": int((time.time() - t0) * 1000)}
@@ -122,7 +124,11 @@ def ask(url, pin=None):
             j = None
         if not isinstance(j, dict) or j.get("app") != "adminpanel" or not isinstance(j.get("version"), str):
             return {"status": "not_adminpanel", "fp": fp, "ms": int((time.time() - t0) * 1000)}
-        return {"status": "up", "fp": fp, "version": j["version"][:40], "ms": int((time.time() - t0) * 1000)}
+        out = {"status": "up", "fp": fp, "version": j["version"][:40], "ms": int((time.time() - t0) * 1000)}
+        skew = clock_skew(head, t_send, t_recv)
+        if skew is not None:
+            out["skew"] = skew
+        return out
     except (OSError, ssl.SSLError) as e:
         return {"status": "down", "error": short_error(e), "ms": int((time.time() - t0) * 1000)}
     finally:
@@ -132,6 +138,76 @@ def ask(url, pin=None):
                     s.close()
             except OSError:
                 pass
+
+
+# ------------------------------------------------------------------ 6.67.0: whose clock is off
+CLOCK_FAR = 120                              # seconds: as clockhealth.FAR; sign-in codes fail long before this
+CLOCK_EVERY = 600                            # seconds between the alerts' own look at every server
+
+
+def clock_skew(head, t_send, t_recv):
+    """How many seconds the other server's clock is ahead of this one's (negative: behind), from the Date header every
+    web server sends (so this asks nothing new), or None. The Date header has whole seconds, so it is right to a second
+    or so; the time on the way is taken off by comparing with the middle of the request."""
+    for line in head.split(b"\r\n")[1:]:
+        k, _, v = line.partition(b":")
+        if k.strip().lower() == b"date":
+            try:
+                d = email.utils.parsedate_to_datetime(v.decode("ascii", "replace").strip())
+            except (TypeError, ValueError, IndexError):
+                return None
+            if d is None or d.tzinfo is None:
+                return None
+            s = d.timestamp() - (t_send + t_recv) / 2
+            return int(round(s)) if abs(s) < 10 * 365 * 86400 else None
+    return None
+
+
+def skew_words(s):
+    """"5 h 5 min behind", "3 min ahead of" (this server's clock)."""
+    a = abs(s)
+    amount = f"{a} s" if a < 120 else f"{a // 60} min" if a < 7200 else f"{a // 3600} h {a % 3600 // 60} min"
+    return amount + (" behind" if s < 0 else " ahead of")
+
+
+_clock_look = [0.0]
+
+
+def _look_all():
+    for hid, rec in list(hosts.items()):
+        try:
+            status_of(hid, rec, fresh=True)
+        except Exception:
+            pass
+
+
+def clock_alerts(cfg=None):
+    """6.67.0: one alert per listed server whose clock is more than 2 minutes from this server's, while this server's own
+    clock is synchronized (otherwise this server's own clock alert says what is wrong, and no comparison is trusted).
+    It reads only what the last look found, so the Alerts page never waits for the network; every 10 minutes it starts a
+    fresh look at every listed server in the background."""
+    now = time.time()
+    if hosts.items() and now - _clock_look[0] >= CLOCK_EVERY:
+        _clock_look[0] = now
+        _pool.submit(_look_all)
+    try:
+        import clockhealth
+        if not clockhealth.info().get("synced"):
+            return []
+    except Exception:
+        return []
+    out = []
+    for hid, rec in hosts.items():
+        with _cache_lock:
+            hit = _cache.get(hid)
+        st = hit[1] if hit and hit[2] == rec.get("fp") and now - hit[0] < 2 * CLOCK_EVERY else None
+        if not st or st.get("status") != "up" or not isinstance(st.get("skew"), int) or abs(st["skew"]) <= CLOCK_FAR:
+            continue
+        out.append({"id": "fleet-clock:" + hid, "severity": "warning", "kind": "fleet-clock", "host": rec["name"],
+                    "title": f"{rec['name']}: its clock is {skew_words(st['skew'])} this server's",
+                    "detail": "Sign-in codes (two-step verification) fail there while its clock is wrong. Open its Date & time page: "
+                              "it says what is wrong and can fix it.", "link": "/fleet.html"})
+    return out
 
 
 def short_error(e):
@@ -186,6 +262,14 @@ def list_hosts(user: str = Depends(current_user)):
     for x in out:
         x["remote"] = remote_match(x["url"])
     me = {"name": socket.gethostname(), "version": own_version()}
+    try:
+        import clockhealth
+        c = clockhealth.info()
+        me["clock"] = {"synced": c["synced"], "problem": c["problem"], "title": c["title"]}       # 6.67.0
+    except Exception:
+        me["clock"] = None
+    for x in out:
+        x["clock_off"] = isinstance(x.get("skew"), int) and abs(x["skew"]) > CLOCK_FAR
     newest = behind_marks(me, out)
     return {"self": me, "hosts": out, "newest": newest,
             "behind": sum(1 for x in [me, *out] if x.get("behind"))}

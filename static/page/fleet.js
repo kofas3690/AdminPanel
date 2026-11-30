@@ -114,6 +114,50 @@ async function startUpdate(h) {
   pollSoon();
 }
 
+/* 6.67.0: whose clock is off. Every web server sends its time with each answer (the Date header), so this page compares
+   each server's clock with this one's without asking anything new. More than 2 minutes apart: sign-in codes fail. */
+function skewWords(s) {
+  const a = Math.abs(s);
+  const amount = a < 120 ? `${a} s` : a < 7200 ? `${Math.floor(a / 60)} min` : `${Math.floor(a / 3600)} h ${Math.floor((a % 3600) / 60)} min`;
+  return amount + (s < 0 ? " behind" : " ahead of");
+}
+function clockLink(url) {
+  const a = el("a", "", "Date & time");
+  a.href = url.replace(/\/$/, "") + "/clock.html"; a.target = "_blank"; a.rel = "noopener noreferrer";
+  return a;
+}
+function clockParts(h, td) {
+  if (!h.clock_off || typeof h.skew !== "number") return;
+  const box = el("div", "muted");
+  box.append(el("span", "pill bad", "Clock"), document.createTextNode(" " + skewWords(h.skew) + " this server's "));
+  if (/^https:\/\/[^\s"'<>]+$/.test(h.url)) box.append(clockLink(h.url));
+  td.append(box);
+}
+function clockSummary(data) {
+  const s = $("csum");
+  if (!s) return;
+  const me = data.self.clock;
+  const off = data.hosts.filter((h) => h.clock_off);
+  if (me && me.problem) {
+    s.textContent = `This server's clock: ${me.title}. Fix it on its Date & time page first; until then the other servers' clocks are not compared.`;
+    s.className = "warn"; return;
+  }
+  if (!off.length) {
+    const up = data.hosts.filter((h) => typeof h.skew === "number").length;
+    s.textContent = up ? `The clocks of all ${up + 1} servers that answered agree within 2 minutes${me && me.synced ? "; this server's clock is synchronized" : ""}.` : "";
+    s.className = "muted"; return;
+  }
+  s.textContent = `${off.length} server${off.length === 1 ? "'s clock is" : "s' clocks are"} more than 2 minutes from this server's: ` +
+    off.map((h) => `${h.name} (${skewWords(h.skew)})`).join(", ") + ". Sign-in codes fail there; its Date & time page can fix it.";
+  s.className = "warn";
+}
+function selfClock(td, me) {
+  if (!me || !me.problem) return;
+  const box = el("div", "muted");
+  box.append(el("span", "pill bad", "Clock"), document.createTextNode(" " + me.title + " "), clockLink(location.origin));
+  td.append(box);
+}
+
 let lastData = null;
 function renderLast() { if (lastData) render(lastData); }
 
@@ -190,7 +234,7 @@ function render(data) {
   rows.replaceChildren();
   const me = el("tr");
   const n = el("td"); n.append(el("strong", "", data.self.name), document.createTextNode(" "), el("span", "muted", "(this server)"));
-  me.append(n, el("td", "muted", "this page"), (() => { const t = el("td"); t.append(el("span", "pill on", "Up")); return t; })(),
+  me.append(n, el("td", "muted", "this page"), (() => { const t = el("td"); t.append(el("span", "pill on", "Up")); selfClock(t, data.self.clock); return t; })(),
             versionCell(data.self.version, data.self.behind, location.origin), el("td"));
   rows.append(me);
   for (const h of data.hosts) {
@@ -199,6 +243,7 @@ function render(data) {
     const a = el("td"); a.append(openLink(h.url)); tr.append(a);
     const s = el("td"); s.append(pill(h.status));
     if (h.status === "down" && h.error) s.append(document.createTextNode(" "), el("span", "muted", h.error));
+    clockParts(h, s);
     tr.append(s);
     const vc = versionCell(h.version, h.behind, h.url);
     if (h.remote) updateParts(h, vc);
@@ -216,6 +261,7 @@ function render(data) {
     rows.append(tr);
   }
   summary(data);
+  clockSummary(data);
   batchParts(data);
   if (!data.hosts.length) {
     const tr = el("tr"); const td = el("td", "muted", "No other servers yet. Use “Add a server” below.");
