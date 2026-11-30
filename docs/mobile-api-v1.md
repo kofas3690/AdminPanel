@@ -411,3 +411,15 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `can_update` is true when this phone may start it; `needs_approval` is true when its role could, but this server wants an approval first (ask with `POST /approvals` `updates_install`, section 15).
 - `state` is `none`, `running`, `done` or `failed`. `step` is `update` or `upgrade`, and `words` says it in plain English. `from` is the version before; `version` is this panel's version now (after a done update, the new one). `tail` has the last lines the job printed, while running or after a failure.
 - Installing AdminPanel restarts the panel, so a phone following it sees the server go away for a short while; keep asking `GET /panel-update/run`. The result survives the restart.
+
+## 33. Scheduled updates of the servers (since 6.64.0, `features.fleet_schedule`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /fleet-schedule` | anyone who may view | `{enabled, day, time, tz, next, days, last, machines, batch}` |
+| `PUT /fleet-schedule` `{enabled, day, time}` | `fleet_schedule` (administrators on a full phone); Idempotency-Key | the same as GET |
+
+- The schedule of this server's Servers page (6.63.0): at `day` (`daily`, `mon` ... `sun`) and `time` (`HH:MM`, this server's local time, zone `tz`), the servers that are behind, on the remote list and allowed are updated one after another, stopping at the first failure. `days` maps each `day` value to its English name.
+- `next` is the next run as epoch seconds, or null when off. `last` is `{at, note, count}` of the last run, or null. `machines` is how many servers are on the remote list (with none, a schedule does nothing).
+- `batch` is the update of several servers now or last: `{state: none|running|finished, at, names, note, scheduled}`.
+- Each server's result also arrives as an alert (`fleet_update_done`, `fleet_update_failed`, `fleet_update_skipped`, section 7).
