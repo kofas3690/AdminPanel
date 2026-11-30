@@ -71,7 +71,7 @@ Polling, push, the alert history, the audit log and the incident timeline all us
 
 - `id`: unique per server and never reused. The app de-duplicates on **server profile ID + event `id`**.
 - `severity`: `critical`, `warning`, `info`, `ok`. `type` is one of: `service_failed`, `service_recovered`, `backup_failed`, `backup_succeeded`, `backup_overdue`, `backup_grew` (since 6.30.0), `backup_missing` (since 6.32.0), `backup_damaged` (since 6.33.0), `vpn_down`, `vpn_unprotected`, `vpn_server_lost`, `vpn_link_lost`, `vpn_relay_broken`, `vpn_port_closed`, `vpn_problem` and `vpn_recovered` (since 6.41.0), `vpn_panel_open` (since 6.44.0), `security_updates`, `updates_installed`, `reboot_required`, `reboot_started`, `disk_high`, `cpu_high`, `memory_high`, `login_failed`, `phone_paired`, `phone_revoked`, `disk_health`, `certificate_expiring`, `alert`, `maintenance_started`, `maintenance_ended`, `service_action`, `updates_run`, `backup_run`, `schedule_set`, `apt_held` and `apt_free` (since 6.58.0, both with `screen` `updates`), `self_update_done` and `self_update_failed` (since 6.62.2, `screen` `updates`: this server updated from a phone), `fleet_update_done` and `fleet_update_failed` (since 6.62.2, no screen: a server updated from this server's Servers page), `fleet_update_skipped` (since 6.63.0, warning: a scheduled update found servers behind but could update none of them), `clock_wrong`, `clock_ntp_off` and `clock_unsynced` (since 6.65.0, warning: the clock is far from the hardware clock, network time is off, or not synchronized for 30 minutes; sign-in codes may fail). New types may appear; an unknown type is shown with its `title` and a generic icon.
-- `target.kind`: `service`, `update`, `backup`, `host`, `phone`, `maintenance`, `vpn_server` (its `name` is the server's VPN address, since 6.41.0). `deep_link.screen`: `service`, `updates`, `backups`, `performance`, `audit`, `maintenance`, `vpn` (since 6.41.0). An unknown screen opens the alert detail.
+- `target.kind`: `service`, `update`, `backup`, `host`, `phone`, `maintenance`, `vpn_server` (its `name` is the server's VPN address, since 6.41.0). `deep_link.screen`: `service`, `updates`, `backups`, `performance`, `audit`, `maintenance`, `vpn` (since 6.41.0), `disks` (since 6.55.0), `clock` (since 6.66.0). An unknown screen opens the alert detail.
 - `actor` (`{"user": "...", "phone_id": "..."}` or null) and `result` (`ok`, `failed` or null) are filled for things a person did, which is what makes an event an audit entry. `request_id` links it to the request that caused it.
 - Never in an event: tokens, passwords, certificate fingerprints, file contents. A push message carries only `id`, `type`, `severity` and `title`; the app fetches details over the pinned connection.
 
@@ -423,3 +423,16 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `next` is the next run as epoch seconds, or null when off. `last` is `{at, note, count}` of the last run, or null. `machines` is how many servers are on the remote list (with none, a schedule does nothing).
 - `batch` is the update of several servers now or last: `{state: none|running|finished, at, names, note, scheduled}`.
 - Each server's result also arrives as an alert (`fleet_update_done`, `fleet_update_failed`, `fleet_update_skipped`, section 7).
+
+## 34. The clock (since 6.66.0, `features.clock`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /clock` | anyone who may view | `{available, now, timezone, ntp, synced, service, rtc_offset, sources, problem, title, hint}` |
+| `POST /clock/fix` `{action}` | `clock_fix` (operators and administrators on a full phone); Idempotency-Key | `{action, clock}`: `clock` is the same as GET, after the fix |
+
+- The same as the Date & time page's warning box (6.65.0). `synced`: network time has confirmed the time. `service`: `chrony`, `systemd-timesyncd`, `ntpsec`, `ntp`, `openntpd` or empty. `rtc_offset`: seconds the clock is ahead of the hardware clock (negative: behind), or null when the hardware clock keeps local time or cannot be read. `sources`: `{usable, total}` time servers of chrony, or null without chrony.
+- `problem`: empty, `off` (network time off), `far` (not synchronized and more than 2 minutes from the hardware clock) or `unsynced` (not synchronized for 30 minutes). `title` and `hint` say it in words, with the commands to type; empty when there is no problem.
+- `action` `resync` restarts network time (with chrony it waits up to 20 seconds for a usable time server, then corrects the clock at once). `from-rtc` sets the clock from the hardware clock; it is refused (400, with the reason) while network time has synchronized the clock, or when the hardware clock's date is not between 2024 and 2100. A phone should ask before `from-rtc`.
+- `available` is false where there is no `timedatectl` (a container); then nothing else means anything.
+- The alerts `clock_wrong`, `clock_ntp_off` and `clock_unsynced` (section 7) open the `clock` screen since 6.66.0.

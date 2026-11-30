@@ -30,6 +30,7 @@ import mobiledisks                       # disk health for the phone (v1 router;
 import mobileaptbusy                     # who is holding apt, for the phone (v1 router; must come before include_router)
 import mobileselfupdate                  # update this server from the phone (v1 router; must come before include_router)
 import mobilefleetsched                  # scheduled updates of the servers, on the phone (v1 router; must come before include_router)
+import mobileclock                       # the clock, on the phone (v1 router; must come before include_router)
 import mobilemetrics                     # registers the performance-history route on the v1 router (must come before include_router)
 import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)
 from mobileapi import router as mobileapi_router
