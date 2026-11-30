@@ -316,3 +316,7 @@ body.login { visibility: visible; animation: none; display: grid; place-items: c
 .reltext.md th, .reltext.md td { border: 1px solid var(--line, #8884); padding: .25em .5em; text-align: left; vertical-align: top; }
 /* 6.61.0 Servers page: the last lines of an update running on another server */
 pre.updtail { max-height: 14em; overflow: auto; font-size: .85em; white-space: pre-wrap; overflow-wrap: anywhere; margin: .3em 0; }
+/* 6.63.0 Servers page: scheduled updates */
+.schedbox { margin: .4em 0 .8em; }
+.schedbox > summary { cursor: pointer; }
+.schedbox .row { display: flex; flex-wrap: wrap; gap: .6em 1em; align-items: center; }

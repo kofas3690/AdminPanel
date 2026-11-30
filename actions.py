@@ -171,8 +171,9 @@ def updates_job():
     lines = ["".join(ch for ch in l if ch == "\t" or ord(ch) >= 32)[:300] for l in tail.splitlines()[-15:]]
     r = _run([SYSTEMCTL, "is-active", APT_UNIT])
     rc = _read("apt-job.rc", 10)
+    a = _run(["sudo", "-n", "-l", APT_HELPER, "upgrade"])          # 6.63.0: only asks whether it is allowed; runs nothing
     return {"id": _read("apt-job.id", 40), "kind": _read("apt-job.kind", 100), "running": r.stdout.strip() in ("active", "activating", "deactivating", "reloading"),
-            "rc": int(rc) if rc.lstrip("-").isdigit() else None, "tail": lines, "busy": update_running()}
+            "rc": int(rc) if rc.lstrip("-").isdigit() else None, "tail": lines, "busy": update_running(), "allowed": a.returncode == 0}
 
 
 def _meminfo():

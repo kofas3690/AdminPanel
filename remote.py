@@ -275,7 +275,7 @@ def _run_updates(hid, name, user, ip):
         _set(hid, state="done", step="", words="Done", version=version, finished=int(time.time()))
         audit(user, ip, "remote_updates_done", host=hid, host_name=name, version=version)
         _tell("fleet_update_done", "ok", f"{name} updated" + (f" to AdminPanel {version}" if version else ""),
-              f"Its package lists were refreshed and its updates installed (started by {user} on the Servers page).")
+              "Its package lists were refreshed and its updates installed " + ("(on schedule)." if user == "schedule" else f"(started by {user} on the Servers page)."))
     except RemoteError as e:
         msg = e.message
         if e.status == 404 and "unknown operation" in msg:
@@ -373,6 +373,11 @@ def api_updates_all(body: AllBody, request: Request, user: str = Depends(current
             ids.append(hid)
     if not ids:
         raise HTTPException(400, "No machines given")
+    _start_batch(ids, user, request.client.host)
+    return {"ok": True, "message": f"Updating {len(ids)} machines, one after another. You can close this page."}
+
+
+def _start_batch(ids, user, ip, scheduled=False):
     with _jobs_lock:
         if _batch.get("state") == "running":
             raise HTTPException(409, "An update of several machines is running already.")
@@ -381,11 +386,11 @@ def api_updates_all(body: AllBody, request: Request, user: str = Depends(current
             raise HTTPException(409, f"{host_label(busy[0])} is being updated already.")
         names = [host_label(h) for h in ids]
         _batch.clear()
-        _batch.update(state="running", ids=ids, names=names, at=0, stop=False, note="", by=user, started=int(time.time()), changed=int(time.time()))
-    ip = request.client.host
-    audit(user, ip, "remote_updates_all_started", count=len(ids), hosts=",".join(names)[:200])
+        _batch.update(state="running", ids=ids, names=names, at=0, stop=False, note="", by=user, scheduled=scheduled,
+                      started=int(time.time()), changed=int(time.time()))
+    audit(user, ip, "remote_updates_all_started", count=len(ids), hosts=",".join(names)[:200], scheduled=scheduled)
     threading.Thread(target=_run_batch, args=(ids, names, user, ip), name="remote-updates-all", daemon=True).start()
-    return {"ok": True, "message": f"Updating {len(ids)} machines, one after another. You can close this page."}
+    return names
 
 
 @router.post("/updates/all/stop")
@@ -402,3 +407,154 @@ def api_updates_all_stop(request: Request, user: str = Depends(current_user)):
 def api_updates_all_state(user: str = Depends(current_user)):
     with _jobs_lock:
         return dict(_batch)
+
+
+# ---- 6.63.0: update all behind on a schedule
+# A day (every day, or one weekday) and a time, in this server's local time. At that time, the servers on the Servers
+# page that are behind, on the remote list, and allowed (remote-updates on, asked with `sudo -l` there, which runs
+# nothing) are updated one after another, as with Update all behind; it stops at the first that fails. A server that
+# does not answer, or is not allowed, is left out and named. If the panel is down at that minute, it still runs within
+# the next 30 minutes; after that the slot is missed and the next one counts.
+schedule = PersistentDict("fleet_update_schedule")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+DAY_NAMES = {"daily": "Every day", "mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
+             "sat": "Saturday", "sun": "Sunday"}
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+WINDOW = 1800
+
+
+def _sched():
+    s = schedule.get("cfg") or {}
+    day = s.get("day") if s.get("day") in DAY_NAMES else "sun"
+    t = s.get("time") if isinstance(s.get("time"), str) and TIME_RE.match(s.get("time")) else "03:00"
+    return {"enabled": s.get("enabled") is True, "day": day, "time": t}
+
+
+def _slot_start(cfg, lt):
+    """The start of today's slot as epoch seconds, or None when there is none today."""
+    if cfg["day"] != "daily" and DAYS[lt.tm_wday] != cfg["day"]:
+        return None
+    hh, mm = (int(x) for x in cfg["time"].split(":"))
+    return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+
+
+def due(now=None):
+    """The key of the slot that should run now ("2026-11-30 03:00"), or None."""
+    cfg = _sched()
+    if not cfg["enabled"]:
+        return None
+    now = time.time() if now is None else now
+    lt = time.localtime(now)
+    start = _slot_start(cfg, lt)
+    if start is None or not (start <= now < start + WINDOW):
+        return None
+    key = time.strftime("%Y-%m-%d ", lt) + cfg["time"]
+    return None if schedule.get("slot") == key else key
+
+
+def next_run(now=None):
+    cfg = _sched()
+    if not cfg["enabled"]:
+        return None
+    now = time.time() if now is None else now
+    for d in range(0, 8):
+        lt = time.localtime(now + d * 86400)
+        start = _slot_start(cfg, lt)
+        if start is not None and start > now:
+            return int(start)
+    return None
+
+
+def run_scheduled(key):
+    """Runs one slot: picks the servers, checks each is allowed, starts the batch. Records what happened."""
+    schedule["slot"] = key
+    import fleet
+    picked, skipped = [], []
+    try:
+        rows = fleet.list_hosts("schedule")
+    except Exception:
+        rows = {"hosts": []}
+    for h in rows.get("hosts", []):
+        if not (h.get("behind") and h.get("remote")):
+            continue
+        try:
+            job = call(h["remote"], "updates.job")
+        except RemoteError as e:
+            skipped.append(f"{h['name']} (did not answer: {e.message[:80]})")
+            continue
+        if not isinstance(job, dict) or "allowed" not in job:
+            skipped.append(f"{h['name']} (its AdminPanel is older than 6.63.0; update it once by hand)")
+            continue
+        if job.get("allowed") is not True:
+            skipped.append(f"{h['name']} (not allowed there: sudo adminpanel-setup remote-updates on)")
+            continue
+        if job.get("running"):
+            skipped.append(f"{h['name']} (an update job is running there)")
+            continue
+        picked.append(h["remote"])
+    note = ""
+    if picked:
+        try:
+            names = _start_batch(picked, "schedule", "-", scheduled=True)
+            note = f"Started: {', '.join(names)}."
+        except HTTPException as e:
+            note = f"Not started: {e.detail}"
+            picked = []
+    else:
+        note = "Nothing to update: no server here is behind and allowed."
+    if skipped:
+        note += " Left out: " + "; ".join(skipped) + "."
+    schedule["last"] = {"slot": key, "at": int(time.time()), "note": note[:600], "count": len(picked)}
+    audit("schedule", "-", "remote_updates_scheduled", slot=key, count=len(picked), note=note[:200])
+    if skipped and not picked:
+        _tell("fleet_update_skipped", "warning", "Scheduled update: nothing was updated", note[:400])
+
+
+def _schedule_worker():
+    while True:
+        try:
+            key = due()
+            if key:
+                run_scheduled(key)
+        except Exception:
+            pass
+        time.sleep(30)
+
+
+def start_schedule():
+    threading.Thread(target=_schedule_worker, name="remote-update-schedule", daemon=True).start()
+
+
+class ScheduleBody(BaseModel):
+    enabled: bool
+    day: str
+    time: str
+
+
+def _schedule_view():
+    cfg = _sched()
+    nxt = next_run()
+    return {**cfg, "next": nxt, "next_text": time.strftime("%a %d %b %H:%M", time.localtime(nxt)) if nxt else "",
+            "last": schedule.get("last") or None, "days": DAY_NAMES, "tz": time.strftime("%Z")}
+
+
+@router.get("/updates/schedule")
+def api_schedule(user: str = Depends(current_user)):
+    return _schedule_view()
+
+
+@router.put("/updates/schedule")
+def api_schedule_set(body: ScheduleBody, request: Request, user: str = Depends(current_user)):
+    if body.day not in DAY_NAMES:
+        raise HTTPException(400, "Pick every day or a day of the week")
+    if not TIME_RE.match(body.time.strip()):
+        raise HTTPException(400, "Give the time as HH:MM, 24-hour, for example 03:00")
+    schedule["cfg"] = {"enabled": bool(body.enabled), "day": body.day, "time": body.time.strip()}
+    if body.enabled:
+        # a slot that is already open right now (set at 03:10 for 03:00) does not run at once; the next one counts
+        lt = time.localtime()
+        start = _slot_start(_sched(), lt)
+        if start is not None and start <= time.time() < start + WINDOW:
+            schedule["slot"] = time.strftime("%Y-%m-%d ", lt) + _sched()["time"]
+    audit(user, request.client.host, "remote_updates_schedule", enabled=bool(body.enabled), day=body.day, time=body.time.strip())
+    return _schedule_view()

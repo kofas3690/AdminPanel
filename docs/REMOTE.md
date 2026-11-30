@@ -90,6 +90,13 @@ That adds one sudo rule, `/etc/sudoers.d/adminpanel-remote-apt`. It lets `adminp
 
 **Several at once (6.62.1).** With two or more such servers behind, **Update all behind (N)** updates them one after another, here in the background. Type *update all* to confirm. It stops at the first that fails; **Stop after this server** ends it once the current one is done.
 
+**On a schedule (6.63.0).** Under **Scheduled updates** on the Servers page, choose every day or one weekday and a time (this server's local time). The panel then updates these servers one after another, as with Update all behind:
+- behind;
+- on the remote list;
+- allowed. The panel asks each with `sudo -n -l`, which runs nothing.
+
+Servers that do not answer or are not allowed are left out and named in *Last run*. A warning alert is sent if that leaves nothing to update. If the panel is down at that time, it still runs within the next 30 minutes.
+
 A machine needs AdminPanel 6.61.0 or later for this, so update each one once on its own panel first.
 
 **Who can do what:**

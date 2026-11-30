@@ -279,6 +279,30 @@ $("save").addEventListener("submit", async (e) => {
   load();
 });
 
+/* 6.63.0: scheduled updates */
+function schedShow(s) {
+  const sel = $("schedday");
+  if (!sel.options.length) for (const [k, v] of Object.entries(s.days || {})) sel.append(new Option(v, k));
+  $("schedon").checked = !!s.enabled;
+  sel.value = s.day;
+  $("schedtime").value = s.time;
+  $("schedtz").textContent = s.tz || "local time";
+  $("schedsum").textContent = s.enabled ? `${(s.days || {})[s.day] || s.day} at ${s.time}` + (s.next_text ? `, next ${s.next_text}` : "") : "off";
+  const l = s.last;
+  $("schedlast").textContent = l ? `Last run ${new Date(l.at * 1000).toLocaleString()}: ${l.note}` : "It has not run yet.";
+}
+async function schedLoad() {
+  try { const r = await api("/api/remote/updates/schedule"); if (r.ok) schedShow(await r.json()); } catch (e) {}
+}
+$("schedsave").addEventListener("click", async () => {
+  const r = await api("/api/remote/updates/schedule", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled: $("schedon").checked, day: $("schedday").value, time: $("schedtime").value }) });
+  if (!r.ok) { say(await errText(r), true); return; }
+  schedShow(await r.json());
+  say("Saved.");
+});
+
 load();
-fetchBatch();               // 6.62.1: an update of several servers that is running already
+fetchBatch();
+schedLoad();               // 6.62.1: an update of several servers that is running already
 setInterval(() => { if (!document.hidden) load(); }, 30000);

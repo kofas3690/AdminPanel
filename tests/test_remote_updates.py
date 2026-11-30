@@ -218,6 +218,86 @@ check(r.status_code == 409 and "debian1" in r.text, f"one is being updated alrea
 remote._jobs["0123abcd"] = {"state": "done"}
 remote.call = Machine()
 
+# ---- 6.63.0: the machine says whether the central panel may update it (sudo -l, runs nothing)
+actions._run = fake_run(0)
+runs.clear()
+r = ask("updates.job")["result"]
+check(r["allowed"] is True and ["sudo", "-n", "-l", "/usr/local/sbin/adminpanel-apt", "upgrade"] in runs, f"allowed: asked with sudo -n -l: {runs}")
+actions._run = fake_run(1, "sudo: a password is required")
+check(ask("updates.job")["result"]["allowed"] is False, "not allowed")
+
+# ---- 6.63.0: on a schedule
+import fleet
+S = "/api/remote/updates/schedule"
+check(boss.get(S).json()["enabled"] is False and boss.get(S).json()["next"] is None, "off at first")
+check(boss.put(S, json={"enabled": True, "day": "funday", "time": "03:00"}).status_code == 400, "an unknown day")
+check(boss.put(S, json={"enabled": True, "day": "sun", "time": "25:00"}).status_code == 400 and boss.put(S, json={"enabled": True, "day": "sun", "time": "3am"}).status_code == 400, "a bad time")
+check(ops.put(S, json={"enabled": True, "day": "sun", "time": "03:00"}).status_code == 403, "an operator may not set it")
+j = boss.put(S, json={"enabled": True, "day": "daily", "time": "03:00"}).json()
+check(j["enabled"] and j["day"] == "daily" and j["time"] == "03:00" and isinstance(j["next"], int) and j["next"] > time.time(), f"set: every day at 03:00: {j}")
+# due() at the slot, within 30 minutes after, not twice, not outside
+def at(y, mo, d, h, mi):
+    return time.mktime((y, mo, d, h, mi, 0, 0, 0, -1))
+remote.schedule["slot"] = ""
+check(remote.due(at(2026, 12, 6, 2, 59)) is None, "a minute before: not due")
+check(remote.due(at(2026, 12, 6, 3, 0)) == "2026-12-06 03:00" and remote.due(at(2026, 12, 6, 3, 29)) == "2026-12-06 03:00", "at 03:00 and until 03:29: due")
+check(remote.due(at(2026, 12, 6, 3, 30)) is None, "after 30 minutes: missed")
+remote.schedule["slot"] = "2026-12-06 03:00"
+check(remote.due(at(2026, 12, 6, 3, 5)) is None and remote.due(at(2026, 12, 7, 3, 1)) == "2026-12-07 03:00", "once per slot; the next day again")
+boss.put(S, json={"enabled": True, "day": "sun", "time": "03:00"})
+check(remote.due(at(2026, 12, 7, 3, 1)) is None and remote.due(at(2026, 12, 13, 3, 1)) == "2026-12-13 03:00", "a weekday: only that day (13 Dec 2026 is a Sunday)")
+boss.put(S, json={"enabled": False, "day": "sun", "time": "03:00"})
+check(remote.due(at(2026, 12, 13, 3, 1)) is None and boss.get(S).json()["next"] is None, "off: never due")
+# run_scheduled: behind + on the remote list + allowed are updated; the rest are left out and named
+remote.hosts["4567cdef"] = {"name": "hub", "address": "10.77.0.1", "port": 22, "user": "adminpanel-remote", "key": "remote_key"}
+remote.hosts["89abcdef"] = {"name": "member", "address": "10.77.0.129", "port": 22, "user": "adminpanel-remote", "key": "remote_key"}
+fleet.list_hosts = lambda user: {"hosts": [
+    {"name": "debian1", "behind": True, "remote": "0123abcd"}, {"name": "hub", "behind": True, "remote": "4567cdef"},
+    {"name": "member", "behind": True, "remote": "89abcdef"}, {"name": "uptodate", "behind": False, "remote": "x"},
+    {"name": "noremote", "behind": True, "remote": ""}]}
+class M2(Machine):
+    def __init__(s, allowed=True, down=False, **k):
+        super().__init__(**k); s.allowed, s.down = allowed, down
+    def __call__(s, hid, op, args=None):
+        if s.down:
+            raise remote.RemoteError(502, "That server did not answer in time")
+        r = super().__call__(hid, op, args)
+        if op == "updates.job" and s.allowed is not None:
+            r = {**r, "allowed": s.allowed}
+        return r
+machines.update({"0123abcd": M2(), "4567cdef": M2(allowed=False), "89abcdef": M2(down=True)})
+remote.call = many
+remote._batch.clear(); remote._batch.update(state="none")
+for h in ("0123abcd", "4567cdef", "89abcdef"):
+    remote._jobs[h] = {"state": "done"}
+remote.run_scheduled("2026-12-13 03:00")
+b = wait_batch()
+last = boss.get(S).json()["last"]
+check(b["state"] == "finished" and b["names"] == ["debian1"] and b.get("scheduled") is True and b["by"] == "schedule", f"only the allowed one is updated: {b}")
+check(last["slot"] == "2026-12-13 03:00" and last["count"] == 1 and "Started: debian1." in last["note"] and "hub (not allowed there" in last["note"] and "member (did not answer" in last["note"], f"the others are named: {last}")
+check(remote.schedule.get("slot") == "2026-12-13 03:00", "the slot is marked run")
+ev = E.q("SELECT type, title, detail FROM events WHERE type LIKE 'fleet_update_%' ORDER BY seq")
+check(ev[-1][0] == "fleet_update_done" and "(on schedule)" in ev[-1][2], f"the result alert says it ran on schedule: {ev[-1:]}")
+# a machine older than 6.63.0 (no "allowed" in its answer) is named as such
+machines.update({"0123abcd": M2(allowed=None), "4567cdef": M2(allowed=False), "89abcdef": M2(allowed=False)})
+remote.run_scheduled("2026-12-14 03:00")
+check("debian1 (its AdminPanel is older than 6.63.0" in boss.get(S).json()["last"]["note"], "an older machine: said why")
+# nothing allowed: one warning, nothing started
+machines.update({"0123abcd": M2(allowed=False), "4567cdef": M2(allowed=False), "89abcdef": M2(allowed=False)})
+remote.run_scheduled("2026-12-20 03:00")
+last = boss.get(S).json()["last"]
+ev = E.q("SELECT type, title FROM events ORDER BY seq DESC LIMIT 1")
+check(last["count"] == 0 and last["note"].startswith("Nothing to update") and ev[0] == ("fleet_update_skipped", "Scheduled update: nothing was updated"), f"none allowed: {last} {ev}")
+# nothing behind: quiet
+fleet.list_hosts = lambda user: {"hosts": [{"name": "uptodate", "behind": False, "remote": "x"}]}
+n = len(E.q("SELECT seq FROM events"))
+remote.run_scheduled("2026-12-27 03:00")
+check(boss.get(S).json()["last"]["note"] == "Nothing to update: no server here is behind and allowed." and len(E.q("SELECT seq FROM events")) == n, "nothing behind: no alert")
+check("_remote.start_schedule()" in open("app.py").read(), "the panel starts the schedule")
+js = open("static/page/fleet.js").read()
+check("/api/remote/updates/schedule" in js and 'id="schedbox"' in open("static/fleet.html").read(), "the page has the schedule")
+import importlib; importlib.reload(fleet)
+
 # ---- the Servers page knows which servers it can update
 import fleet
 fleet.hosts["f1"] = {"name": "debian1", "url": "https://10.77.0.130:8443", "fp": "ab" * 32, "by": "boss", "added": 1}

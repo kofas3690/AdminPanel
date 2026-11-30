@@ -25,6 +25,17 @@ this page only shows whether it is up and which version it runs, and opens its p
 
 <p id="vsum" class="muted"></p>
 <div id="updall"></div>
+<details id="schedbox" class="schedbox"><summary>Scheduled updates: <span id="schedsum">loading…</span></summary>
+  <p class="muted">At this time, the servers below that are behind, on the remote list and allowed (<code>sudo adminpanel-setup remote-updates on</code> there)
+  are updated one after another, as with Update all behind. It stops at the first that fails. Times are this server's (<span id="schedtz"></span>).</p>
+  <p class="row">
+    <label><input type="checkbox" id="schedon"> On</label>
+    <label>Day <select id="schedday"></select></label>
+    <label>Time <input id="schedtime" type="time" value="03:00" required></label>
+    <button id="schedsave">Save</button>
+  </p>
+  <p id="schedlast" class="muted"></p>
+</details>
 <table>
   <thead><tr><th>Name</th><th>Address</th><th>Status</th><th>Version</th><th></th></tr></thead>
   <tbody id="rows"></tbody>

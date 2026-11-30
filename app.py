@@ -192,6 +192,8 @@ def _start_alert_mail():
     smart_start()
     certs_start()
     updatecheck.start()
+    import remote as _remote
+    _remote.start_schedule()          # 6.63.0: scheduled updates of the servers behind
 
 
 @app.get("/api/stats")
