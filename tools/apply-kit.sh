@@ -71,6 +71,10 @@ for ((k = 0; k < ${#args[@]}; k += 2)); do
     newest="$(printf '%s\n%s\n' "$cur" "$V" | sort -V | tail -1)"
     if [ "$newest" = "$cur" ] && grep -q "^## v$V" RELEASE_NOTES.md && [ "$(git log --format=%s | grep -cx "Docs for $V" || true)" -gt 0 ]; then
         echo "$V is already applied (the repo is at $cur); passed over."
+        # 6.63.1: with --release, the newest one is released if it is not yet (tools/release.sh says so when it is)
+        if [ "$RELEASE" = 1 ] && [ "$V" = "$cur" ]; then
+            bash tools/release.sh || stop "releasing $V stopped. Fix what it says, then run: tools/release.sh"
+        fi
         continue
     fi
     [ "$cur" = "$needs" ] || stop "$name needs the repo at $needs, but it is at $cur." "$( [ "$(printf '%s\n%s\n' "$cur" "$needs" | sort -V | head -1)" = "$cur" ] && echo "Apply the kits in between first (oldest first)." || echo "This kit is older than the repo; it is not needed.")"

@@ -150,6 +150,11 @@ k4, s4 = make_kit("1.0.4", "1.0.3", "five\n")
 rc, out = run("--release", k3, s3, k4, s4)
 rel = (tmp / "home/released").read_text() if (tmp / "home/released").exists() else ""
 check(rc == 0 and rel == "release.sh ran at 1.0.3\nrelease.sh ran at 1.0.4\n", f"--release: after each kit: {rel!r} {out[-200:]}")
+# 6.63.1: run again with --release after the release stopped: the newest, already applied, is released (release.sh
+# itself says when it is done already); older ones are not
+rc, out = run("--release", k3, s3, k4, s4)
+rel = (tmp / "home/released").read_text()
+check(rc == 0 and rel.endswith("release.sh ran at 1.0.4\nrelease.sh ran at 1.0.4\n") and rel.count("1.0.3") == 1, f"--release again: only the newest is released: {rel!r}")
 
 src = (ROOT / "tools/apply-kit.sh").read_text()
 check(os.access(ROOT / "tools/apply-kit.sh", os.X_OK), "tools/apply-kit.sh can be run directly")

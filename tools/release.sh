@@ -76,9 +76,13 @@ bash tools/release-check.sh || stop "the release check found problems (the FAIL 
 if [ "$YES" = 0 ]; then
     printf '\nRelease %s now? This tags %s, pushes main and the tag to GitHub, makes the GitHub release%s.\n' \
         "$V" "$(git rev-parse --short HEAD)" "$([ "$APT" = 1 ] && echo ' and publishes to the APT repository')"
+    # 6.63.1: keys pressed while the check ran (an arrow key, Enter) wait in the terminal and would come before the
+    # answer; throw them away first, and ignore what is left of such keys in the answer
+    python3 -c 'import termios; termios.tcflush(open("/dev/tty"), termios.TCIFLUSH)' 2>/dev/null || true
     printf 'Type yes to go on: '
     read -r answer </dev/tty || answer=""
-    [ "$answer" = yes ] || stop "not released (you did not type yes). Nothing was tagged or pushed."
+    answer="$(printf '%s' "$answer" | sed 's/\x1b\[[0-9;]*[A-Za-z~]//g; s/\x1bO[A-Za-z]//g' | tr -d '\000-\037\177' | tr '[:upper:]' '[:lower:]' | sed 's/^ *//; s/ *$//')"
+    [ "$answer" = yes ] || stop "not released: the answer was \"$answer\", not yes. Nothing was tagged or pushed." "Run tools/release.sh again (it passes over what is done)."
 fi
 
 # ---- 2. tag and push

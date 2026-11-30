@@ -1,7 +1,7 @@
 """One-command release (6.58.1): tools/release.sh runs the release check, tag, push, GitHub release and APT publish in
 order, stops at the first failure, and on a second run passes over what is done. Runs in throw-away repositories with a
 stand-in gh, release check and apt-publish; nothing real is tagged, pushed or released."""
-import os, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +31,7 @@ log = tmp / "log"
 (r / "tools/release-check.sh").write_text(f"""#!/bin/bash
 echo "release check ran" >> {log}
 [ -e {tmp}/FAIL_CHECK ] && {{ echo "FAIL  something"; exit 1; }}
+[ -n "$SLOW_CHECK" ] && sleep 1
 V=$(cat packaging/VERSION); d=$(mktemp -d); mkdir -p $d/DEBIAN dist
 printf 'Package: adminpanel\\nVersion: %s\\nArchitecture: all\\nMaintainer: t <t@x.invalid>\\nDescription: t\\n' $V > $d/DEBIAN/control
 dpkg-deb -b $d dist/adminpanel_${{V}}_all.deb >/dev/null; echo "0 failed"
@@ -74,7 +75,35 @@ check(rc != 0 and "release check found problems" in out and not local_tag() and 
 flag("FAIL_CHECK", False)
 
 rc, out, lg = run()
-check(rc != 0 and "you did not type yes" in out and not local_tag() and "gh release create" not in lg, f"without yes nothing is tagged: {out[-300:]}")
+check(rc != 0 and 'not released: the answer was ""' in out and not local_tag() and "gh release create" not in lg, f"without yes nothing is tagged: {out[-300:]}")
+
+# 6.63.1: keys pressed while the check runs (an arrow key) must not spoil the answer; typed in a real terminal
+import pty, select
+def run_tty(keys_during, answer, extra=()):
+    log.write_text("")
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(r); os.execvpe("bash", ["bash", "tools/release.sh", *extra], {**ENV, "SLOW_CHECK": "1"})
+    out, sent, t = b"", False, time.time()
+    os.write(fd, keys_during)                      # while the release check runs
+    while time.time() - t < 60:
+        rr, _, _ = select.select([fd], [], [], 0.2)
+        if rr:
+            try:
+                d = os.read(fd, 4096)
+            except OSError:
+                break
+            if not d:
+                break
+            out += d
+        if not sent and b"Type yes to go on:" in out:
+            time.sleep(0.2); os.write(fd, answer); sent = True
+    os.waitpid(pid, 0)
+    return out.decode(errors="replace"), log.read_text()
+out, lg = run_tty(b"\x1b[B\x1b[B\r", b"\x1b[Byes\r", ("--no-apt",))
+check("gh release create" in lg or "Tagged v7.2.0" in out, f"arrow keys before and inside the answer are ignored: yes is yes: {out[-400:]}")
+check("not released" not in out, "and it is not refused")
+git("tag", "-d", "v7.2.0", cwd=r); git("push", "-q", str(bare), ":refs/tags/v7.2.0", cwd=r); flag("RELEASED", False)
 
 flag("NO_AUTH")
 rc, out, lg = run("--yes")
@@ -106,7 +135,7 @@ rc, out, lg = run("--yes")
 check(rc == 0 and "is released already" in out and "release check ran" not in lg and "gh release create" not in lg and "apt-publish" not in lg,
       f"everything done: released already, nothing run: {out[-300:]} {lg}")
 rc, out, lg = run()
-check(rc == 0 and "is released already" in out and "you did not type yes" not in out, "and it does not even ask")
+check(rc == 0 and "is released already" in out and "Type yes" not in out, "and it does not even ask")
 shutil.rmtree(apt / "pool")
 rc, out, lg = run("--yes")
 check(rc == 0 and "is released already" not in out and "apt-publish --push" in lg, "not in the APT repository yet: it goes on to publish")
