@@ -56,6 +56,13 @@ if [ "$APT" = 1 ] && [ ! -d "${APT_REPO:-$HOME/apt}/.git" ]; then
     echo "NOTE: no APT repository at ${APT_REPO:-$HOME/apt}, so that step is left out (or use --no-apt to say so)."
     APT=0
 fi
+# 6.62.3: everything done already (for example the previous version, run again by mistake): say so, change nothing
+if [ "$remote_tag" = "$HEAD" ] && gh release view "$T" >/dev/null 2>&1 \
+   && { [ "$APT" = 0 ] || [ -f "${APT_REPO:-$HOME/apt}/pool/main/a/adminpanel/adminpanel_${V}_all.deb" ]; }; then
+    printf '\nAdminPanel %s is released already: the tag is on GitHub, the GitHub release exists%s. Nothing to do.\n' "$V" "$([ "$APT" = 1 ] && echo ' and the APT repository has it')"
+    echo "To release a newer version, apply its kit first (tools/apply-kit.sh KIT SHA256), or both in one go: tools/apply-kit.sh --release KIT SHA256"
+    exit 0
+fi
 git log -1 --format='Commit: %h %s' HEAD
 case "$(git log -1 --format=%s HEAD)" in "Docs for $V") ;; *) echo "NOTE: the newest commit is not \"Docs for $V\". If you have not applied the whole update kit, stop now (Ctrl+C)." ;; esac
 

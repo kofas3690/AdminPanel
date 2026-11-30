@@ -34,10 +34,18 @@ branch="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$branch" = "main" ]; then ok "on branch main"; else wn "on branch $branch, not main"; fi
 dirty="$(git status --porcelain)"
 if [ -z "$dirty" ]; then ok "working tree is clean"; else bad "uncommitted changes (commit or stash them first):"; echo "$dirty" | head -8 | sed 's/^/        /'; fi
+# 6.62.3: a tag on this very commit is a release being finished (tools/release.sh run again after a failure), not a problem
+head_c="$(git rev-parse HEAD)"
 if git tag -l "v$V" | grep -q .; then
-    wn "tag v$V already exists locally. If it points at an old commit, move it: git tag -d v$V && git tag -a v$V -m 'AdminPanel v$V'"
+    if [ "$(git rev-parse "v$V^{commit}")" = "$head_c" ]; then ok "tag v$V is on this commit already (finishing a release)"
+    else bad "tag v$V already exists locally, on another commit. A released version is never moved: make a new version"; fi
 else ok "tag v$V is free locally"; fi
-if git ls-remote --exit-code --tags origin "v$V" >/dev/null 2>&1; then bad "tag v$V already exists on GitHub"; else ok "tag v$V is not on GitHub yet (or GitHub could not be reached)"; fi
+refs="$(git ls-remote --tags origin "refs/tags/v$V" "refs/tags/v$V^{}" 2>/dev/null || true)"
+rtag="$(printf '%s\n' "$refs" | awk -v t="refs/tags/v$V^{}" '$2==t{print $1}')"
+[ -n "$rtag" ] || rtag="$(printf '%s\n' "$refs" | awk -v t="refs/tags/v$V" '$2==t{print $1}')"
+if [ -z "$rtag" ]; then ok "tag v$V is not on GitHub yet (or GitHub could not be reached)"
+elif [ "$rtag" = "$head_c" ]; then ok "tag v$V is on GitHub at this commit already (finishing a release)"
+else bad "tag v$V already exists on GitHub, on another commit"; fi
 a="$(git log -1 --format='%an <%ae>')"; ae="$(git log -1 --format='%ae')"
 if [ "$ae" = "kofas3690@gmail.com" ]; then ok "last commit is authored by $a"; else bad "last commit author is $a (expected the email kofas3690@gmail.com)"; fi
 if git log -1 --format=%B | grep -Eiq '^(co-authored-by|claude-session)'; then bad "last commit message has a co-author or session trailer"; else ok "no co-author or session trailer on the last commit"; fi

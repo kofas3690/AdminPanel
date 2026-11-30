@@ -94,11 +94,22 @@ rc, out, lg = run("--yes")
 check(rc == 0 and "already exists; it is left as it is" in out and "gh release create" not in lg and "apt-publish --push" in lg and "Released AdminPanel 7.2.0" in out
       and "https://example.invalid/releases/tag/v7.2.0" in out, f"and again: only apt is left, then done: {out[-400:]}")
 rc, out, lg = run("--yes", "--no-apt")
-check(rc == 0 and "apt-publish" not in lg and "left out" in out, "--no-apt leaves the APT step out")
+check(rc == 0 and "apt-publish" not in lg and ("left out" in out or "is released already" in out), "--no-apt leaves the APT step out (here: all else is done, so released already)")
 shutil.rmtree(apt)
 rc, out, lg = run("--yes")
 check(rc == 0 and "no APT repository" in out and "apt-publish" not in lg, "no APT repository here: that step is left out, with a note")
 (apt / ".git").mkdir(parents=True)
+# 6.62.3: run again once everything is done (as after pasting it below a kit that did not apply): says so, changes nothing
+(apt / "pool/main/a/adminpanel").mkdir(parents=True)
+(apt / "pool/main/a/adminpanel/adminpanel_7.2.0_all.deb").write_text("x")
+rc, out, lg = run("--yes")
+check(rc == 0 and "is released already" in out and "release check ran" not in lg and "gh release create" not in lg and "apt-publish" not in lg,
+      f"everything done: released already, nothing run: {out[-300:]} {lg}")
+rc, out, lg = run()
+check(rc == 0 and "is released already" in out and "you did not type yes" not in out, "and it does not even ask")
+shutil.rmtree(apt / "pool")
+rc, out, lg = run("--yes")
+check(rc == 0 and "is released already" not in out and "apt-publish --push" in lg, "not in the APT repository yet: it goes on to publish")
 
 # never move a tag: a new commit with the same version is refused, here and on GitHub
 (r / "README.md").write_text("x\n"); git("add", "-A", cwd=r); git("commit", "-qm", "more", cwd=r)
