@@ -89,6 +89,16 @@ try:
 except Died as e:
     ok = "no such container" in str(e)
 check(ok, "an id Docker does not list is refused")
+# 6.72.0: the list carries the Compose project, networks, health and who made it in the panel
+PS = [{"ID": CID, "Names": "web", "Image": "nginx", "State": "running", "Status": "Up 3 hours (unhealthy)", "Ports": "", "CreatedAt": "x",
+       "Labels": "com.docker.compose.project=shop,adminpanel.created-by=kofi,maintainer=a=b", "Networks": "shop_default"},
+      {"ID": "c" * 64, "Names": "db", "Image": "postgres", "State": "exited", "Status": "Exited (0) 1 hour ago", "Labels": "", "Networks": "bridge"}]
+old = H["docker"]
+H["docker"] = lambda *a, timeout=30: types.SimpleNamespace(returncode=0, stdout="27.5.1" if a[0] == "version" else "\n".join(json.dumps(x) for x in PS), stderr="") if a[0] in ("version", "ps") else old(*a, timeout=timeout)
+lst = out("cmd_list")["containers"]
+check(lst[0]["project"] == "shop" and lst[0]["health"] == "unhealthy" and lst[0]["by"] == "kofi" and lst[0]["networks"] == "shop_default"
+      and lst[1]["project"] == "" and lst[1]["health"] == "", f"6.72.0: list fields: {lst}")
+H["docker"] = old
 s = out("cmd_stats")
 check(list(s["stats"]) == [CID] and s["stats"][CID]["cpu"] == 1.25 and s["stats"][CID]["mem_pct"] == 2.4 and s["stats"][CID]["pids"] == 7, f"stats: {s}")
 
@@ -131,7 +141,8 @@ if os.path.exists("/usr/sbin/visudo"):
 js = open("static/page/containers.js").read()
 check("innerHTML" not in js and "/api/containers/overview" in js and "/api/containers/inspect" in js and "/api/containers/stats" in js and "document.hidden" in js,
       "the page: dashboard, details and use, text only, sampling only while visible")
-for e in ("dash", "q", "show", "rows", "detail", "statsline"):
+check("function containerCard(" in js and "function card(" in js and js.count("function card(") == 1, "6.72.0: the container cards do not replace the dashboard's cards")
+for e in ("dash", "q", "summary", "sorts", "rows", "detail", "statsline"):
     check(f'id="{e}"' in open("static/containers.html").read(), f"the page has #{e}")
 print("\n".join(fails) if fails else "containers dashboard ok")
 sys.exit(1 if fails else 0)

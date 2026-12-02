@@ -114,6 +114,16 @@ aside.side {
   body.nav-open aside.side { transform: none; box-shadow: var(--shadow); }
   .content { padding: 18px 16px 50px; }
 }
+/* 6.72.0: on a phone the top bar was wider than the screen (the page could be moved sideways): the host name now
+   shrinks with "..." and the buttons sit closer */
+@media (max-width: 480px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .topbar { gap: 6px; padding-right: 8px; }
+  .topbar .brand { flex: 1 1 auto; min-width: 0; padding: 0 4px 0 8px; }
+  .topbar .spacer { display: none; }
+  .topbar button { padding-left: 9px; padding-right: 9px; }
+  .burger { margin-left: 8px; }
+}
 
 /* ---------- forms and buttons ---------- */
 input, select, textarea {

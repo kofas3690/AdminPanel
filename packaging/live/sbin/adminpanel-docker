@@ -76,9 +76,15 @@ def cmd_list():
             continue
         if not ID_RE.fullmatch(str(c.get("ID", ""))):
             continue
+        # 6.72.0: also its Compose project, networks and health, for the cards of the Containers page
+        labels = dict(kv.split("=", 1) for kv in str(c.get("Labels", "")).split(",") if "=" in kv)
+        status = cut(c.get("Status", ""))
+        health = "unhealthy" if "(unhealthy)" in status else "healthy" if "(healthy)" in status else "starting" if "(health: starting)" in status else ""
         out.append({"id": c["ID"], "name": cut(c.get("Names", "")), "image": cut(c.get("Image", "")),
-                    "state": cut(c.get("State", ""), 30), "status": cut(c.get("Status", "")),
-                    "ports": cut(c.get("Ports", ""), 300), "created": cut(c.get("CreatedAt", ""), 60)})
+                    "state": cut(c.get("State", ""), 30), "status": status,
+                    "ports": cut(c.get("Ports", ""), 300), "created": cut(c.get("CreatedAt", ""), 60),
+                    "project": cut(labels.get("com.docker.compose.project", ""), 100), "networks": cut(c.get("Networks", ""), 200),
+                    "health": health, "by": cut(labels.get("adminpanel.created-by", ""), 64)})
     print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "containers": out}))
 
 

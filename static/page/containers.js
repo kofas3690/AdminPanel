@@ -51,59 +51,161 @@ async function loadDash() {
     card("Volumes", o.volumes === null ? "?" : String(o.volumes), [dl("Local Volumes")], ["Open Volumes", "/volumes.html"]),
     card("Networks", o.networks === null ? "?" : String(o.networks), [], ["Open Docker networks", "/dnetworks.html"]),
     card("Docker", o.version || "", [o.driver ? "Storage: " + o.driver : "", o.root, o.cpus ? `${o.cpus} CPUs, ${bytes(o.memory)} memory` : "", disk["Build Cache"] ? "Build cache: " + dl("Build Cache") : ""]));
-  d.hidden = false;
+  d.hidden = false; $("dashhead").hidden = false;
 }
 
-/* ---- the list */
-function matches(c) {
-  const q = $("q").value.trim().toLowerCase(), show = $("show").value;
-  if (show === "running" && c.state !== "running") return false;
-  if (show === "stopped" && c.state === "running") return false;
-  return !q || [c.name, c.image, c.ports, c.state].some((v) => (v || "").toLowerCase().includes(q));
+/* ---- the list (6.72.0: cards in the style of Portainer's home page: a count by state on top that also filters,
+   sort chips, a search, and one card per container with its live use in tiles) */
+const SVG = {
+  box: "M21 8.5 12 3 3 8.5v7L12 21l9-5.5v-7ZM12 3v18M3 8.5l9 5.5 9-5.5",
+  play: "M7 4.5v15l12-7.5-12-7.5Z",
+  stop: "M6.5 6.5h11v11h-11z",
+  restart: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+  clock: "M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
+  image: "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4",
+  plug: "M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0V8ZM12 17v4",
+  layers: "M12 3 3 8l9 5 9-5-9-5ZM3 13l9 5 9-5",
+};
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", name === "more" ? "3.2" : "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+  s.setAttribute("aria-hidden", "true");
+  p.setAttribute("d", SVG[name]); s.append(p); return s;
 }
-function usage(c) {
-  const s = stats[c.id];
-  const cpu = el("td", undefined, "num"), mem = el("td", undefined, "num");
-  if (c.state === "running" && s) {
-    cpu.textContent = s.cpu === null ? "" : s.cpu.toFixed(1) + "%";
-    mem.append(el("div", (s.mem || "").split(" / ")[0]));
-    if (typeof s.mem_pct === "number") { const b = el("div", undefined, "bar"), i = el("i"); i.style.width = Math.min(100, s.mem_pct) + "%"; b.append(i); b.title = s.mem_pct.toFixed(1) + "% of its limit"; mem.append(b); }
+function ib(name, label, fn) { const b = el("button", undefined, "ib"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label); b.append(icon(name)); b.onclick = fn; return b; }
+
+let view = "all", sortBy = "name", sortDesc = false;
+const STATES = [["all", "Total"], ["running", "Running", "g"], ["stopped", "Stopped", "r"], ["unhealthy", "Unhealthy", "a"], ["paused", "Paused", "m"]];
+function bucket(c) {
+  if (c.state === "paused") return "paused";
+  if (c.state === "running") return c.health === "unhealthy" ? "unhealthy" : "running";
+  return "stopped";
+}
+function counts(list) {
+  const n = { all: list.length, running: 0, stopped: 0, unhealthy: 0, paused: 0 };
+  for (const c of list) { const b = bucket(c); n[b]++; if (b === "unhealthy") n.running++; }   // unhealthy ones are running too
+  return n;
+}
+function drawSummary() {
+  const s = $("summary"), n = counts(data.containers);
+  s.replaceChildren();
+  for (const [key, label, dot] of STATES) {
+    if ((key === "unhealthy" || key === "paused") && !n[key] && view !== key) continue;
+    const b = el("button", undefined, key === "all" ? "total" : "");
+    b.type = "button"; b.setAttribute("aria-pressed", String(view === key)); if (view === key) b.classList.add("on");
+    const num = el("span", String(n[key]), "n"), lab = el("span", undefined, "l");
+    if (dot) { lab.append(el("span", undefined, "dot " + dot)); num.style.color = `var(--${dot === "g" ? "ok" : dot === "r" ? "crit" : dot === "a" ? "warn" : "muted"})`; }
+    lab.append(document.createTextNode(label));
+    b.append(num, lab);
+    b.title = key === "all" ? "Show all" : "Show only " + label.toLowerCase();
+    b.onclick = () => { view = view === key ? "all" : key; draw(); };
+    s.append(b);
   }
-  return [cpu, mem];
 }
-async function act(c, action, btn, label) {
+const SORTS = [["name", "Name"], ["state", "State"], ["cpu", "CPU"], ["mem", "Memory"], ["created", "Age"]];
+function drawSorts() {
+  const box = $("sorts"); box.replaceChildren();
+  for (const [key, label] of SORTS) {
+    const b = el("button", label); b.type = "button"; b.setAttribute("aria-pressed", String(sortBy === key));
+    if (sortBy === key) {
+      b.classList.add("on");
+      b.append(el("span", key === "created" ? (sortDesc ? "Newest" : "Oldest") : key === "cpu" || key === "mem" ? (sortDesc ? "Least" : "Most") : sortDesc ? "Z–A" : "A–Z", "tag"));
+    }
+    b.onclick = () => { if (sortBy === key) sortDesc = !sortDesc; else { sortBy = key; sortDesc = false; } draw(); };
+    box.append(b);
+  }
+}
+function matches(c) {
+  const q = $("q").value.trim().toLowerCase();
+  if (view === "running" && c.state !== "running") return false;
+  if (view !== "all" && view !== "running" && bucket(c) !== view) return false;
+  return !q || [c.name, c.image, c.ports, c.state, c.project, c.networks].some((v) => (v || "").toLowerCase().includes(q));
+}
+function sorted(list) {
+  const order = { unhealthy: 0, running: 1, paused: 2, stopped: 3 };
+  const key = {
+    name: (c) => c.name.toLowerCase(), state: (c) => order[bucket(c)] + c.name.toLowerCase(),
+    cpu: (c) => -((stats[c.id] || {}).cpu || 0), mem: (c) => -((stats[c.id] || {}).mem_pct || 0), created: (c) => c.created || "",
+  }[sortBy];
+  const out = [...list].sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name); });
+  return sortDesc ? out.reverse() : out;
+}
+function tile(k, v, pct, title) {
+  const t = el("div", undefined, "tile"); t.append(el("div", k, "k"), el("div", v, "v"));
+  if (typeof pct === "number") {
+    const b = el("div", undefined, "bar"), i = el("i"); i.style.width = Math.max(2, Math.min(100, pct)) + "%";
+    if (pct >= 90) i.className = "full"; else if (pct >= 70) i.className = "hi";
+    b.append(i); t.append(b);
+  }
+  if (title) t.title = title;
+  return t;
+}
+function stateTag(c) {
+  const b = bucket(c);
+  if (b === "running" && c.health === "starting") return el("span", "Starting", "state amber");
+  if (b === "running") return el("span", "Up", "state up");
+  if (b === "unhealthy") return el("span", "Unhealthy", "state amber");
+  if (b === "paused") return el("span", "Paused", "state grey");
+  return el("span", c.state === "created" ? "Created" : c.state === "dead" ? "Dead" : "Stopped", "state down");
+}
+function containerCard(c) {
+  const row = el("div", undefined, "crow" + (openId === c.id ? " sel" : ""));
+  const ic = el("div", undefined, "cicon"); ic.append(icon("box"));
+  const mid = el("div"), nm = el("div", undefined, "cname");
+  const nb = el("button", c.name, "namebtn"); nb.type = "button"; nb.title = "Details, console and log"; nb.onclick = () => openDetail(c.id);
+  nm.append(nb, stateTag(c));
+  const m1 = el("div", undefined, "meta"), m2 = el("div", undefined, "meta");
+  const t1 = el("span"); t1.append(icon("clock"), document.createTextNode(" " + c.status)); t1.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px";
+  const t2 = el("span"); t2.append(icon("image"), document.createTextNode(" ")); t2.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px"; t2.append(el("b", c.image));
+  m1.append(t1, t2);
+  if (c.ports) m1.append(el("span", c.ports.replace(/0\.0\.0\.0:|\[?::\]?:/g, "").split(", ").filter((v, i, a) => a.indexOf(v) === i).join(", ")));
+  if (c.project) { const p = el("span"); p.append(document.createTextNode("Compose: "), el("b", c.project)); m2.append(p); }
+  if (c.networks) m2.append(el("span", "Network: " + c.networks));
+  if (c.by) m2.append(el("span", "Made in the panel by " + c.by));
+  mid.append(nm, m1); if (m2.childNodes.length) mid.append(m2);
+  const s = stats[c.id], run = c.state === "running";
+  const ports = c.ports ? new Set((c.ports.match(/\d+(?=->)/g) || [])).size : 0;
+  const tiles = el("div", undefined, "tiles");
+  tiles.append(
+    tile("CPU", run && s && s.cpu !== null ? s.cpu.toFixed(1) + "%" : "–", run && s && s.cpu !== null ? s.cpu : undefined),
+    tile("Memory", run && s ? (s.mem || "").split(" / ")[0] || "–" : "–", run && s && typeof s.mem_pct === "number" ? s.mem_pct : undefined,
+         run && s ? s.mem + (typeof s.mem_pct === "number" ? ` (${s.mem_pct.toFixed(1)}% of its limit)` : "") : ""),
+    tile("Processes", run && s && s.pids !== null ? String(s.pids) : "–"),
+    tile("Ports", String(ports), undefined, c.ports));
+  const acts = el("div", undefined, "acts");
+  if (run) acts.append(ib("stop", "Stop " + c.name, (e) => act(c, "stop", e.currentTarget)));
+  else acts.append(ib("play", "Start " + c.name, (e) => act(c, "start", e.currentTarget)));
+  acts.append(ib("restart", "Restart " + c.name, (e) => act(c, "restart", e.currentTarget)));
+  if (isAdmin && !run) acts.append(ib("trash", "Remove " + c.name, (e) => removeOne(c, e.currentTarget)));
+  else acts.append(ib("more", "Details of " + c.name, () => openDetail(c.id)));
+  row.append(ic, mid, tiles, acts);
+  return row;
+}
+async function act(c, action, btn) {
   if (action !== "start" && !confirm((action === "stop" ? "Stop" : "Restart") + " the container \"" + c.name + "\"?")) return;
   $("err").textContent = "";
-  const old = btn.textContent; btn.disabled = true; btn.textContent = label;
+  btn.disabled = true; btn.style.opacity = ".4";
   const r = await api("/api/containers/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, action }) });
   if (!r.ok) $("err").textContent = c.name + ": " + await errText(r);
-  btn.textContent = old; btn.disabled = false;
   await load();
   if (openId === c.id) openDetail(c.id);
 }
 function draw() {
-  const d = data, tb = $("rows"); tb.replaceChildren();
+  const d = data, box = $("rows"); box.replaceChildren();
   if (!d.installed) $("banner").textContent = "Docker is not installed on this machine. Install the package docker.io on the Packages page to manage containers here.";
   else if (!d.running) $("banner").textContent = "Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". Start the docker service on the Services page.";
   else $("banner").textContent = "";
-  $("filters").hidden = !d.running || !d.containers.length;
-  const list = d.containers.filter(matches);
-  $("count").textContent = d.containers.length ? `${list.length} of ${d.containers.length}` : "";
-  if (d.running && !list.length) { const tr = el("tr"), td = el("td", d.containers.length ? "No container matches." : "No containers.", "muted"); td.colSpan = 7; tr.append(td); tb.append(tr); }
-  for (const c of list) {
-    const tr = el("tr");
-    const nm = el("td"), nb = el("button", c.name, "namebtn"); nb.title = "Details"; nb.onclick = () => openDetail(c.id); nm.append(nb);
-    tr.append(nm, el("td", c.image));
-    const st = el("td"); st.append(el("span", c.state, c.state === "running" ? "ok" : c.state === "exited" || c.state === "dead" ? "bad" : "muted")); st.append(el("div", c.status, "muted")); tr.append(st);
-    tr.append(...usage(c), el("td", c.ports, "ports"));
-    const ac = el("td", undefined, "act");
-    if (c.state !== "running") { const b = el("button", "Start"); b.onclick = () => act(c, "start", b, "Starting…"); ac.append(b); }
-    else { const b = el("button", "Stop"); b.onclick = () => act(c, "stop", b, "Stopping…"); ac.append(b); }
-    const rb = el("button", "Restart"); rb.onclick = () => act(c, "restart", rb, "Restarting…");
-    ac.append(rb);
-    if (isAdmin && c.state !== "running") { const xb = el("button", "Remove"); xb.onclick = () => removeOne(c, xb); ac.append(xb); }
-    tr.append(ac); tb.append(tr);
-  }
+  $("summary").hidden = $("listbox").hidden = !d.running;
+  if (!d.running) return;
+  drawSummary(); drawSorts();
+  $("qclear").hidden = !$("q").value;
+  const list = sorted(d.containers.filter(matches));
+  $("count").textContent = list.length !== d.containers.length ? `${list.length} of ${d.containers.length}` : "";
+  if (!list.length) box.append(el("div", d.containers.length ? "No container matches." : "No containers yet." + (isAdmin ? " Start one with New container." : ""), "empty"));
+  for (const c of list) box.append(containerCard(c));
 }
 async function load() {
   const r = await api("/api/containers");
@@ -181,6 +283,7 @@ window.addEventListener("resize", () => { if (con) try { con.fit.fit(); } catch 
 async function openDetail(id) {
   closeConsole();                 // the panel below is drawn again, so any open console goes with it
   openId = id;
+  if (data && data.running) draw();             // marks its card
   const box = $("detail"); box.hidden = false;
   box.replaceChildren(el("p", "Loading…", "muted"));
   const r = await api("/api/containers/inspect?id=" + encodeURIComponent(id));
@@ -188,7 +291,7 @@ async function openDetail(id) {
   if (!r.ok) { box.replaceChildren(el("p", await errText(r), "crit")); return; }
   const c = await r.json(), s = c.state || {};
   const h = el("h2", c.name), close = el("button", "Close");
-  close.onclick = () => { closeConsole(); openId = null; box.hidden = true; };
+  close.onclick = () => { closeConsole(); openId = null; box.hidden = true; if (data && data.running) draw(); };
   h.append(el("span", s.status, "pill " + (s.status === "running" ? "on" : s.status === "exited" || s.status === "dead" ? "bad" : "off")));
   if (s.health) h.append(el("span", "health: " + s.health, "pill " + (s.health === "healthy" ? "on" : s.health === "unhealthy" ? "bad" : "off")));
   h.append(close);
@@ -403,7 +506,7 @@ $("addport").onclick = addPort; $("addvol").onclick = addVol; $("addenv").onclic
 $("ngo").onclick = startNew; $("pullgo").onclick = startPull;
 
 $("q").addEventListener("input", draw);
-$("show").addEventListener("change", draw);
+$("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
 (async () => {
   try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; } } catch (e) {}
   await load();
