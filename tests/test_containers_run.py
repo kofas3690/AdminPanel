@@ -62,6 +62,27 @@ check(refused("no network called", image="alpine", network="nope"), "only a netw
 check(refused("Restart must be", image="alpine", restart="sometimes") and refused("memory limit", image="alpine", memory_mb=2) and refused("user is", image="alpine", user="root;id"), "restart, memory, user")
 check(refused("who asked", image="alpine", by="a b"), "the panel account is required")
 
+# 6.71.1: run downloads a missing image first, line by line, and ends with RESULT
+calls = []
+def fake_docker(*a, timeout=30):
+    calls.append(a)
+    if a[:2] == ("image", "inspect"):
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="no such image")
+    if a[:2] == ("network", "ls"):
+        return types.SimpleNamespace(returncode=0, stdout=NETS, stderr="")
+    return types.SimpleNamespace(returncode=0, stdout="f" * 64 + "\n", stderr="")
+H["docker"] = fake_docker
+H["stream_pull"] = lambda ref: calls.append(("pull", ref)) or print(f"pulled {ref}") or 0
+H["sys"] = types.SimpleNamespace(stdin=io.StringIO(json.dumps({"image": "nginx:1.27", "by": "boss", "command": ["nginx", "-g", "daemon off;"]})), exit=sys.exit)
+b = io.StringIO()
+with contextlib.redirect_stdout(b):
+    H["cmd_run"]()
+out = b.getvalue().splitlines()
+check(("pull", "nginx:1.27") in calls and out[0] == "nginx:1.27 is not here yet; downloading it first." and out[-1] == "RESULT " + json.dumps({"id": "f" * 64}),
+      f"run downloads first, then RESULT: {out}")
+check(calls.index(("pull", "nginx:1.27")) < [i for i, c in enumerate(calls) if c[0] == "run"][0], "the download comes before docker run")
+H["sys"] = sys
+
 # remove only when not running
 state = {"running": "true"}
 H["docker"] = lambda *a, timeout=30: types.SimpleNamespace(returncode=0, stdout=("a" * 64 + "\n") if a[:2] == ("ps", "-a") else (state["running"] + "\n") if a[0] == "inspect" else "", stderr="")
@@ -99,16 +120,32 @@ def web(u, p):
 boss, ops = web("boss", "Boss!pass123"), web("ops", "Ops!pass1234")
 import containers, audit as A
 SEEN = {}
+PULL = ["latest: Pulling from library/alpine", "aaaaaaaaaaa1: Pulling fs layer", "aaaaaaaaaaa2: Pulling fs layer", "aaaaaaaaaaa3: Already exists",
+        "aaaaaaaaaaa2: Waiting", "aaaaaaaaaaa1: Verifying Checksum", "aaaaaaaaaaa1: Download complete", "aaaaaaaaaaa1: Pull complete"]
+GATE = {"pull_more": None}
+class FakeStdin:
+    def __init__(self): self.data = ""
+    def write(self, s): self.data += s
+    def close(self): SEEN["run"] = (SEEN["run_args"], json.loads(self.data))
 class FakePopen:
     def __init__(self, args, **kw):
-        SEEN["pull"] = args
-        self.stdout = iter(["latest: Pulling from library/alpine\n", "Status: Downloaded newer image for alpine:latest\n"])
+        if args[-1] == "run":
+            SEEN["run_args"] = args
+            self.stdin = FakeStdin()
+            self.stdout = iter(["nginx:1.27 is not here yet; downloading it first.\n", "bbbbbbbbbbbb: Pulling fs layer\n", "bbbbbbbbbbbb: Pull complete\n",
+                                "Starting the container...\n", "RESULT " + json.dumps({"id": "f" * 64}) + "\n"])
+        else:
+            SEEN["pull"] = args
+            def gen():
+                for l in PULL:
+                    yield l + "\n"
+                if GATE["pull_more"]:
+                    GATE["pull_more"].wait(5)
+                yield "Status: Downloaded newer image for alpine:latest\n"
+            self.stdout = gen()
     def wait(self, timeout=None):
         return 0
-def fake_run(args, input=None, **kw):
-    SEEN["run"] = (args, json.loads(input))
-    return types.SimpleNamespace(returncode=0, stdout=json.dumps({"id": "f" * 64}), stderr="")
-containers.subprocess = types.SimpleNamespace(Popen=FakePopen, run=fake_run, PIPE=-1, STDOUT=-2, DEVNULL=-3, TimeoutExpired=subprocess.TimeoutExpired)
+containers.subprocess = types.SimpleNamespace(Popen=FakePopen, PIPE=-1, STDOUT=-2, DEVNULL=-3, TimeoutExpired=subprocess.TimeoutExpired)
 def wait_job(c, jid):
     for _ in range(50):
         j = c.get("/api/containers/jobs/" + jid).json()
@@ -120,12 +157,23 @@ check(ops.post("/api/containers/pull", json={"image": "alpine"}).status_code == 
       and ops.post("/api/containers/remove", json={"id": "a" * 64, "name": "x"}).status_code == 403, "operators may not pull, run or remove")
 j = wait_job(boss, boss.post("/api/containers/pull", json={"image": "alpine"}).json()["job"])
 check(j["status"] == "done" and SEEN["pull"][-2:] == ["pull", "alpine"] and "Downloaded newer image" in j["lines"][-1], f"pull: {j}")
+check(j["progress"]["parts"] == 3 and j["progress"]["downloaded"] == 2 and j["progress"]["unpacked"] == 2, f"6.71.1: progress by parts: {j['progress']}")
+# a download still going when the page opens again is listed by /jobs, with its progress so far
+import threading
+GATE["pull_more"] = threading.Event()
+jid = boss.post("/api/containers/pull", json={"image": "alpine"}).json()["job"]
+time.sleep(0.3)
+ls = boss.get("/api/containers/jobs").json()["jobs"]
+check(ls[0]["id"] == jid and ls[0]["status"] == "running" and ls[0]["progress"]["parts"] == 3 and ls[0]["progress"]["downloaded"] == 2, f"6.71.1: /jobs shows the running one first: {ls[:1]}")
+GATE["pull_more"].set(); wait_job(boss, jid); GATE["pull_more"] = None
 check(boss.post("/api/containers/pull", json={"image": "--help"}).status_code == 422, "an option is not an image")
 spec = {"image": "nginx:1.27", "name": "web", "ports": [{"host": 8080, "container": 80}], "env": [["TZ", "Africa/Accra"]], "memory_mb": 0}
 j = wait_job(boss, boss.post("/api/containers/run", json=spec).json()["job"])
 args, sent = SEEN["run"]
 check(j["status"] == "done" and j["result"]["id"] == "f" * 64 and args[-1] == "run" and sent["by"] == "boss" and "memory_mb" not in sent
       and sent["ports"] == [{"host": 8080, "container": 80, "proto": "tcp", "ip": ""}] and sent["restart"] == "unless-stopped", f"run: {j} {sent}")
+check("nginx:1.27 is not here yet; downloading it first." in j["lines"] and j["progress"]["parts"] == 1 and j["lines"][-1] == "Started web"
+      and not any(l.startswith("RESULT") for l in j["lines"]), f"6.71.1: a start shows its download too: {j['lines']}")
 check(boss.post("/api/containers/run", json=dict(spec, privileged=True)).status_code == 422, "the route refuses settings it does not know")
 check(boss.post("/api/containers/run", json=dict(spec, ports=[{"host": 70000, "container": 80}])).status_code == 422, "a bad port stops at the route")
 containers.listing = lambda user=None: {"containers": [{"id": "a" * 64, "name": "old"}]}
@@ -135,7 +183,7 @@ r = boss.post("/api/containers/remove", json={"id": "a" * 64, "name": "olx"})
 check(r.status_code == 400 and "Type the container's name" in r.json()["detail"] and not removed, "remove needs the name typed exactly")
 check(boss.post("/api/containers/remove", json={"id": "a" * 64, "name": "old"}).status_code == 200 and removed == [("remove", "a" * 64)], "then it removes")
 rows = [x for x in map(json.loads, A.AUDIT.read_text().splitlines()) if x.get("event", "").startswith("container_")]
-check([x["event"] for x in rows] == ["container_pull", "container_run", "container_remove"] and all(x["ok"] for x in rows) and rows[1]["image"] == "nginx:1.27", f"audited: {rows}")
+check([x["event"] for x in rows] == ["container_pull", "container_pull", "container_run", "container_remove"] and all(x["ok"] for x in rows) and rows[2]["image"] == "nginx:1.27", f"audited: {rows}")
 js = open("static/page/containers.js").read()
 check("innerHTML" not in js and "/api/containers/run" in js and "/api/containers/pull" in js and "/api/containers/remove" in js and "function words(" in js, "the page")
 print("\n".join(fails) if fails else "new containers ok")

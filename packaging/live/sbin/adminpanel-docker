@@ -351,20 +351,32 @@ def build_run(spec):
     return args + cmd
 
 
+PULL_LIMIT = 3600          # 6.71.1: an hour (a 2.5 GB image on a slow line takes a while); it was 15 minutes
+
+
+def stream_pull(ref):
+    """Runs docker pull, printing each line as it comes; returns its exit code. Stopped after PULL_LIMIT seconds."""
+    import threading
+    p = subprocess.Popen([DOCKER, "pull", ref], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                         env=ENV, stdin=subprocess.DEVNULL)
+    timer = threading.Timer(PULL_LIMIT, p.kill)
+    timer.start()
+    try:
+        for line in p.stdout:
+            print(cut(ANSI.sub("", line.rstrip("\n")), 300), flush=True)
+        rc = p.wait()
+    finally:
+        timer.cancel()
+    if rc < 0:
+        print(f"The download took more than {PULL_LIMIT // 60} minutes and was stopped", flush=True)
+    return rc
+
+
 def cmd_pull(ref):
     image_ok(ref)
     if not os.path.exists(DOCKER):
         die("Docker is not installed", 1)
-    try:
-        p = subprocess.Popen([DOCKER, "pull", ref], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                             env=ENV, stdin=subprocess.DEVNULL)
-        for line in p.stdout:
-            print(cut(ANSI.sub("", line.rstrip("\n")), 300), flush=True)
-        rc = p.wait(timeout=900)
-    except subprocess.TimeoutExpired:
-        p.kill()
-        die("The download took more than 15 minutes and was stopped", 1)
-    sys.exit(0 if rc == 0 else 1)
+    sys.exit(0 if stream_pull(ref) == 0 else 1)
 
 
 def cmd_run():
@@ -376,12 +388,20 @@ def cmd_run():
     except ValueError:
         bad("The description is not JSON.")
     args = build_run(spec)
-    r = docker(*args, timeout=900)                   # pulls the image first when it is not here yet
+    # 6.71.1: an image that is not here yet is downloaded first, with its progress printed line by line (docker run
+    # would download it too, but silently, so the page could only say "Working..."). The last line is RESULT {json}.
+    image = args[-1 - len(spec.get("command") or [])]
+    if docker("image", "inspect", image, timeout=30).returncode != 0:
+        print(f"{image} is not here yet; downloading it first.", flush=True)
+        if stream_pull(image) != 0:
+            die(f"Could not download {image}.", 1)
+    print("Starting the container...", flush=True)
+    r = docker(*args, timeout=300)
     if r.returncode != 0:
         err = (r.stderr or r.stdout or "docker run failed").strip().splitlines()
         die(cut(ANSI.sub("", err[-1] if err else "docker run failed"), 300), 1)
     cid = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
-    print(json.dumps({"id": cid if ID_RE.fullmatch(cid) else ""}))
+    print("RESULT " + json.dumps({"id": cid if ID_RE.fullmatch(cid) else ""}), flush=True)
 
 
 def cmd_remove(cid):

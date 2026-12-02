@@ -106,7 +106,7 @@ def logs(id: str, user: str = Depends(current_user)):
 
 # ---- 6.70.0: pull an image, run a new container, remove one (administrators only; see roles.ADMIN_WRITE)
 # Pulling and starting can take minutes (a large image), so they run as a job that the page follows.
-import threading, time, uuid
+import re, threading, time, uuid
 from collections import deque
 from typing import List, Optional
 
@@ -115,9 +115,34 @@ _jobs_lock = threading.Lock()
 IMAGE = r"^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{0,254}$"
 
 
+LAYER = re.compile(r"^([0-9a-f]{12}): (.+)$")
+DOWNLOADED = ("Download complete", "Verifying Checksum", "Extracting", "Pull complete", "Already exists")
+EXTRACTED = ("Pull complete", "Already exists")
+
+
+def _feed(j, line):
+    """6.71.1: keeps the last lines, and the state of each layer of a download, so the page can say
+    "4 of 9 parts downloaded" (Docker prints no amounts when it is not writing to a terminal)."""
+    j["lines"].append(line[:300])
+    m = LAYER.match(line)
+    if m:
+        state = m.group(2)
+        if not state.startswith("Downloading") and not state.startswith("Waiting"):
+            j["layers"][m.group(1)] = state
+        else:
+            j["layers"].setdefault(m.group(1), state)
+
+
+def progress(j):
+    layers = list(j["layers"].values())
+    return {"parts": len(layers), "downloaded": sum(1 for s in layers if s.startswith(DOWNLOADED)),
+            "unpacked": sum(1 for s in layers if s.startswith(EXTRACTED)),
+            "seconds": int((j["ended"] or time.time()) - j["started"])}
+
+
 def _new_job(kind, title, user):
     j = {"id": uuid.uuid4().hex[:16], "kind": kind, "title": title, "by": user, "status": "running", "lines": deque(maxlen=40),
-         "started": int(time.time()), "ended": None, "error": "", "result": None}
+         "layers": {}, "started": int(time.time()), "ended": None, "error": "", "result": None}
     with _jobs_lock:
         JOBS[j["id"]] = j
         for old in sorted(JOBS.values(), key=lambda x: x["started"])[:-20]:     # keep the last 20
@@ -134,8 +159,8 @@ def _pull_worker(j, image, ip):
         p = subprocess.Popen([SUDO, "-n", HELPER, "pull", image], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", env=ENV, stdin=subprocess.DEVNULL)
         for line in p.stdout:
-            j["lines"].append(line.rstrip("\n")[:300])
-        rc = p.wait(timeout=960)
+            _feed(j, line.rstrip("\n"))
+        rc = p.wait(timeout=60)
     except Exception as e:
         rc = 1
         j["lines"].append(str(e)[:300])
@@ -184,20 +209,31 @@ class RunSpec(BaseModel):
 
 
 def _run_worker(j, spec, ip):
+    # 6.71.1: the helper prints a download's progress line by line, then RESULT {"id": ...}
+    cid, err = "", ""
     try:
-        r = subprocess.run([SUDO, "-n", HELPER, "run"], input=json.dumps(spec), capture_output=True, text=True, errors="replace",
-                           timeout=960, env=ENV)
-        ok, out, err = r.returncode == 0, r.stdout, (r.stderr or r.stdout).strip()
-    except subprocess.TimeoutExpired:
-        ok, out, err = False, "", "Starting took more than 16 minutes"
-    cid = ""
-    if ok:
-        try:
-            cid = json.loads(out).get("id", "")
-        except ValueError:
-            pass
-    j["lines"].append(("Started " + (spec.get("name") or cid[:12])) if ok else err[-300:])
-    _finish(j, ok, "" if ok else (err[-300:] or "docker run failed"), {"id": cid} if ok else None)
+        p = subprocess.Popen([SUDO, "-n", HELPER, "run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, errors="replace", env=ENV)
+        p.stdin.write(json.dumps(spec))
+        p.stdin.close()
+        for line in p.stdout:
+            line = line.rstrip("\n")
+            if line.startswith("RESULT "):
+                try:
+                    cid = json.loads(line[7:]).get("id", "")
+                except ValueError:
+                    pass
+                continue
+            _feed(j, line)
+        ok = p.wait(timeout=60) == 0
+    except Exception as e:
+        ok = False
+        _feed(j, str(e)[:300])
+    if not ok:
+        err = j["lines"][-1] if j["lines"] else "docker run failed"
+    else:
+        _feed(j, "Started " + (spec.get("name") or cid[:12]))
+    _finish(j, ok, err, {"id": cid} if ok else None)
     audit(j["by"], ip, "container_run", target=(spec.get("name") or cid[:12] or "-")[:100], image=spec["image"][:200], ok=ok,
           **({} if ok else {"error": err[-200:]}))
 
@@ -214,12 +250,28 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
     return {"job": j["id"]}
 
 
+def _view(j):
+    out = {k: (list(v) if k == "lines" else v) for k, v in j.items() if k != "layers"}
+    out["progress"] = progress(j)
+    return out
+
+
 @router.get("/jobs/{jid}")
 def job(jid: str, user: str = Depends(current_user)):
     j = JOBS.get(jid)
     if not j:
         raise HTTPException(404, "No such job (the panel may have restarted)")
-    return {k: (list(v) if k == "lines" else v) for k, v in j.items()}
+    return _view(j)
+
+
+@router.get("/jobs")
+def jobs(user: str = Depends(current_user)):
+    """6.71.1: downloads and starts that are running (first), or ended in the last 30 minutes, newest first, so the page can
+    pick them up again after you went to another page."""
+    now = time.time()
+    with _jobs_lock:
+        js = [j for j in JOBS.values() if j["status"] == "running" or (j["ended"] or now) > now - 1800]
+    return {"jobs": [_view(j) for j in sorted(js, key=lambda x: (x["status"] != "running", -x["started"]))]}
 
 
 class Remove(BaseModel):

@@ -282,8 +282,15 @@ function addPort() {
 function addVol() {
   const s = inp("app_data or /srv/app", "", "wide"), t = inp("/data (in the container)", "", "wide"), lab = el("label"), ro = el("input");
   ro.type = "checkbox"; lab.append(ro, document.createTextNode(" read only"));
-  const row = lineRow($("nvols"), [s, el("span", "→"), t, lab]);
+  const warn = el("span", "", "warn");
+  const row = lineRow($("nvols"), [s, el("span", "→"), t, lab, warn]);
+  const check = () => { warn.textContent = ro.checked && writable(t.value) ? "the container usually needs to write here" : ""; };
+  ro.onchange = check; t.oninput = check;
   row.get = () => ({ source: s.value.trim(), target: t.value.trim(), read_only: ro.checked });
+}
+// 6.71.1: places an app writes its own files to; "read only" there usually stops it from starting or saving
+function writable(target) {
+  return /(^|\/)(config|configs|conf|data|cache|db|database|var|state|storage|app|uploads|logs?)(\/|$)/i.test((target || "").trim());
 }
 function addEnv() {
   const n = inp("NAME"), v = inp("value", "", "wide");
@@ -306,21 +313,46 @@ function openForm() {
   if (!$("nports").children.length) addPort();
   fillChoices(); $("nimage").focus();
 }
+/* 6.71.1: the progress in words ("4 of 9 parts downloaded, 2 min 10 s"); a job is followed until it ends, and one
+   still running when the page opens (you went to another page meanwhile) is picked up again. */
+function dur(s) { return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"; }
+function progText(j) {
+  const p = j.progress || {};
+  const t = dur(p.seconds || 0);
+  if (j.status !== "running") return (j.status === "done" ? "Done" : "Failed") + " after " + t + ".";
+  if (!p.parts) return "Working… " + t;
+  if (p.downloaded < p.parts) return `Downloading: ${p.downloaded} of ${p.parts} parts done, ${t}. Large parts take a while and show no amount until they are done.`;
+  if (p.unpacked < p.parts) return `Unpacking: ${p.unpacked} of ${p.parts} parts, ${t}.`;
+  return "Finishing… " + t;
+}
+let following = null;
 async function follow(jid, title, onDone) {
-  $("jobsec").hidden = false; $("jobtitle").textContent = title; $("jobbox").textContent = "Starting…";
+  following = jid;
+  $("jobsec").hidden = false; $("jobtitle").textContent = title; $("jobprog").textContent = ""; $("jobbox").textContent = "Starting…";
   for (;;) {
-    await new Promise((res) => setTimeout(res, 1000));
     const r = await api("/api/containers/jobs/" + jid);
+    if (following !== jid) return;
     if (!r.ok) { $("jobbox").textContent = await errText(r); return; }
     const j = await r.json();
+    $("jobprog").textContent = progText(j);
     $("jobbox").textContent = j.lines.join("\n") || "Working…";
     $("jobbox").scrollTop = $("jobbox").scrollHeight;
     if (j.status !== "running") {
       $("jobtitle").textContent = title + (j.status === "done" ? ": done" : ": failed");
-      if (j.status === "failed" && j.error) $("jobbox").textContent += "\n\n" + j.error;
-      onDone(j); return;
+      if (j.status === "failed" && j.error && !j.lines.includes(j.error)) $("jobbox").textContent += "\n\n" + j.error;   // once, not twice
+      if (onDone) onDone(j);
+      return;
     }
+    await new Promise((res) => setTimeout(res, 1500));
   }
+}
+async function resumeJobs() {
+  const r = await api("/api/containers/jobs");
+  if (!r.ok) return;
+  const js = (await r.json()).jobs || [];
+  const j = js.find((x) => x.status === "running") || js[0];
+  if (!j) return;
+  follow(j.id, j.title, async (x) => { await load(); loadDash(); if (x.status === "done" && x.result && x.result.id) openDetail(x.result.id); });
 }
 async function startNew() {
   $("nerr").textContent = "";
@@ -340,6 +372,9 @@ async function startNew() {
   const lines = [`Start a container from ${spec.image}` + (spec.name ? ` called ${spec.name}` : "") + "?"];
   for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
   for (const v of spec.volumes) lines.push(`  ${v.source} → ${v.target}${v.read_only ? " (read only)" : ""}`);
+  const ro = spec.volumes.filter((v) => v.read_only && writable(v.target)).map((v) => v.target);
+  if (ro.length) lines.push("", `Careful: ${ro.join(", ")} ${ro.length === 1 ? "is" : "are"} read only, but apps usually save their settings or data there. ` +
+    "Untick read only unless you are sure.");
   if (!confirm(lines.join("\n"))) return;
   $("ngo").disabled = true;
   const r = await api("/api/containers/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(spec) });
@@ -374,4 +409,5 @@ $("show").addEventListener("change", draw);
   await load();
   $("adminbar").hidden = !isAdmin || !data || !data.running;
   loadDash(); loadStats();
+  if (isAdmin) resumeJobs();
 })();
