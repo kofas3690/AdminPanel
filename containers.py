@@ -115,7 +115,7 @@ _jobs_lock = threading.Lock()
 IMAGE = r"^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{0,254}$"
 
 
-LAYER = re.compile(r"^([0-9a-f]{12}): (.+)$")
+LAYER = re.compile(r"^\s*([0-9a-f]{12}):? (.+)$")          # docker pull "abc: Pull complete"; compose (6.74.0) " abc Pull complete"
 DOWNLOADED = ("Download complete", "Verifying Checksum", "Extracting", "Pull complete", "Already exists")
 EXTRACTED = ("Pull complete", "Already exists")
 

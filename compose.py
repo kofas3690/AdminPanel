@@ -4,6 +4,9 @@ images, apply (up -d), read the log and view the compose file.
 Docker access is the same as root, so everything goes through a root helper with a fixed set of verbs that works only
 on projects Docker itself lists, using the compose files Docker recorded for them. It cannot create a project, run
 `down`, remove volumes or images, or run a command inside a container.
+
+6.74.0: stacks. Administrators can write a compose file here; a second helper, adminpanel-stacks, checks it, keeps it in
+/srv/adminpanel-stacks/NAME and runs up -d / down for it (see the end of this file).
 """
 import json, re, subprocess
 from typing import Literal
@@ -73,3 +76,111 @@ def file(name: str, user: str = Depends(current_user)):
         return json.loads(run("file", checked(name), timeout=40).stdout)
     except ValueError:
         raise HTTPException(500, "The Compose helper returned something unexpected")
+
+
+# ---- 6.74.0: stacks, Compose files written in the panel's editor (Portainer's stacks). Administrators only (roles.ADMIN_ONLY:
+# a stack file can hold passwords, and starting one is as strong as root). The checks themselves are in the root helper
+# adminpanel-stacks, which checks the file again before every start, so the panel cannot be talked past them.
+import threading
+import containers
+
+STACKS = "/usr/local/sbin/adminpanel-stacks"
+MAX_YAML = 256 * 1024
+
+
+def stacks_run(*args, text=None, timeout=120):
+    try:
+        r = subprocess.run([SUDO, "-n", STACKS, *args], capture_output=True, text=True, errors="replace", timeout=timeout, env=ENV,
+                           input=text, stdin=None if text is not None else subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Docker took too long to answer")
+    if r.returncode != 0:
+        raise HTTPException(400, ((r.stderr or r.stdout).strip() or "The stacks helper failed")[:3000])
+    return r
+
+
+def _json(r):
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise HTTPException(500, "The stacks helper returned something unexpected")
+
+
+class StackText(BaseModel):
+    name: str = Field(pattern=NAME)
+    yaml: str = Field(min_length=1, max_length=MAX_YAML)
+
+
+class StackName(BaseModel):
+    name: str = Field(pattern=NAME)
+
+
+@router.get("/stacks")
+def stacks(user: str = Depends(current_user)):
+    return _json(stacks_run("list", timeout=60))
+
+
+@router.get("/stacks/file")
+def stack_file(name: str, user: str = Depends(current_user)):
+    return {"name": checked(name), "yaml": stacks_run("read", name, timeout=20).stdout}
+
+
+@router.post("/stacks/check")
+def stack_check(body: StackText, user: str = Depends(current_user)):
+    return _json(stacks_run("check", body.name, text=body.yaml, timeout=90))
+
+
+@router.post("/stacks/save")
+def stack_save(body: StackText, request: Request, user: str = Depends(current_user)):
+    try:
+        out = _json(stacks_run("save", body.name, user, text=body.yaml, timeout=90))
+    except HTTPException as e:
+        audit(user, request.client.host, "stack_save", target=body.name, ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "stack_save", target=body.name, ok=True)
+    return out
+
+
+def _up_worker(j, name, ip):
+    try:
+        p = subprocess.Popen([SUDO, "-n", STACKS, "up", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             errors="replace", env=ENV, stdin=subprocess.DEVNULL)
+        for line in p.stdout:
+            containers._feed(j, line.rstrip("\n"))
+        rc = p.wait(timeout=60)
+    except Exception as e:
+        rc = 1
+        j["lines"].append(str(e)[:300])
+    last = j["lines"][-1] if j["lines"] else ""
+    containers._finish(j, rc == 0, "" if rc == 0 else (last or "Deploying the stack failed"))
+    audit(j["by"], ip, "stack_deploy", target=name, ok=rc == 0, **({} if rc == 0 else {"error": last[:200]}))
+
+
+@router.post("/stacks/deploy")
+def stack_deploy(body: StackName, request: Request, user: str = Depends(current_user)):
+    """Starts `docker compose up -d` as a job (downloads can take minutes); follow it at /api/containers/jobs/ID."""
+    j = containers._new_job("stack", "Deploy stack " + body.name, user)
+    threading.Thread(target=_up_worker, args=(j, body.name, request.client.host), daemon=True).start()
+    return {"job": j["id"]}
+
+
+@router.post("/stacks/down")
+def stack_down(body: StackName, request: Request, user: str = Depends(current_user)):
+    try:
+        out = stacks_run("down", body.name, timeout=320).stdout
+    except HTTPException as e:
+        audit(user, request.client.host, "stack_down", target=body.name, ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "stack_down", target=body.name, ok=True)
+    return {"ok": True, "output": out[-20000:]}
+
+
+@router.post("/stacks/delete")
+def stack_delete(body: StackName, request: Request, user: str = Depends(current_user)):
+    try:
+        stacks_run("delete", body.name, timeout=60)
+    except HTTPException as e:
+        audit(user, request.client.host, "stack_delete", target=body.name, ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "stack_delete", target=body.name, ok=True)
+    return {"ok": True}

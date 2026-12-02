@@ -1,0 +1,369 @@
+#!/usr/bin/python3 -I
+"""Root helper for stacks (6.74.0): Compose projects written in the panel's editor, as Portainer's stacks.
+
+Each stack is one compose file, /srv/adminpanel-stacks/NAME/compose.yaml (folder 0700, file 0600, owned by root), and
+runs as the Compose project NAME. Access to Docker is the same as root, so a compose file is checked twice before it is
+saved or started, and refused when it asks for more than a container needs:
+  1. as written (YAML): only known settings. Builds, env_file, extends, include, configs, secrets and anything this
+     helper does not know are refused, because Docker would read files of this machine for them as root.
+  2. as Docker reads it (`docker compose config`, after ${VARIABLES} and relative paths are filled in): no privileged
+     mode, no devices, nothing of the host (network, processes, users, memory, cgroups), no dangerous capabilities or
+     security options, and no folder of the system itself mounted (/, /etc, /root, /var/lib/docker, Docker's socket,
+     or a folder that holds one of them), followed through links. A relative path such as ./data stays inside the
+     stack's own folder. Volumes are local ones without driver options (those can mount any folder).
+
+  list                     the stacks, with the state of their containers
+  read NAME                the compose file
+  check NAME               the problems of a compose file read from standard input (nothing is saved)
+  save NAME BY             check, then save it (standard input); a new stack or a change to one
+  up NAME                  check the saved file again, then `docker compose up -d`, printing its progress
+  down NAME                `docker compose down` (containers and the stack's networks go; volumes stay)
+  delete NAME              remove a stack whose containers are gone (its folder; volumes stay)
+  check                    (no name) the helper answers"""
+import json, os, re, shutil, subprocess, sys, tempfile, time
+
+DOCKER = "/usr/bin/docker"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent", "COMPOSE_ANSI": "never", "NO_COLOR": "1"}
+BASE = "/srv/adminpanel-stacks"
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
+MAX_YAML = 256 * 1024
+CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+SYSTEM_DIRS = ("/etc", "/root", "/boot", "/proc", "/sys", "/dev", "/run", "/var/run", "/usr", "/bin", "/sbin", "/lib",
+               "/lib32", "/lib64", "/libx32", "/var/lib/docker", "/var/lib/containerd", "/opt/adminpanel", "/var/lib/adminpanel",
+               "/snap", "/var/snap", "/home/adminpanel")
+TOP = {"name", "version", "services", "volumes", "networks"}
+SERVICE = {"image", "container_name", "command", "entrypoint", "environment", "ports", "expose", "volumes", "restart",
+           "depends_on", "networks", "labels", "healthcheck", "user", "working_dir", "hostname", "domainname", "mem_limit",
+           "mem_reservation", "memswap_limit", "cpus", "cpu_shares", "deploy", "logging", "stop_grace_period", "stop_signal",
+           "tty", "stdin_open", "init", "read_only", "tmpfs", "ulimits", "extra_hosts", "dns", "dns_search", "shm_size",
+           "profiles", "platform", "pull_policy", "links", "network_mode", "cap_add", "cap_drop", "security_opt", "mac_address",
+           "oom_score_adj", "pids_limit", "group_add", "post_start", "pre_stop"}
+BAD_CAPS = {"ALL", "SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO", "SYS_PTRACE", "SYS_BOOT", "SYS_TIME", "DAC_READ_SEARCH", "BPF",
+            "PERFMON", "MAC_ADMIN", "MAC_OVERRIDE", "SYSLOG"}
+NAME_TAKEN = "A Compose project called {} was not made in the panel; choose another name."
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def cut(v, n=200):
+    return CTRL.sub("", str(v))[:n]
+
+
+def docker(*args, timeout=60, stdin=None):
+    try:
+        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+                              input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        die("Docker did not answer in time", 1)
+
+
+def last_error(r, default="failed"):
+    e = CTRL.sub("", ANSI.sub("", (r.stderr or r.stdout or default))).strip().splitlines()
+    return cut(e[-1] if e else default, 300)
+
+
+def folder(name):
+    if not NAME_RE.fullmatch(name or ""):
+        die("A stack name has small letters, digits, _ and - (up to 64), starting with a letter or digit.")
+    return os.path.join(BASE, name)
+
+
+def compose_file(name):
+    return os.path.join(folder(name), "compose.yaml")
+
+
+# ---- the checks
+def system_path(p):
+    """Why the host folder p cannot be mounted, or ''."""
+    norm = os.path.normpath(p)
+    for q in {norm, os.path.realpath(norm)}:
+        if q == "/" or "docker.sock" in q or "containerd.sock" in q:
+            return f"{q} would give the container this whole machine"
+        for s in SYSTEM_DIRS:
+            if q == s or q.startswith(s + "/"):
+                return f"{q} is part of the system itself"
+            if s.startswith(q + "/"):
+                return f"{q} holds {s}, which is part of the system itself; mount a folder inside it instead"
+    return ""
+
+
+def check_raw(doc):
+    """Problems of the file as written."""
+    out = []
+    if not isinstance(doc, dict):
+        return ["The file must be a Compose description (a mapping with services:)."]
+    for k in doc:
+        if not isinstance(k, str) or (k not in TOP and not k.startswith("x-")):
+            out.append(f"{k}: not allowed at the top here (include, configs and secrets read files of this machine; put values in environment: instead)")
+    svcs = doc.get("services")
+    if not isinstance(svcs, dict) or not svcs:
+        return out + ["services: is missing or empty."]
+    if len(svcs) > 50:
+        out.append("At most 50 services.")
+    for name, s in svcs.items():
+        if not isinstance(s, dict):
+            out.append(f"{name}: is not a service description")
+            continue
+        for k in s:
+            if not isinstance(k, str) or (k not in SERVICE and not k.startswith("x-")):
+                why = {"build": "building images is not offered here: build on the command line, then use image:",
+                       "env_file": "use environment: instead (Docker would read the file as root)",
+                       "extends": "not offered here", "privileged": "would give the container this whole machine",
+                       "devices": "devices of this machine are not offered here", "volumes_from": "not offered here",
+                       "pid": "sharing this machine's processes is not offered", "ipc": "sharing memory with this machine is not offered",
+                       "userns_mode": "not offered here", "cgroup": "not offered here", "cgroup_parent": "not offered here",
+                       "sysctls": "not offered here", "configs": "use environment: instead", "secrets": "use environment: instead",
+                       "runtime": "not offered here"}.get(k, "not a setting this editor knows")
+                out.append(f"{name}: {k}: {why}")
+        if "image" not in s:
+            out.append(f"{name}: image: is required (for example image: nginx:1.27)")
+        if str(s.get("network_mode", "")).startswith(("host", "container:", "service:")):
+            out.append(f"{name}: network_mode: {s.get('network_mode')} is not offered here (use networks:)")
+        dep = s.get("deploy")
+        if isinstance(dep, dict):
+            res = (dep.get("resources") or {}) if isinstance(dep.get("resources"), dict) else {}
+            if isinstance(res.get("reservations"), dict) and res["reservations"].get("devices"):
+                out.append(f"{name}: deploy: devices are not offered here")
+    for kind in ("volumes", "networks"):
+        items = doc.get(kind) or {}
+        if not isinstance(items, dict):
+            out.append(f"{kind}: must be a mapping")
+            continue
+        for n, v in items.items():
+            if not isinstance(v, dict):
+                continue
+            if v.get("driver_opts"):
+                out.append(f"{kind}: {n}: driver_opts are not offered here (they can mount any folder of this machine)")
+            drv = v.get("driver")
+            if drv and drv not in (("local",) if kind == "volumes" else ("bridge",)):
+                out.append(f"{kind}: {n}: only the {'local' if kind == 'volumes' else 'bridge'} driver is offered here")
+    return out
+
+
+def check_config(cfg, home):
+    """Problems of the file as Docker reads it (variables filled in, relative paths made full)."""
+    out = []
+    for name, s in (cfg.get("services") or {}).items():
+        if s.get("privileged"):
+            out.append(f"{name}: privileged mode is not offered here")
+        for k in ("pid", "ipc", "userns_mode", "cgroup"):
+            if str(s.get(k, "")) == "host":
+                out.append(f"{name}: {k}: host is not offered here")
+        nm = str(s.get("network_mode", ""))
+        if nm == "host" or nm.startswith("container:"):
+            out.append(f"{name}: network_mode: {nm} is not offered here")
+        if s.get("devices"):
+            out.append(f"{name}: devices are not offered here")
+        for cap in s.get("cap_add") or []:
+            c = str(cap).upper()
+            c = c[4:] if c.startswith("CAP_") else c
+            if c in BAD_CAPS:
+                out.append(f"{name}: cap_add: {c} would give the container powers over this machine")
+        for so in s.get("security_opt") or []:
+            so = str(so).replace("=", ":").lower()
+            if not so.startswith("no-new-privileges"):
+                out.append(f"{name}: security_opt: only no-new-privileges is offered here")
+        for v in s.get("volumes") or []:
+            if not isinstance(v, dict):
+                continue
+            t, src = v.get("type"), str(v.get("source") or "")
+            if t == "bind":
+                why = system_path(src)
+                if why:
+                    out.append(f"{name}: {src}: {why}")
+                elif any(q == BASE or (q.startswith(BASE + "/") and q != home and not q.startswith(home + "/"))
+                         for q in {os.path.normpath(src), os.path.realpath(src)}):
+                    out.append(f"{name}: {src}: the folders of other stacks are not offered here (./ paths stay inside this stack)")
+            elif t not in ("volume", "tmpfs"):
+                out.append(f"{name}: volumes: type {t} is not offered here")
+    for kind, allowed in (("volumes", ("local", None, "")), ("networks", ("bridge", None, ""))):
+        for n, v in (cfg.get(kind) or {}).items():
+            if isinstance(v, dict) and not v.get("external"):
+                if v.get("driver_opts"):
+                    out.append(f"{kind}: {n}: driver_opts are not offered here")
+                if v.get("driver") not in allowed:
+                    out.append(f"{kind}: {n}: the {v.get('driver')} driver is not offered here")
+    return out
+
+
+def check_text(name, text):
+    """(problems, config) for the compose text; config is Docker's reading of it when there are no problems so far."""
+    import yaml
+    if len(text.encode()) > MAX_YAML:
+        return ["The file is larger than 256 KB."], None
+    if "\x00" in text:
+        return ["The file has a NUL character."], None
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
+        return [f"This is not valid YAML{where}: {cut(getattr(e, 'problem', None) or e, 160)}"], None
+    problems = check_raw(doc)
+    if problems:
+        return problems, None
+    home = folder(name)
+    with tempfile.TemporaryDirectory(prefix="apstack-") as tmp:
+        f = os.path.join(tmp, "compose.yaml")
+        with open(f, "w") as fh:
+            fh.write(text)
+        r = docker("compose", "-p", name, "--project-directory", home, "-f", f, "config", "--format", "json", timeout=60)
+    if r.returncode != 0:
+        return ["Docker Compose says: " + last_error(r)], None
+    try:
+        cfg = json.loads(r.stdout)
+    except ValueError:
+        return ["Docker Compose answered something unexpected."], None
+    return check_config(cfg, home), cfg
+
+
+def summary(cfg):
+    out = []
+    for n, s in sorted((cfg.get("services") or {}).items()):
+        ports = []
+        for p in s.get("ports") or []:
+            if isinstance(p, dict) and p.get("published"):
+                ports.append(f"{p.get('host_ip') + ':' if p.get('host_ip') else ''}{p['published']}->{p.get('target')}/{p.get('protocol', 'tcp')}")
+        out.append({"service": cut(n, 80), "image": cut(s.get("image", ""), 200), "ports": ports[:20]})
+    return out
+
+
+def read_stdin():
+    raw = sys.stdin.read(MAX_YAML + 2)
+    if len(raw.encode()) > MAX_YAML:
+        die("The file is larger than 256 KB.")
+    return raw
+
+
+# ---- the commands
+def projects():
+    r = docker("compose", "ls", "-a", "--format", "json", timeout=30)
+    try:
+        return {str(p.get("Name")): cut(p.get("Status", ""), 80) for p in json.loads(r.stdout or "[]")} if r.returncode == 0 else {}
+    except (ValueError, AttributeError):
+        return {}
+
+
+def stacks():
+    try:
+        names = sorted(n for n in os.listdir(BASE) if NAME_RE.fullmatch(n) and os.path.isfile(os.path.join(BASE, n, "compose.yaml")))
+    except OSError:
+        names = []
+    return names
+
+
+def meta(name):
+    try:
+        with open(os.path.join(folder(name), "meta.json")) as fh:
+            m = json.load(fh)
+        return m if isinstance(m, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cmd_list():
+    if not os.path.exists(DOCKER):
+        print(json.dumps({"installed": False, "stacks": []}))
+        return
+    ps = projects()
+    out = []
+    for n in stacks():
+        m = meta(n)
+        out.append({"name": n, "status": ps.get(n, ""), "by": cut(m.get("by", ""), 64), "saved": m.get("saved") if isinstance(m.get("saved"), int) else None,
+                    "services": [x for x in (m.get("services") or []) if isinstance(x, dict)][:50], "path": compose_file(n)})
+    print(json.dumps({"installed": True, "base": BASE, "stacks": out}))
+
+
+def cmd_read(name):
+    f = compose_file(name)
+    if not os.path.isfile(f):
+        die("There is no stack called " + name)
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        print(fh.read(MAX_YAML), end="")
+
+
+def cmd_check(name):
+    problems, cfg = check_text(name, read_stdin())
+    print(json.dumps({"ok": not problems, "problems": [cut(p, 300) for p in problems[:50]], "services": summary(cfg) if cfg else []}))
+
+
+def cmd_save(name, by):
+    if not BY_RE.fullmatch(by or ""):
+        die("missing who asked for it")
+    text = read_stdin()
+    if name not in stacks() and name in projects():
+        die(NAME_TAKEN.format(name))
+    problems, cfg = check_text(name, text)
+    if problems:
+        die("The compose file was not saved:\n" + "\n".join(cut(p, 300) for p in problems[:20]), 3)
+    os.makedirs(BASE, mode=0o711, exist_ok=True)
+    d = folder(name)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, 0o700)
+    for fname, body in (("compose.yaml", text), ("meta.json", json.dumps({"by": by, "saved": int(time.time()), "services": summary(cfg)}))):
+        tmp = os.path.join(d, "." + fname + ".new")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(body)
+        os.replace(tmp, os.path.join(d, fname))
+    print(json.dumps({"ok": True, "services": summary(cfg)}))
+
+
+def cmd_up(name):
+    f = compose_file(name)
+    if not os.path.isfile(f):
+        die("There is no stack called " + name)
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        problems, _ = check_text(name, fh.read(MAX_YAML + 1))
+    if problems:
+        die("The compose file has problems; fix them in the editor first:\n" + "\n".join(problems[:20]), 3)
+    p = subprocess.Popen([DOCKER, "compose", "-p", name, "--project-directory", folder(name), "-f", f, "up", "-d", "--remove-orphans"],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL)
+    for line in p.stdout:
+        print(cut(ANSI.sub("", line.rstrip("\n")), 300), flush=True)
+    sys.exit(0 if p.wait() == 0 else 1)
+
+
+def cmd_down(name):
+    f = compose_file(name)
+    if not os.path.isfile(f):
+        die("There is no stack called " + name)
+    r = docker("compose", "-p", name, "--project-directory", folder(name), "-f", f, "down", timeout=300)
+    if r.returncode != 0:
+        die(last_error(r), 1)
+    print(CTRL.sub("", ANSI.sub("", (r.stdout or "") + (r.stderr or ""))).strip()[-5000:] or "ok")
+
+
+def cmd_delete(name):
+    d = folder(name)
+    if not os.path.isfile(os.path.join(d, "compose.yaml")):
+        die("There is no stack called " + name)
+    r = docker("ps", "-a", "-q", "--filter", "label=com.docker.compose.project=" + name, timeout=30)
+    if r.returncode != 0 or r.stdout.strip():
+        die("The stack still has containers. Take it down first.")
+    shutil.rmtree(d)
+    print("ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if a == ["check"]:
+        import yaml          # python3-yaml is needed to read compose files
+        return print(json.dumps({"ok": True, "yaml": yaml.__version__}))
+    if len(a) == 2 and a[0] in ("read", "check", "up", "down", "delete"):
+        folder(a[1])
+        return {"read": cmd_read, "check": cmd_check, "up": cmd_up, "down": cmd_down, "delete": cmd_delete}[a[0]](a[1])
+    if len(a) == 3 and a[0] == "save":
+        folder(a[1])
+        return cmd_save(a[1], a[2])
+    die("usage: list | read NAME | check NAME | save NAME BY | up NAME | down NAME | delete NAME | check")
+
+
+main()

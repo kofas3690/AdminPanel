@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compose</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/dockercards.css">
 <script src="/theme.js"></script>
 <script src="/shell.js" defer></script>
 <style>
@@ -14,15 +15,59 @@
   td.ports { max-width: 260px; overflow-wrap: anywhere; font-size: 12px; }
   pre.box { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto;
             white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+  /* 6.74.0: the stack editor */
+  #stackform textarea { width: 100%; box-sizing: border-box; min-height: 340px; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                        tab-size: 2; white-space: pre; overflow: auto; background: var(--code-bg); color: var(--text); border: 1px solid var(--line);
+                        border-radius: 8px; padding: 10px 12px; resize: vertical; }
+  #sproblems { margin: 8px 0; padding-left: 20px; } #sproblems li { margin: 3px 0; overflow-wrap: anywhere; }
+  #ssvcs { font-size: 12.5px; }
+  .stackrows { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin: 10px 0 18px; }
+  .stackrows .crow { grid-template-columns: 44px minmax(0, 1fr) auto; }
+  .stackrows .acts { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+  @media (max-width: 560px) { .stackrows .crow { grid-template-columns: 40px minmax(0, 1fr); } .stackrows .acts { grid-column: 1 / -1; justify-content: flex-start; } }
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html" class="on">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
 <h1>Compose</h1>
 <p class="muted">Docker Compose projects (several containers that belong together). You can start, stop and restart a project, <b>pull</b> newer
 images, and <b>apply</b> (<code>up -d</code>), which recreates the containers whose image or settings changed. Only projects Docker already knows
-about are listed. Creating and removing projects is left to the command line on purpose: access to Docker is the same as root.</p>
+about are listed. Administrators can also write new projects here as <b>stacks</b> (6.74.0); other projects are made on the command line.</p>
+<section id="stacksec" hidden>
+  <h2>Stacks</h2>
+  <p class="muted">A stack is a Compose project written here: paste or write a <code>docker-compose.yml</code>, <b>check</b> it, save it and
+  <b>deploy</b> it. The file is checked again before every deploy. Builds, <code>env_file</code>, privileged mode, devices, the host's network
+  and folders of the system itself (such as <code>/etc</code> or Docker's socket) are refused, because Docker runs them as root. A path such
+  as <code>./data</code> is a folder of the stack, kept in <code id="sbase">/srv/adminpanel-stacks</code>.</p>
+  <p><button id="snew" type="button">New stack</button></p>
+  <section id="stackform" class="dkform" hidden>
+    <h2 id="sftitle">New stack</h2>
+    <div class="frow"><label for="sname">Name</label><input id="sname" placeholder="mystack" autocomplete="off" maxlength="64" spellcheck="false"></div>
+    <div class="frow"><label for="stpl">Start from</label><select id="stpl">
+      <option value="">(keep what is in the editor)</option><option value="blank">An empty file</option><option value="nginx">Web server (nginx)</option>
+      <option value="jellyfin">Media server (Jellyfin)</option><option value="postgres">Database (PostgreSQL) with Adminer</option></select></div>
+    <p class="help">Small letters, digits, _ and -. The name becomes the Compose project name, so the containers are called
+    <i>name</i>-<i>service</i>-1 unless <code>container_name:</code> says otherwise.</p>
+    <textarea id="syaml" spellcheck="false" autocomplete="off" aria-label="The compose file (YAML)"></textarea>
+    <p class="help">Tab puts in two spaces. Passwords in <code>environment:</code> are kept in the file on this machine, readable by root only;
+    only administrators can see this editor.</p>
+    <ul id="sproblems" class="crit"></ul>
+    <div id="ssvcs" class="muted"></div>
+    <p id="serr" class="crit"></p>
+    <p><button id="scheck" type="button">Check</button> <button id="ssave" type="button">Save</button>
+       <button id="sdeploy" type="button">Save and deploy</button> <button id="sclose" type="button">Close</button></p>
+  </section>
+  <section id="sjob" hidden>
+    <h3 id="sjobtitle"></h3>
+    <p id="sjobprog" class="muted"></p>
+    <pre id="sjobbox" class="box"></pre>
+  </section>
+  <div id="stacklist" class="stackrows"></div>
+  <h2>All Compose projects</h2>
+</section>
 <p id="err" class="crit"></p>
 <p id="banner" class="muted"></p>
 <div id="projects"></div>
 <h2 id="outhead" hidden></h2>
 <pre id="out" class="box" hidden></pre>
+<script src="/dockercards.js"></script>
 <script src="/page/compose.js"></script>
+<script src="/page/stacks.js"></script>

@@ -30,7 +30,7 @@ if out=$(runuser -u adminpanel -- /bin/sh -c "cd $APP && timeout 60 $PY -c 'impo
 else bad "the application does not load: $(printf '%s' "$out" | tail -n 1)"; fi
 
 # ---- sudo rules and root helpers ----
-for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace; do
+for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace; do
     [ -f "/etc/sudoers.d/$n" ] || bad "missing sudo rule /etc/sudoers.d/$n"
 done
 if visudo -c >/dev/null 2>&1; then ok "the sudo configuration is valid"; else bad "the sudo configuration is invalid"; fi
@@ -38,7 +38,7 @@ if visudo -c >/dev/null 2>&1; then ok "the sudo configuration is valid"; else ba
 if sudo -u adminpanel sudo -n /usr/bin/id >/dev/null 2>&1; then bad "the panel account can run arbitrary commands as root!"
 else ok "the panel account cannot run arbitrary commands as root"; fi
 
-for h in apt ufw users net disk userunits units backup proc smart cron time certs du share docker f2b ports autoupd swap audit sshkeys logclean nginx certbot weblogs hosts compose databases images volumes dnetworks schedule aging sysctl sshd presets freespace; do
+for h in apt ufw users net disk userunits units backup proc smart cron time certs du share docker f2b ports autoupd swap audit sshkeys logclean nginx certbot weblogs hosts compose databases images volumes dnetworks stacks schedule aging sysctl sshd presets freespace; do
     p="/usr/local/sbin/adminpanel-$h"
     if [ -x "$p" ] && [ "$(stat -c '%U:%a' "$p")" = "root:755" ]; then :; else bad "$p is missing or has wrong ownership or permissions"; fi
 done
@@ -81,6 +81,7 @@ smoke "databases helper" /usr/local/sbin/adminpanel-databases check
 smoke "images helper" /usr/local/sbin/adminpanel-images check
 smoke "volumes helper" /usr/local/sbin/adminpanel-volumes check
 smoke "Docker networks helper" /usr/local/sbin/adminpanel-dnetworks check
+smoke "stacks helper" /usr/local/sbin/adminpanel-stacks check
 smoke "scheduled reboot helper" /usr/local/sbin/adminpanel-schedule check
 smoke "password aging helper" /usr/local/sbin/adminpanel-aging check
 smoke "kernel settings helper" /usr/local/sbin/adminpanel-sysctl check
