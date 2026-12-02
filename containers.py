@@ -54,6 +54,48 @@ def action(body: Act, request: Request, user: str = Depends(current_user)):
     return {"ok": True}
 
 
+# ---- 6.69.0: the dashboard, one container's details, and live use. All only read.
+def _json(*args, timeout=60):
+    try:
+        return json.loads(run(*args, timeout=timeout).stdout)
+    except ValueError:
+        raise HTTPException(500, "The Docker helper returned something unexpected")
+
+
+def _valid(id):
+    import re
+    if not isinstance(id, str) or not re.fullmatch(ID[1:-1], id):
+        raise HTTPException(400, "Invalid container id")
+
+
+@router.get("/overview")
+def overview(user: str = Depends(current_user)):
+    """Counts and disk use for the dashboard at the top of the page."""
+    return _json("overview", timeout=90)
+
+
+@router.get("/stats")
+def stats(user: str = Depends(current_user)):
+    """CPU, memory, network and disk use of the running containers (one `docker stats` sample, about 2 seconds)."""
+    return _json("stats", timeout=60)
+
+
+@router.get("/inspect")
+def inspect(id: str, user: str = Depends(current_user)):
+    """One container's settings. The helper already hides secret-looking values; besides that, only administrators see
+    the values of environment variables at all (Docker access is the same as root, and a value can be a password the
+    name does not give away)."""
+    _valid(id)
+    d = _json("inspect", id, timeout=40)
+    import auth, roles
+    if roles.role_of(auth.load_users().get(user)) != "admin":
+        d["env"] = [[name, "", True] for name, _v, _h in d.get("env", [])]
+        d["env_values"] = False
+    else:
+        d["env_values"] = True
+    return d
+
+
 @router.get("/logs")
 def logs(id: str, user: str = Depends(current_user)):
     import re

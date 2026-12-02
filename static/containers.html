@@ -7,23 +7,42 @@
 <script src="/shell.js" defer></script>
 <style>
   .tbl-wrap { overflow-x: auto; }
-  .ok { color: var(--ok); } .bad { color: var(--crit, #e5534b); }
+  .ok { color: var(--ok); } .bad { color: var(--crit, #e5534b); } .warn { color: var(--warn); }
   td.act button { margin: 2px 4px 2px 0; }
   td.ports { max-width: 260px; overflow-wrap: anywhere; font-size: 12px; }
+  td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .namebtn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; text-decoration: underline; }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 3px; width: 70px; }
+  .bar i { display: block; height: 4px; border-radius: 2px; background: var(--accent); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 8px; }
+  .filters input { min-width: 200px; }
+  #detail { border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin-top: 18px; background: var(--panel); }
+  #detail h2 { margin-top: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #detail h3 { margin: 18px 0 6px; font-size: 14px; }
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+  code.c { font-size: 12px; overflow-wrap: anywhere; }
   #logbox { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto;
             white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html" class="on">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
 <h1>Containers</h1>
-<p class="muted">Docker containers on this machine. You can start, stop and restart a container and read its log. Compose projects have their own tab. Creating or removing
-containers is left to the command line on purpose: access to Docker is the same as root.</p>
+<p class="muted">Docker on this machine at a glance, every container with its live CPU and memory use, and the details of one: its ports, networks, storage,
+settings and log. You can start, stop and restart a container. Compose projects have their own tab.</p>
 <p id="err" class="crit"></p>
 <p id="banner" class="muted"></p>
+<div id="dash" class="cards" hidden></div>
+<div class="filters" id="filters" hidden>
+  <input id="q" type="search" placeholder="Filter by name, image or port" aria-label="Filter containers">
+  <select id="show" aria-label="Which containers">
+    <option value="all">All</option><option value="running">Running</option><option value="stopped">Not running</option>
+  </select>
+  <span id="count" class="muted"></span>
+</div>
 <div class="tbl-wrap"><table>
-  <thead><tr><th>Name</th><th>Image</th><th>State</th><th>Ports</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Image</th><th>State</th><th>CPU</th><th>Memory</th><th>Ports</th><th></th></tr></thead>
   <tbody id="rows"></tbody>
 </table></div>
-<h2 id="loghead" hidden></h2>
-<p><button id="logrefresh" hidden>Refresh log</button></p>
-<pre id="logbox" hidden></pre>
+<p class="muted" id="statsline"></p>
+<section id="detail" hidden></section>
 <script src="/page/containers.js"></script>

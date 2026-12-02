@@ -3,7 +3,12 @@
 
 Access to Docker is the same as root, so this helper allows only four things and nothing else: it cannot run,
 create, remove, copy files into or execute commands inside a container. A container is named by its full 64-letter id,
-which must be one that Docker itself lists."""
+which must be one that Docker itself lists.
+
+6.69.0 adds three that only read: `overview` (counts and disk use, for the dashboard), `inspect ID` (one container's
+settings, cut to the fields the page shows) and `stats` (CPU, memory, network and disk use of the running ones).
+`inspect` hides the value of every environment variable whose name looks like a secret (PASSWORD, TOKEN, KEY and the
+like) and the password inside any address such as postgres://user:password@host; the panel never receives them."""
 import json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
@@ -61,6 +66,129 @@ def cmd_list():
     print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "containers": out}))
 
 
+# ---- 6.69.0: reading only
+SECRET_NAME = re.compile(r"PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|AUTH|SALT|COOKIE|SESSION|DSN|CERT", re.I)
+URL_PASS = re.compile(r"([a-z][a-z0-9+.-]*://[^/:@\s]+:)[^@\s]+@", re.I)
+HIDDEN = "(hidden)"
+
+
+def env_items(env):
+    """[[name, value, hidden]] with secret-looking values replaced; at most 200 variables."""
+    out = []
+    for item in (env or [])[:200]:
+        name, _, value = str(item).partition("=")
+        if SECRET_NAME.search(name):
+            out.append([cut(name, 100), HIDDEN, True])
+        else:
+            v = URL_PASS.sub(lambda m: m.group(1) + "***@", value)
+            out.append([cut(name, 100), cut(v, 500), v != value])
+    return out
+
+
+def cmd_overview():
+    if not os.path.exists(DOCKER):
+        print(json.dumps({"installed": False, "running": False}))
+        return
+    i = docker("info", "--format", "{{json .}}", timeout=20)
+    if i.returncode != 0:
+        err = (i.stderr or "").strip().splitlines()
+        print(json.dumps({"installed": True, "running": False, "error": cut(err[-1] if err else "the Docker service is not running")}))
+        return
+    try:
+        info = json.loads(i.stdout)
+    except ValueError:
+        die("docker info returned something unexpected", 1)
+    num = lambda k: info.get(k) if isinstance(info.get(k), int) and not isinstance(info.get(k), bool) else 0
+    out = {"installed": True, "running": True, "version": cut(info.get("ServerVersion", ""), 40),
+           "containers": {"total": num("Containers"), "running": num("ContainersRunning"), "paused": num("ContainersPaused"),
+                          "stopped": num("ContainersStopped")},
+           "images": num("Images"), "driver": cut(info.get("Driver", ""), 40), "root": cut(info.get("DockerRootDir", ""), 200),
+           "cpus": num("NCPU"), "memory": num("MemTotal"), "os": cut(info.get("OperatingSystem", ""), 100), "disk": []}
+    n = docker("network", "ls", "-q", timeout=20)
+    out["networks"] = len(n.stdout.split()) if n.returncode == 0 else None
+    v = docker("volume", "ls", "-q", timeout=20)
+    out["volumes"] = len(v.stdout.split()) if v.returncode == 0 else None
+    d = docker("system", "df", "--format", "{{json .}}", timeout=60)          # can take a while on a busy machine
+    if d.returncode == 0:
+        for line in d.stdout.splitlines()[:10]:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            out["disk"].append({"type": cut(row.get("Type", ""), 40), "total": cut(row.get("TotalCount", ""), 20),
+                                "active": cut(row.get("Active", ""), 20), "size": cut(row.get("Size", ""), 30),
+                                "reclaimable": cut(row.get("Reclaimable", ""), 40)})
+    print(json.dumps(out))
+
+
+def cmd_inspect(cid):
+    known(cid)
+    r = docker("inspect", "--size", cid, timeout=30)
+    try:
+        c = json.loads(r.stdout)[0]
+    except (ValueError, IndexError, TypeError):
+        die("docker inspect returned something unexpected", 1)
+    st, cfg, hc, ns = c.get("State") or {}, c.get("Config") or {}, c.get("HostConfig") or {}, c.get("NetworkSettings") or {}
+    health = st.get("Health") or {}
+    ports = []
+    for key, binds in sorted((ns.get("Ports") or {}).items())[:100]:
+        for b in (binds or [None]):
+            ports.append({"container": cut(key, 30), "host_ip": cut((b or {}).get("HostIp", ""), 60), "host_port": cut((b or {}).get("HostPort", ""), 10)})
+    nets = [{"name": cut(n, 100), "ip": cut(x.get("IPAddress", ""), 60), "gateway": cut(x.get("Gateway", ""), 60),
+             "ipv6": cut(x.get("GlobalIPv6Address", ""), 60), "mac": cut(x.get("MacAddress", ""), 30),
+             "aliases": [cut(a, 100) for a in (x.get("Aliases") or [])[:10]]}
+            for n, x in sorted((ns.get("Networks") or {}).items())[:20] if isinstance(x, dict)]
+    mounts = [{"type": cut(m.get("Type", ""), 20), "name": cut(m.get("Name", ""), 100), "source": cut(m.get("Source", ""), 300),
+               "destination": cut(m.get("Destination", ""), 300), "rw": m.get("RW") is True, "mode": cut(m.get("Mode", ""), 20)}
+              for m in (c.get("Mounts") or [])[:50]]
+    rp = hc.get("RestartPolicy") or {}
+    cmd = [cut(x, 300) for x in ((cfg.get("Entrypoint") or []) + (cfg.get("Cmd") or []))[:40]]
+    labels = sorted([[cut(k, 200), cut(v, 300)] for k, v in (cfg.get("Labels") or {}).items()])[:100]
+    print(json.dumps({
+        "id": cid, "name": cut(str(c.get("Name", "")).lstrip("/"), 200), "image": cut(cfg.get("Image", ""), 200),
+        "image_id": cut(c.get("Image", ""), 80), "created": cut(c.get("Created", ""), 40), "command": cmd,
+        "state": {"status": cut(st.get("Status", ""), 20), "started": cut(st.get("StartedAt", ""), 40), "finished": cut(st.get("FinishedAt", ""), 40),
+                  "exit_code": st.get("ExitCode") if isinstance(st.get("ExitCode"), int) else None, "error": cut(st.get("Error", ""), 300),
+                  "oom_killed": st.get("OOMKilled") is True, "pid": st.get("Pid") if isinstance(st.get("Pid"), int) else None,
+                  "health": cut(health.get("Status", ""), 20), "failing_streak": health.get("FailingStreak") if isinstance(health.get("FailingStreak"), int) else None,
+                  "health_log": [cut(ANSI.sub("", str((x or {}).get("Output", ""))), 300) for x in (health.get("Log") or [])[-3:]]},
+        "restarts": c.get("RestartCount") if isinstance(c.get("RestartCount"), int) else 0,
+        "restart_policy": cut(rp.get("Name", ""), 30), "restart_max": rp.get("MaximumRetryCount") if isinstance(rp.get("MaximumRetryCount"), int) else 0,
+        "user": cut(cfg.get("User", ""), 100), "workdir": cut(cfg.get("WorkingDir", ""), 300), "hostname": cut(cfg.get("Hostname", ""), 100),
+        "privileged": hc.get("Privileged") is True, "read_only": hc.get("ReadonlyRootfs") is True,
+        "cap_add": [cut(x, 40) for x in (hc.get("CapAdd") or [])[:40]], "network_mode": cut(hc.get("NetworkMode", ""), 100),
+        "memory_limit": hc.get("Memory") if isinstance(hc.get("Memory"), int) else 0,
+        "cpus": round(hc["NanoCpus"] / 1e9, 2) if isinstance(hc.get("NanoCpus"), int) and hc["NanoCpus"] else 0,
+        "log_driver": cut((hc.get("LogConfig") or {}).get("Type", ""), 30),
+        "size_rw": c.get("SizeRw") if isinstance(c.get("SizeRw"), int) else None,
+        "size_root": c.get("SizeRootFs") if isinstance(c.get("SizeRootFs"), int) else None,
+        "compose_project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100),
+        "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels}))
+
+
+PCT = re.compile(r"^\d+(\.\d+)?%$")
+
+
+def cmd_stats():
+    r = docker("stats", "--no-stream", "--no-trunc", "--format", "{{json .}}", timeout=40)
+    if r.returncode != 0:
+        die(cut((r.stderr or "docker stats failed").strip().splitlines()[-1] if (r.stderr or "").strip() else "docker stats failed"), 1)
+    out = {}
+    for line in r.stdout.splitlines()[:MAX]:
+        try:
+            s = json.loads(line)
+        except ValueError:
+            continue
+        cid = str(s.get("ID") or s.get("Container") or "")
+        if not ID_RE.fullmatch(cid):
+            continue
+        cpu, memp = str(s.get("CPUPerc", "")), str(s.get("MemPerc", ""))
+        out[cid] = {"cpu": float(cpu[:-1]) if PCT.match(cpu) else None, "mem_pct": float(memp[:-1]) if PCT.match(memp) else None,
+                    "mem": cut(s.get("MemUsage", ""), 60), "net": cut(s.get("NetIO", ""), 60), "block": cut(s.get("BlockIO", ""), 60),
+                    "pids": int(s["PIDs"]) if str(s.get("PIDs", "")).isdigit() else None}
+    print(json.dumps({"stats": out}))
+
+
 def known(cid):
     if not ID_RE.fullmatch(cid or ""):
         die("invalid container id")
@@ -93,11 +221,17 @@ def main():
         return cmd_list()
     if a == ["check"]:
         return print(json.dumps({"ok": True}))
+    if a == ["overview"]:
+        return cmd_overview()
+    if a == ["stats"]:
+        return cmd_stats()
+    if len(a) == 2 and a[0] == "inspect":
+        return cmd_inspect(a[1])
     if len(a) == 2 and a[0] == "logs":
         return cmd_logs(a[1])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID | overview | inspect ID | stats | check")
 
 
 main()
