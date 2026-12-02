@@ -61,3 +61,27 @@ def prune(request: Request, user: str = Depends(current_user)):
         raise
     audit(user, request.client.host, "image_prune", ok=True)
     return {"ok": True, "output": out}
+
+
+# ---- 6.75.0: the Portainer-style page. Pulling a new image uses the Containers page's job (/api/containers/pull).
+@router.get("/inspect")
+def inspect(id: str, user: str = Depends(current_user)):
+    import re
+    if not re.fullmatch(ID, id or ""):
+        raise HTTPException(400, "Invalid image id")
+    try:
+        return json.loads(run("inspect", id, timeout=60).stdout)
+    except ValueError:
+        raise HTTPException(500, "The images helper returned something unexpected")
+
+
+@router.post("/prune-unused")
+def prune_unused(request: Request, user: str = Depends(current_user)):
+    """Every image no container uses (stopped ones count as using theirs). Administrators only (roles.ADMIN_WRITE)."""
+    try:
+        out = run("prune-unused", timeout=620).stdout
+    except HTTPException:
+        audit(user, request.client.host, "image_prune_unused", ok=False)
+        raise
+    audit(user, request.client.host, "image_prune_unused", ok=True)
+    return {"ok": True, "output": out}

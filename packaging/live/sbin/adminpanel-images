@@ -1,10 +1,15 @@
 #!/usr/bin/python3 -I
 """Root helper for the Images page (Docker): list images, remove one that no container uses, prune dangling images.
 
-Access to Docker is the same as root, so this helper allows three things only. An image is named by its 64-letter id,
+Access to Docker is the same as root, so this helper allows a few things only. An image is named by its 64-letter id,
 which must be one Docker itself lists. Removal never uses --force, so Docker refuses an image a container still uses,
-and `prune` removes only dangling images (untagged leftovers), never tagged ones and never volumes or containers."""
-import json, os, re, subprocess, sys
+and `prune` removes only dangling images (untagged leftovers), never tagged ones and never volumes or containers.
+
+6.75.0 (Portainer-style page): the list groups every name (tag) of an image, says which containers use it and when it
+was made, and gives the disk use; `inspect ID` reads one image (values of secret-looking variables hidden); `remove`
+also takes off every name of an image with several (still never forced); `prune-unused` removes every image that no
+container uses, stopped containers included (they keep theirs)."""
+import datetime, json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
@@ -55,13 +60,45 @@ def images():
     return out
 
 
-def in_use():
-    r = docker("container", "ls", "-a", "-q", "--no-trunc")
+def users():
+    """{image id: [container names]} for every container, running or not."""
+    r = docker("ps", "-a", "--no-trunc", "--format", "{{.ID}}")
     ids = [x for x in r.stdout.split() if ID_RE.fullmatch(x)][:MAX] if r.returncode == 0 else []
     if not ids:
-        return set()
-    r = docker("inspect", "--format", "{{.Image}}", *ids)
-    return {bare(x) for x in r.stdout.split()} if r.returncode == 0 else set()
+        return {}
+    r = docker("inspect", "--format", "{{.Image}} {{.Name}}", *ids)
+    out = {}
+    for line in (r.stdout.splitlines() if r.returncode == 0 else []):
+        i, _, name = line.partition(" ")
+        out.setdefault(bare(i), []).append(cut(name.lstrip("/"), 100))
+    return out
+
+
+def in_use():
+    return set(users())
+
+
+def created(c):
+    """CreatedAt "2026-11-30 10:00:00 +0000 UTC" -> epoch seconds, or None."""
+    m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ([+-]\d{4})", str(c.get("CreatedAt", "")))
+    if not m:
+        return None
+    try:
+        return int(datetime.datetime.strptime(m.group(1) + " " + m.group(2), "%Y-%m-%d %H:%M:%S %z").timestamp())
+    except (ValueError, OverflowError):
+        return None
+
+
+def disk():
+    r = docker("system", "df", "--format", "{{json .}}", timeout=60)
+    for line in (r.stdout.splitlines() if r.returncode == 0 else []):
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        if c.get("Type") == "Images":
+            return {"size": cut(c.get("Size", ""), 30), "reclaimable": cut(c.get("Reclaimable", ""), 40)}
+    return None
 
 
 def cmd_list():
@@ -72,28 +109,87 @@ def cmd_list():
     if v.returncode != 0:
         print(json.dumps({"installed": True, "running": False, "images": [], "error": last_error(v, "the Docker service is not running")}))
         return
-    used = in_use()
-    out = []
+    by = users()
+    seen = {}
     for i, c in images():
         repo, tag = cut(c.get("Repository", ""), 120), cut(c.get("Tag", ""), 60)
-        out.append({"id": i, "repository": repo, "tag": tag, "dangling": repo == "<none>" and tag == "<none>",
-                    "size": cut(c.get("Size", ""), 30), "created": cut(c.get("CreatedSince", ""), 40), "used": i in used})
-    print(json.dumps({"installed": True, "running": True, "images": out}))
+        named = repo != "<none>" and tag != "<none>"
+        im = seen.get(i)
+        if im is None:
+            im = seen[i] = {"id": i, "repository": repo, "tag": tag, "tags": [], "dangling": True, "size": cut(c.get("Size", ""), 30),
+                            "created": cut(c.get("CreatedSince", ""), 40), "created_at": created(c),
+                            "used": i in by, "used_by": sorted(by.get(i, []))[:50]}
+        if named:
+            if im["dangling"]:
+                im["repository"], im["tag"] = repo, tag
+            im["dangling"] = False
+            im["tags"].append(repo + ":" + tag)
+    print(json.dumps({"installed": True, "running": True, "images": list(seen.values()), "disk": disk()}))
+
+
+SECRET_NAME = re.compile(r"PASS|PWD|SECRET|TOKEN|KEY|CREDENTIAL|PRIVATE|AUTH|SALT|COOKIE|SESSION|DSN|CERT", re.I)
+URL_PASS = re.compile(r"([a-z][a-z0-9+.-]*://[^/:@\s]+:)[^@\s]+@", re.I)
+
+
+def env_items(env):
+    out = []
+    for item in (env or [])[:200]:
+        name, _, value = str(item).partition("=")
+        if SECRET_NAME.search(name):
+            out.append([cut(name, 100), "(hidden)", True])
+        else:
+            v = URL_PASS.sub(lambda m: m.group(1) + "***@", value)
+            out.append([cut(name, 100), cut(v, 500), v != value])
+    return out
+
+
+def cmd_inspect(i):
+    if not ID_RE.fullmatch(i or ""):
+        die("invalid image id")
+    r = docker("image", "inspect", i, timeout=30)
+    if r.returncode != 0:
+        die(last_error(r, "Docker has no such image"), 1)
+    try:
+        c = json.loads(r.stdout)[0]
+    except (ValueError, IndexError, KeyError):
+        die("Docker answered something unexpected", 1)
+    cfg = c.get("Config") or {}
+    words = lambda v: [cut(x, 300) for x in (v or [])[:50]] if isinstance(v, list) else ([cut(v, 300)] if v else [])
+    print(json.dumps({
+        "id": i, "tags": [cut(t, 200) for t in (c.get("RepoTags") or [])[:50]],
+        "digests": [cut(t, 300) for t in (c.get("RepoDigests") or [])[:20]],
+        "created": cut(c.get("Created", ""), 40), "os": cut(c.get("Os", ""), 30), "arch": cut(c.get("Architecture", ""), 30),
+        "variant": cut(c.get("Variant", ""), 20), "size": c.get("Size") if isinstance(c.get("Size"), int) else None,
+        "layers": len(((c.get("RootFS") or {}).get("Layers")) or []),
+        "entrypoint": words(cfg.get("Entrypoint")), "cmd": words(cfg.get("Cmd")), "workdir": cut(cfg.get("WorkingDir", ""), 300),
+        "user": cut(cfg.get("User", ""), 100), "ports": sorted(cut(p, 30) for p in (cfg.get("ExposedPorts") or {}))[:50],
+        "volumes": sorted(cut(p, 300) for p in (cfg.get("Volumes") or {}))[:50], "env": env_items(cfg.get("Env")),
+        "labels": [[cut(k, 200), cut(v, 500)] for k, v in sorted((cfg.get("Labels") or {}).items())[:80]],
+        "used_by": sorted(users().get(i, []))}))
 
 
 def cmd_remove(i):
     if not ID_RE.fullmatch(i or ""):
         die("invalid image id")
-    if i not in {x for x, _ in images()}:
+    have = images()
+    if i not in {x for x, _ in have}:
         die("Docker has no such image")
-    r = docker("rmi", i, timeout=120)
-    if r.returncode != 0:
-        die(last_error(r), 1)
+    if i in in_use():
+        die("A container uses this image (a stopped one counts too). Remove the container first.")
+    # an image with several names: take each name off, then the image; never --force
+    for name in sorted({c.get("Repository", "") + ":" + c.get("Tag", "") for x, c in have if x == i} - {"<none>:<none>"}):
+        r = docker("rmi", name, timeout=120)
+        if r.returncode != 0:
+            die(last_error(r), 1)
+    if i in {x for x, _ in images()}:
+        r = docker("rmi", i, timeout=120)
+        if r.returncode != 0:
+            die(last_error(r), 1)
     print("ok")
 
 
-def cmd_prune():
-    r = docker("image", "prune", "-f", timeout=300)
+def cmd_prune(unused=False):
+    r = docker("image", "prune", "-f", *(("-a",) if unused else ()), timeout=600)
     if r.returncode != 0:
         die(last_error(r), 1)
     print(CTRL.sub("", r.stdout).strip()[-2000:] or "ok")
@@ -107,9 +203,13 @@ def main():
         return print(json.dumps({"ok": True}))
     if a == ["prune"]:
         return cmd_prune()
+    if a == ["prune-unused"]:
+        return cmd_prune(unused=True)
     if len(a) == 2 and a[0] == "remove":
         return cmd_remove(a[1])
-    die("usage: list | remove ID | prune | check")
+    if len(a) == 2 and a[0] == "inspect":
+        return cmd_inspect(a[1])
+    die("usage: list | inspect ID | remove ID | prune | prune-unused | check")
 
 
 main()

@@ -3,25 +3,58 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Images</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/dockercards.css">
 <script src="/theme.js"></script>
 <script src="/shell.js" defer></script>
 <style>
-  .tbl-wrap { overflow-x: auto; }
-  .ok { color: var(--ok); } .bad { color: var(--crit, #e5534b); }
-  td.m { font-family: monospace; font-size: 12px; }
-  pre.box { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; font-size: 12px; }
+  pre.box { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 360px; overflow: auto;
+            white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tagline { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 3px; font-size: 12.5px; }
+  .tagline code { overflow-wrap: anywhere; }
+  .detail { grid-column: 1 / -1; border-top: 1px dashed var(--line); padding: 10px 0 4px 56px; font-size: 13px; }
+  .detail dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+  .detail dt { color: var(--muted); } .detail dd { margin: 0; overflow-wrap: anywhere; }
+  .detail dd code { font-size: 12px; }
+  @media (max-width: 560px) { .detail { padding-left: 0; } .detail dl { grid-template-columns: 1fr; } .detail dt { margin-top: 6px; } }
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html">Compose</a><a href="/images.html" class="on">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
 <h1>Images</h1>
-<p class="muted">Docker images on this machine. Old images pile up and use a lot of disk space. You can remove an image that no container uses, or
-<b>prune</b> the dangling ones (leftovers with no name, usually from updates). An image a container still uses cannot be removed here, and
-nothing is ever forced.</p>
+<p class="muted">Docker images on this machine: the downloaded programs containers are made from. Each card says how big an image is, its names
+and which containers use it (a stopped container counts). Old images pile up and use a lot of disk space. An image no container uses can be
+removed; it is downloaded again when needed. <b>Prune dangling</b> removes nameless leftovers of updates. Nothing is ever forced.</p>
 <p id="err" class="crit"></p>
 <p id="banner" class="muted"></p>
-<p><button id="prune" hidden>Prune dangling images</button></p>
+<div id="summary" role="group" aria-label="Show images by use" hidden></div>
+<div id="bar" hidden>
+  <button id="pullbtn" type="button" hidden>Download an image</button>
+  <button id="prune" type="button" hidden>Prune dangling images</button>
+  <button id="pruneall" type="button" hidden>Remove all unused images</button>
+</div>
+<section id="pullbox" class="dkform" hidden>
+  <h2>Download an image</h2>
+  <div class="frow"><label for="pimage">Image</label><input id="pimage" placeholder="nginx:1.27 or ghcr.io/owner/app:tag" autocomplete="off" spellcheck="false"></div>
+  <p class="help">From Docker Hub unless the name starts with another registry. Without a tag, the newest (latest) is downloaded.
+  Downloading an image that is already here gets its newest version under the same name.</p>
+  <p id="perr" class="crit"></p>
+  <p><button id="pullgo" type="button">Download</button> <button id="pullcancel" type="button">Close</button></p>
+</section>
+<section id="jobsec" hidden>
+  <h3 id="jobtitle"></h3>
+  <p id="jobprog" class="muted"></p>
+  <pre id="jobbox" class="box"></pre>
+</section>
 <pre id="out" class="box" hidden></pre>
-<div class="tbl-wrap"><table>
-  <thead><tr><th>Image</th><th>Size</th><th>Created</th><th>Used by a container</th><th></th></tr></thead>
-  <tbody id="rows"></tbody>
-</table></div>
+<div id="listbox" hidden>
+  <div class="sortbar">
+    <span class="lab">SORT BY:</span>
+    <div class="chips" id="sorts" role="group" aria-label="Sort by"></div>
+    <span class="grow"></span>
+    <span id="count" class="muted"></span>
+    <span class="searchwrap"><input id="q" type="search" placeholder="Search images…" aria-label="Search images by name, id or container">
+      <button id="qclear" type="button" aria-label="Clear the search" hidden>✕</button></span>
+  </div>
+  <div id="rows"></div>
+</div>
+<script src="/dockercards.js"></script>
 <script src="/page/images.js"></script>

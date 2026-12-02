@@ -404,7 +404,7 @@ async function fillChoices() {
   const [ri, rn] = await Promise.all([api("/api/images"), api("/api/dnetworks")]);
   if (ri.ok) {
     const dl = $("imagelist"); dl.replaceChildren();
-    for (const i of (await ri.json()).images || []) if (!i.dangling) dl.append(new Option(i.repository + ":" + i.tag));
+    for (const i of (await ri.json()).images || []) if (!i.dangling) for (const t of i.tags || [i.repository + ":" + i.tag]) dl.append(new Option(t));
   }
   if (rn.ok) {
     const s = $("nnet"); while (s.options.length > 1) s.remove(1);
@@ -513,4 +513,10 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
   $("adminbar").hidden = !isAdmin || !data || !data.running;
   loadDash(); loadStats();
   if (isAdmin) resumeJobs();
+  // 6.75.0: "Start a new container" on the Images page opens the form with that image
+  const want = new URLSearchParams(location.search).get("image");
+  if (isAdmin && want && /^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{0,254}$/.test(want) && data && data.running) {
+    openForm(); $("nimage").value = want; $("nname").focus();
+    history.replaceState(null, "", location.pathname);
+  }
 })();

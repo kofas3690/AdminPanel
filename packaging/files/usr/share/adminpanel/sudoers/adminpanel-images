@@ -1,2 +1,2 @@
 # Installed by the adminpanel package.
-adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-images list, /usr/local/sbin/adminpanel-images remove *, /usr/local/sbin/adminpanel-images prune, /usr/local/sbin/adminpanel-images check
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-images list, /usr/local/sbin/adminpanel-images inspect *, /usr/local/sbin/adminpanel-images remove *, /usr/local/sbin/adminpanel-images prune, /usr/local/sbin/adminpanel-images prune-unused, /usr/local/sbin/adminpanel-images check

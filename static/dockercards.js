@@ -1,4 +1,4 @@
-/* Shared pieces of the Docker pages in the style of Portainer (6.73.0): Volumes and Docker networks; stacks on Compose (6.74.0). Text only: every
+/* Shared pieces of the Docker pages in the style of Portainer (6.73.0): Volumes and Docker networks; stacks on Compose (6.74.0); Images (6.75.0). Text only: every
    value from Docker is put on the page with textContent, never as HTML. */
 const DK = (() => {
   const SVG = {
@@ -12,6 +12,7 @@ const DK = (() => {
     edit: "M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4",
     play: "M7 4.5v15l12-7.5-12-7.5Z",
     stop: "M6 6h12v12H6z",
+    info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5M12 8v.01",
   };
   function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; }
   function icon(name, size) {
