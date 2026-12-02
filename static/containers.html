@@ -47,6 +47,25 @@ Compose projects have their own tab.</p>
 <p id="banner" class="muted"></p>
 <p id="updbar" class="muted" hidden><span id="updtext"></span> <button id="updnow" type="button">Check now</button>
   <label id="updlab" title="Once a day the panel asks each image's registry (Docker Hub, GitHub...) whether there is a newer version. Nothing is downloaded or changed: you choose when to Recreate. Containers with a newer image also show on the Alerts page and the phone."><input type="checkbox" id="upddaily"> Check every day</label></p>
+<p id="aubar" hidden><span id="autext" class="muted"></span> <button id="auset" type="button">Automatic updates</button></p>
+<section id="auform" class="dkform" hidden>
+  <h2>Automatic updates</h2>
+  <p class="help">Once a day, at the time below (this server's clock), the panel asks each image's registry for a newer version. Each
+  container or stack ticked here that has one is updated: the newest image with the same settings. Then it is <b>watched</b>. If it stops,
+  restarts, or reports unhealthy in that time, the old one is put back, as it was. A rolled-back update is an alert, and it is not tried again
+  until there is yet another version (or you press Try again). Only running ones are updated; a pinned image (a version tag or a digest)
+  only gets newer builds of that same tag.</p>
+  <p><label><input type="checkbox" id="auon"> Update the ticked ones automatically</label></p>
+  <div class="frow"><label for="autime">Every day at</label><input id="autime" type="time" style="width:9em"></div>
+  <div class="frow"><label for="auwait">Watch for</label><span><input id="auwait" type="number" min="30" max="600" style="width:6em"> seconds after each update</span></div>
+  <h3>Containers</h3><div id="aucs" class="lines"></div>
+  <h3>Stacks</h3><div id="austs" class="lines"></div>
+  <p class="help">A container that belongs to a stack is updated with its stack.</p>
+  <p id="auerr" class="crit"></p>
+  <p><button id="ausave" type="button">Save</button> <button id="aurun" type="button">Run now</button> <button id="auclose" type="button">Close</button></p>
+  <div id="auheld"></div>
+  <h3>Last runs</h3><ul id="auhist" class="muted"></ul>
+</section>
 <p id="hbar" hidden><span id="htext" class="muted"></span> <button id="hset" type="button" hidden>Alert settings</button></p>
 <ul id="hlist" hidden></ul>
 <section id="hform" class="dkform" hidden>

@@ -104,6 +104,8 @@ def classify(a):
              "ctr-exited": "container_exited", "ctr-cpu": "container_cpu_high", "ctr-mem": "container_memory_high"}.get(aid.split(":", 1)[0])
         if t:
             return t, "container", a.get("container"), "containers", None
+    if kind == "auto-update":                 # 6.88.0: an automatic update was rolled back; opens the phone's Containers screen
+        return "container_update_rolled_back", "container", a.get("container"), "containers", None
     if kind == "image-update":                # 6.80.0: a newer image for a container; opens the phone's Containers screen
         return "image_update", "container", a.get("container"), "containers", None
     if kind == "vpn":

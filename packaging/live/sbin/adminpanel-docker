@@ -27,7 +27,11 @@ refused for a container that would give the shell this whole machine: privileged
 network or users, or with Docker's socket or a system folder mounted. For those, use the Terminal and sudo.
 
 6.84.0 adds `health`, which only reads: every container's state, health check, restart count, whether it was stopped
-for running out of memory, and its last exit code, from one `docker inspect` (for the container alerts)."""
+for running out of memory, and its last exit code, from one `docker inspect` (for the container alerts).
+
+6.88.0 adds `autoupdate ID BY SECONDS`, for automatic updates: a recreate (the newest image, the same settings) of a
+running container, then the new one is watched for SECONDS (30 to 600). If it stops, restarts or reports unhealthy in
+that time, it is removed and the old container is put back and started, as it was (exit code 4)."""
 import json, os, re, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
@@ -704,7 +708,33 @@ def inspect_one(*args):
         die("docker inspect returned something unexpected", 1)
 
 
-def cmd_recreate(cid, by):
+SLEEP = time.sleep
+
+
+def watch(new_id, seconds):
+    """6.88.0: '' when the new container stays up for `seconds` (a health check still starting gets up to 3 minutes more),
+    else why not, in words."""
+    end = time.time() + seconds
+    while True:
+        r = docker("inspect", "--format", "{{json .State}}|{{.RestartCount}}", new_id, timeout=30)
+        try:
+            st, rc = r.stdout.strip().rsplit("|", 1)
+            st, rc = json.loads(st), int(rc)
+        except ValueError:
+            return "Docker could not say how the new container is doing"
+        health = (st.get("Health") or {}).get("Status", "")
+        if st.get("Restarting") or rc > 0:
+            return f"the new container restarted (exit code {st.get('ExitCode')})"
+        if not st.get("Running"):
+            return f"the new container stopped (exit code {st.get('ExitCode')})" + (", out of memory" if st.get("OOMKilled") else "")
+        if health == "unhealthy":
+            return "the new container's own health check failed"
+        if time.time() >= end and (health != "starting" or time.time() >= end + 180):
+            return "" if health != "starting" else "the new container's health check did not pass in time"
+        SLEEP(3)
+
+
+def cmd_recreate(cid, by, watch_s=0):
     if not PANEL_USER_RE.fullmatch(by or ""):
         bad("Missing who asked for it.")
     known(cid)
@@ -738,12 +768,12 @@ def cmd_recreate(cid, by):
             docker("start", cid, timeout=60)
         die("Could not rename the old container. It was started again; nothing else was changed.", 1)
 
-    def put_back(why):
+    def put_back(why, code=1):
         docker("rm", "-f", name, timeout=60)        # the new one, if it was made at all (by name: never the old one)
         docker("rename", cid, name, timeout=30)
         if running:
             docker("start", cid, timeout=60)
-        die(why + " The old container is back as it was.", 1)
+        die(why + " The old container is back as it was.", code)
 
     print("Starting the new container...", flush=True)
     r = docker(*args, timeout=300)
@@ -752,6 +782,13 @@ def cmd_recreate(cid, by):
         put_back("The new container did not start: " + docker_error((r.stderr or "") + "\n" + (r.stdout or ""), "docker run failed") + ".")
     if not running:
         docker("stop", new_id, timeout=120)
+    if watch_s:                                     # 6.88.0: an automatic update keeps the new one only if it stays up
+        print(f"Watching the new container for {watch_s} seconds...", flush=True)
+        why = watch(new_id, watch_s)
+        if why:
+            print("ROLLED BACK: " + why, flush=True)
+            put_back(f"The update was rolled back: {why}.", 4)
+        print("The new container stayed up.", flush=True)
     if docker("rm", cid, timeout=60).returncode != 0:
         print(f"The old container is kept as {old_name}; remove it when you no longer need it.", flush=True)
     else:
@@ -786,9 +823,17 @@ def main():
         return cmd_logs(*a[1:])
     if len(a) == 3 and a[0] == "recreate":
         return cmd_recreate(a[1], a[2])
+    if len(a) == 4 and a[0] == "autoupdate":          # 6.88.0
+        if not (a[3].isdigit() and 30 <= int(a[3]) <= 600):
+            bad("The time to watch is 30 to 600 seconds.")
+        known(a[1])
+        st = docker("inspect", "--format", "{{.State.Running}}", a[1], timeout=30).stdout.strip()
+        if st != "true":
+            bad("Only a running container is updated automatically.")
+        return cmd_recreate(a[1], a[2], int(a[3]))
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | autoupdate ID BY SECONDS | check")
 
 
 main()

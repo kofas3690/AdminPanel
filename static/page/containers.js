@@ -429,6 +429,7 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
   if (isAdmin) resumeJobs();
   drawUpdateBar();
   loadHealth(); setInterval(loadHealth, 60000);       // 6.84.0: container alerts
+  if (isAdmin) loadAuto();                              // 6.88.0
   if (isAdmin) loadVpn();
   if (isAdmin) {                                    // 6.76.0: app logos on or off (for everyone; administrators choose)
     try { const r = await api("/api/containers/logos"); if (r.ok) $("logoson").checked = (await r.json()).enabled; } catch (e) {}
@@ -719,4 +720,73 @@ $("hsave").onclick = async () => {
   const r = await api("/api/containers/health/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) { $("herr").textContent = await errText(r); return; }
   $("hform").hidden = true; await loadHealth();
+};
+
+/* ---- 6.88.0: automatic updates (administrators): which containers and stacks, when, and how long each is watched */
+let auto = null;
+async function loadAuto() {
+  const r = await api("/api/containers/autoupdate");
+  if (!r.ok) return;
+  auto = await r.json();
+  const s = auto.settings, n = s.containers.length + s.stacks.length, held = Object.keys(auto.held || {}).length;
+  $("aubar").hidden = false;
+  $("autext").textContent = auto.running ? "Automatic updates are running now…" :
+    !s.enabled ? "Automatic updates are off." :
+    `Automatic updates: daily at ${s.time}, for ${n} ${n === 1 ? "container or stack" : "containers and stacks"}` + (held ? `; ${held} rolled back and held` : "") + ".";
+  if (auto.running) setTimeout(loadAuto, 5000);
+  if (!$("auform").hidden) drawAutoLists();
+}
+function tick(box, name, on, extra) {
+  const lab = el("label"), cb = el("input"); cb.type = "checkbox"; cb.value = name; cb.checked = on;
+  lab.append(cb, document.createTextNode(" " + name + (extra ? " " + extra : ""))); lab.style.marginRight = "14px"; box.append(lab);
+}
+async function drawAutoForm() {
+  const s = auto.settings;
+  $("auon").checked = s.enabled; $("autime").value = s.time; $("auwait").value = s.wait; $("auerr").textContent = "";
+  const cs = $("aucs"); cs.replaceChildren();
+  const own = ((data && data.containers) || []).filter((c) => !c.project).map((c) => c.name);
+  for (const n of [...new Set([...own, ...s.containers])].sort()) tick(cs, n, s.containers.includes(n), own.includes(n) ? "" : "(gone)");
+  if (!cs.children.length) cs.append(el("p", "No containers outside stacks.", "muted"));
+  const st = $("austs"); st.replaceChildren();
+  let names = [];
+  try { const r = await api("/api/compose/stacks"); if (r.ok) names = ((await r.json()).stacks || []).map((x) => x.name); } catch (e) {}
+  for (const n of [...new Set([...names, ...s.stacks])].sort()) tick(st, n, s.stacks.includes(n), names.includes(n) ? "" : "(gone)");
+  if (!st.children.length) st.append(el("p", "No stacks.", "muted"));
+  drawAutoLists();
+}
+function drawAutoLists() {
+  const hb = $("auheld"); hb.replaceChildren();
+  for (const [key, h] of Object.entries(auto.held || {})) {
+    const p = el("p", undefined, "warn"), b = el("button", "Try again"); b.type = "button";
+    b.onclick = async () => {
+      const r = await api("/api/containers/autoupdate/release", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
+      if (!r.ok) { $("auerr").textContent = await errText(r); return; }
+      await loadAuto();
+    };
+    p.append(document.createTextNode(`Held: ${key.slice(2)} was rolled back on ${new Date(h.t * 1000).toLocaleString()} (${h.why || "it did not stay up"}). `), b);
+    hb.append(p);
+  }
+  const ul = $("auhist"); ul.replaceChildren();
+  for (const x of (auto.history || []).slice(0, 15)) {
+    const what = x.kind === "skip" ? `skipped ${x.name}: ${x.why}` : x.ok ? `updated ${x.kind} ${x.name}` :
+      x.rolled_back ? `rolled back ${x.kind} ${x.name}: ${x.why}` : `could not update ${x.kind} ${x.name}: ${x.why}`;
+    const li = el("li", new Date(x.t * 1000).toLocaleString() + " — " + what);
+    if (!x.ok) li.className = x.rolled_back ? "warn" : "crit";
+    ul.append(li);
+  }
+  if (!ul.children.length) ul.append(el("li", "None yet."));
+}
+$("auset").onclick = async () => { if (!auto) return; $("auform").hidden = !$("auform").hidden; if (!$("auform").hidden) await drawAutoForm(); };
+$("auclose").onclick = () => { $("auform").hidden = true; };
+$("ausave").onclick = async () => {
+  const body = { enabled: $("auon").checked, time: $("autime").value || "04:00", wait: +$("auwait").value || 90,
+    containers: [...$("aucs").querySelectorAll("input:checked")].map((c) => c.value), stacks: [...$("austs").querySelectorAll("input:checked")].map((c) => c.value) };
+  const r = await api("/api/containers/autoupdate/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { $("auerr").textContent = await errText(r); return; }
+  $("auerr").textContent = ""; await loadAuto();
+};
+$("aurun").onclick = async () => {
+  const r = await api("/api/containers/autoupdate/run", { method: "POST" });
+  if (!r.ok) { $("auerr").textContent = await errText(r); return; }
+  setTimeout(loadAuto, 800);
 };
