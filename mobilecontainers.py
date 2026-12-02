@@ -27,6 +27,22 @@ def _docker(*args, timeout=60):
         raise HTTPException(502, "The Docker helper returned something unexpected")
 
 
+def _vpn():
+    """6.82.0: {port: "address:port"} for the ports passed on from Quick VPN (vpnports.py), or {}."""
+    try:
+        import vpnports
+        v = vpnports.info()
+        return {p["port"]: f"{v['address']}:{p['port']}" for p in v.get("ports", []) if v.get("vpn") and p.get("active")}
+    except Exception:
+        return {}
+
+
+def _vpn_of(ports_text, vpn):
+    """The VPN addresses of a row's ports that are published on 127.0.0.1 and passed on from the VPN."""
+    import re
+    return sorted({vpn[int(m)] for m in re.findall(r"127\.0\.0\.1:(\d+)->", ports_text or "") if int(m) in vpn})
+
+
 def _row(c, s):
     out = {"id": c["id"], "name": c.get("name", ""), "image": c.get("image", ""), "state": c.get("state", ""), "status": c.get("status", ""),
            "health": c.get("health", ""), "project": c.get("project", ""), "ports": c.get("ports", ""), "icon": c.get("icon"),
@@ -51,6 +67,9 @@ def list_containers(request: Request, user: str = Depends(current_user), stats: 
         except HTTPException:
             s = {}
     rows = [_row(c, s if stats else None) for c in d.get("containers", [])]
+    vpn = _vpn()
+    for r in rows:
+        r["vpn"] = _vpn_of(r["ports"], vpn)               # 6.82.0: e.g. ["10.77.0.130:3001"]
     rows.sort(key=lambda x: (x["state"] != "running", x["name"].lower()))
     counts = {"running": sum(1 for x in rows if x["state"] == "running"), "stopped": sum(1 for x in rows if x["state"] != "running"),
               "unhealthy": sum(1 for x in rows if x["health"] == "unhealthy")}
@@ -80,6 +99,20 @@ def one(cid: str, request: Request, user: str = Depends(current_user)):
     out["env_names"] = [e[0] for e in c.get("env", [])]           # names only, never values, on the phone
     out["labels"] = len(c.get("labels", []))
     out["icon"] = icon
+    vpn = _vpn()                                       # 6.82.0: a port on 127.0.0.1 that Quick VPN passes on
+    for p in out.get("ports") or []:
+        try:
+            hp = int(p.get("host_port") or 0)
+        except ValueError:
+            hp = 0
+        p["vpn"] = vpn.get(hp) if p.get("host_ip") == "127.0.0.1" else None
+    out["update"] = None
+    try:
+        import imageupdates                            # 6.82.0: what the daily check found for its image
+        u = (imageupdates.results().get("containers") or {}).get(out.get("name") or "") or {}
+        out["update"] = {k: u.get(k, "") for k in ("status", "ref", "error")} if u else None
+    except Exception:
+        pass
     return reply(request, out)
 
 
