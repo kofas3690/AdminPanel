@@ -123,6 +123,12 @@ def stacks(user: str = Depends(current_user)):
         for s in d.get("stacks", []):
             containericons.add_icons(s.get("services", []))
             s["icon"] = next((x["icon"] for x in s.get("services", []) if x.get("icon")), None)
+        import imageupdates                         # 6.80.0: which of its containers have a newer image
+        u = imageupdates.results().get("containers") or {}
+        for s in d.get("stacks", []):
+            for x in s.get("containers", []):
+                x["update"] = (u.get(x.get("name", "")) or {}).get("status", "")
+            s["updates"] = sum(1 for x in s.get("containers", []) if x["update"] in ("update", "downloaded"))
     except Exception:                                # a logo must never break the list
         pass
     return d
@@ -195,6 +201,12 @@ def _update_worker(j, name, ip):
         j["lines"].append(str(e)[:300])
     last = j["lines"][-1] if j["lines"] else ""
     containers._finish(j, rc == 0, "" if rc == 0 else (last or "Updating the stack failed"))
+    if rc == 0:
+        try:
+            import imageupdates                     # 6.80.0: its containers' "update available" no longer holds
+            imageupdates.forget(project=name)
+        except Exception:
+            pass
     audit(j["by"], ip, "stack_update", target=name, ok=rc == 0, **({} if rc == 0 else {"error": last[:200]}))
 
 

@@ -79,6 +79,8 @@ function card(im) {
   const ic = DK.logoBox(im.icon, "box");
   const mid = el("div"), nm = el("div", undefined, "cname");
   nm.append(el("b", label(im)), im.used ? tag("In use", "up") : im.dangling ? tag("Dangling", "amber") : tag("Unused", "grey"));
+  if (im.update) { const t = tag(im.update === "downloaded" ? "Newer one here" : "Newer version", "amber");   // 6.80.0
+    t.title = im.update === "downloaded" ? "A newer version is downloaded: recreate its containers to use it" : "The registry has a newer version: recreate its containers (Recreate downloads it)"; nm.append(t); }
   mid.append(nm);
   if ((im.tags || []).length > 1) {
     const t = el("div", undefined, "tagline"); t.append(el("span", "Also:", "muted"));

@@ -46,6 +46,13 @@ def listing(user: str = Depends(current_user)):
         d["logos_pending"] = containericons.pending()
     except Exception:                                # a logo must never break the list
         pass
+    try:
+        import imageupdates                          # 6.80.0: "update", "downloaded", "current"... from the last check
+        u = imageupdates.results().get("containers") or {}
+        for c in d.get("containers", []):
+            c["update"] = (u.get(c.get("name", "")) or {}).get("status", "")
+    except Exception:                                # nor must an update check
+        pass
     return d
 
 
@@ -105,6 +112,12 @@ def inspect(id: str, user: str = Depends(current_user)):
         d["icon"] = containericons.pick(d.get("image", ""), dict(d.get("labels") or []).get("adminpanel.icon", ""))
     except Exception:                                # a logo must never break the page
         d["icon"] = None
+    try:
+        import imageupdates                          # 6.80.0: whether its image has a newer version
+        u = (imageupdates.results().get("containers") or {}).get(d.get("name", "")) or {}
+        d["update"] = {k: u.get(k, "") for k in ("status", "ref", "error")} if u else None
+    except Exception:
+        d["update"] = None
     return d
 
 
@@ -289,6 +302,12 @@ def _recreate_worker(j, cid, name, ip):
         _feed(j, str(e)[:300])
     err = "" if ok else (j["lines"][-1] if j["lines"] else "Recreating failed")
     _finish(j, ok, err, {"id": new_id, "unchanged": unchanged} if ok else None)
+    if ok:
+        try:
+            import imageupdates                      # 6.80.0: its "update available" no longer holds
+            imageupdates.forget([name])
+        except Exception:
+            pass
     audit(j["by"], ip, "container_recreate", target=name[:100], ok=ok, **({"unchanged": True} if unchanged else {}), **({} if ok else {"error": err[-200:]}))
 
 

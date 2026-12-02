@@ -89,6 +89,7 @@ from compose import router as compose_router
 from databases import router as databases_router
 from images import router as images_router
 from containericons import router as containericons_router
+import imageupdates                    # 6.80.0: which containers have a newer image
 from volumes import router as volumes_router
 from dnetworks import router as dnetworks_router
 from schedule import router as schedule_router
@@ -174,6 +175,7 @@ app.include_router(compose_router)
 app.include_router(databases_router)
 app.include_router(images_router)
 app.include_router(containericons_router)
+app.include_router(imageupdates.router)
 app.include_router(volumes_router)
 app.include_router(dnetworks_router)
 app.include_router(schedule_router)
@@ -197,6 +199,7 @@ def _start_alert_mail():
     smart_start()
     certs_start()
     updatecheck.start()
+    imageupdates.start_watcher()      # 6.80.0: the daily check for newer container images
     import remote as _remote
     _remote.start_schedule()          # 6.63.0: scheduled updates of the servers behind
 

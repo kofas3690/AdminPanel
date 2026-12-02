@@ -207,6 +207,7 @@
     const ic = DK.logoBox(s.icon, "stack");
     const mid = el("div"), nm = el("div", undefined, "cname");
     nm.append(el("b", s.name), state(s));
+    if (s.updates) { const t = tag(s.updates === 1 ? "1 update" : s.updates + " updates", "amber"); t.title = "Newer images are available: use Update (⬇)"; nm.append(t); }   // 6.80.0
     const meta = el("div", undefined, "meta");
     for (const v of s.services || []) { const x = el("span"); x.append(el("b", v.service), document.createTextNode(" " + v.image + (v.ports.length ? "  " + v.ports.join(" ") : ""))); meta.append(x); }
     const who = el("div", [s.by ? "saved by " + s.by : "", when(s.saved)].filter(Boolean).join(", "), "meta");
@@ -216,6 +217,7 @@
       for (const x of s.containers) {
         const a = el("a"); a.href = "/container.html?id=" + encodeURIComponent(x.id); a.title = x.status + " · " + x.image;
         a.append(el("span", undefined, "dot " + (x.state === "running" ? "g" : x.state === "restarting" ? "a" : x.state === "exited" || x.state === "dead" ? "r" : "m")), document.createTextNode(x.name));
+        if (x.update === "update" || x.update === "downloaded") { a.append(el("b", " ⬆")); a.title += " · a newer image is available: Update the stack"; }
         ctrs.append(a);
       }
       mid.append(ctrs);

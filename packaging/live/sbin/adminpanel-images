@@ -45,7 +45,7 @@ def last_error(r, default="failed"):
 
 
 def images():
-    r = docker("images", "-a", "--no-trunc", "--format", "{{json .}}")
+    r = docker("images", "-a", "--no-trunc", "--digests", "--format", "{{json .}}")     # 6.80.0: --digests, for update checks
     if r.returncode != 0:
         die(last_error(r, "docker images failed"), 1)
     out = []
@@ -118,7 +118,10 @@ def cmd_list():
         if im is None:
             im = seen[i] = {"id": i, "repository": repo, "tag": tag, "tags": [], "dangling": True, "size": cut(c.get("Size", ""), 30),
                             "created": cut(c.get("CreatedSince", ""), 40), "created_at": created(c),
-                            "used": i in by, "used_by": sorted(by.get(i, []))[:50]}
+                            "used": i in by, "used_by": sorted(by.get(i, []))[:50], "digests": []}
+        dg = str(c.get("Digest", ""))
+        if re.fullmatch(r"sha256:[0-9a-f]{64}", dg) and dg not in im["digests"] and len(im["digests"]) < 20:
+            im["digests"].append(dg)                # 6.80.0: what the registry called it when it was downloaded
         if named:
             if im["dangling"]:
                 im["repository"], im["tag"] = repo, tag

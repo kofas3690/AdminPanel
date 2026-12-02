@@ -1,7 +1,7 @@
 /* Containers (6.69.0): a dashboard, and the list with live CPU and memory (one container's details: container.js, 6.77.0). Text only: every
    value from Docker is put on the page with textContent, never as HTML. */
 const $ = (id) => document.getElementById(id);
-let data = null, stats = {}, openId = null, statsTimer = null, isAdmin = false;
+let data = null, stats = {}, openId = null, statsTimer = null, isAdmin = false, canAct = false;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -78,7 +78,8 @@ function icon(name) {
 function ib(name, label, fn) { const b = el("button", undefined, "ib"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label); b.append(icon(name)); b.onclick = fn; return b; }
 
 let view = "all", sortBy = "name", sortDesc = false;
-const STATES = [["all", "Total"], ["running", "Running", "g"], ["stopped", "Stopped", "r"], ["unhealthy", "Unhealthy", "a"], ["paused", "Paused", "m"]];
+const STATES = [["all", "Total"], ["running", "Running", "g"], ["stopped", "Stopped", "r"], ["unhealthy", "Unhealthy", "a"], ["paused", "Paused", "m"], ["updates", "Updates", "a"]];   // 6.80.0: updates
+const hasUpdate = (c) => c.update === "update" || c.update === "downloaded";
 function bucket(c) {
   if (c.state === "paused") return "paused";
   if (c.state === "running") return c.health === "unhealthy" ? "unhealthy" : "running";
@@ -86,14 +87,15 @@ function bucket(c) {
 }
 function counts(list) {
   const n = { all: list.length, running: 0, stopped: 0, unhealthy: 0, paused: 0 };
-  for (const c of list) { const b = bucket(c); n[b]++; if (b === "unhealthy") n.running++; }   // unhealthy ones are running too
+  n.updates = 0;
+  for (const c of list) { const b = bucket(c); n[b]++; if (b === "unhealthy") n.running++; if (hasUpdate(c)) n.updates++; }   // unhealthy ones are running too
   return n;
 }
 function drawSummary() {
   const s = $("summary"), n = counts(data.containers);
   s.replaceChildren();
   for (const [key, label, dot] of STATES) {
-    if ((key === "unhealthy" || key === "paused") && !n[key] && view !== key) continue;
+    if ((key === "unhealthy" || key === "paused" || key === "updates") && !n[key] && view !== key) continue;
     const b = el("button", undefined, key === "all" ? "total" : "");
     b.type = "button"; b.setAttribute("aria-pressed", String(view === key)); if (view === key) b.classList.add("on");
     const num = el("span", String(n[key]), "n"), lab = el("span", undefined, "l");
@@ -121,7 +123,8 @@ function drawSorts() {
 function matches(c) {
   const q = $("q").value.trim().toLowerCase();
   if (view === "running" && c.state !== "running") return false;
-  if (view !== "all" && view !== "running" && bucket(c) !== view) return false;
+  if (view === "updates") { if (!hasUpdate(c)) return false; }
+  else if (view !== "all" && view !== "running" && bucket(c) !== view) return false;
   return !q || [c.name, c.image, c.ports, c.state, c.project, c.networks].some((v) => (v || "").toLowerCase().includes(q));
 }
 function sorted(list) {
@@ -157,6 +160,11 @@ function containerCard(c) {
   const mid = el("div"), nm = el("div", undefined, "cname");
   const nb = el("button", c.name, "namebtn"); nb.type = "button"; nb.title = "Details, log, live use and console"; nb.onclick = () => openDetail(c.id);
   nm.append(nb, stateTag(c));
+  if (hasUpdate(c)) {                                 // 6.80.0
+    const u = el("span", c.update === "downloaded" ? "Newer image here" : "Update available", "state amber");
+    u.title = c.update === "downloaded" ? "A newer version of its image is downloaded already: open it and use Recreate" : "Its registry has a newer version of its image: open it and use Recreate";
+    nm.append(u);
+  }
   const m1 = el("div", undefined, "meta"), m2 = el("div", undefined, "meta");
   const t1 = el("span"); t1.append(icon("clock"), document.createTextNode(" " + c.status)); t1.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px";
   const t2 = el("span"); t2.append(icon("image"), document.createTextNode(" ")); t2.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px"; t2.append(el("b", c.image));
@@ -395,11 +403,12 @@ $("ngo").onclick = startNew; $("pullgo").onclick = startPull;
 $("q").addEventListener("input", draw);
 $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
 (async () => {
-  try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; } } catch (e) {}
+  try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; canAct = isAdmin || d.panel_role === "operator"; } } catch (e) {}
   await load();
   $("adminbar").hidden = !isAdmin || !data || !data.running;
   loadDash(); loadStats();
   if (isAdmin) resumeJobs();
+  drawUpdateBar();
   if (isAdmin) {                                    // 6.76.0: app logos on or off (for everyone; administrators choose)
     try { const r = await api("/api/containers/logos"); if (r.ok) $("logoson").checked = (await r.json()).enabled; } catch (e) {}
     $("logoson").onchange = async () => {
@@ -415,3 +424,38 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
     history.replaceState(null, "", location.pathname);
   }
 })();
+
+/* ---- 6.80.0: which containers have a newer image (checked once a day; Check now for anyone who may act) */
+let upd = null;
+function ago(t) {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  return s < 120 ? "just now" : s < 7200 ? Math.round(s / 60) + " minutes ago" : s < 172800 ? Math.round(s / 3600) + " hours ago" : Math.round(s / 86400) + " days ago";
+}
+async function drawUpdateBar() {
+  const r = await api("/api/containers/updates");
+  if (!r.ok) return;
+  upd = await r.json();
+  const bar = $("updbar"); bar.hidden = !data || !data.running;
+  const vals = Object.values(upd.containers || {});
+  const n = vals.filter((x) => x.status === "update" || x.status === "downloaded").length, unk = vals.filter((x) => x.status === "unknown").length;
+  $("updtext").textContent = upd.checking ? "Checking the registries for newer images…"
+    : !upd.checked ? (upd.enabled ? "Not checked for newer images yet (the first check runs a few minutes after the panel starts)." : "Checking for newer images is off.")
+    : (n ? `${n} container${n === 1 ? " has" : "s have"} a newer image` : "Every container runs the newest version of its image") +
+      ` (checked ${ago(upd.checked)}${unk ? `; ${unk} could not be checked` : ""}).`;
+  $("updtext").title = vals.filter((x) => x.status === "unknown").map((x) => x.ref + ": " + x.error).join("\n");
+  $("updnow").disabled = !!upd.checking;
+  $("updnow").hidden = !canAct;
+  $("upddaily").checked = !!upd.enabled; $("updlab").hidden = !isAdmin;
+  if (upd.checking) setTimeout(async () => { await drawUpdateBar(); if (!upd.checking) load(); }, 4000);
+}
+$("updnow").onclick = async () => {
+  $("updnow").disabled = true; $("err").textContent = "";
+  const r = await api("/api/containers/updates/check", { method: "POST" });
+  if (!r.ok) { $("err").textContent = await errText(r); $("updnow").disabled = false; return; }
+  drawUpdateBar();
+};
+$("upddaily").onchange = async () => {
+  const r = await api("/api/containers/updates/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: $("upddaily").checked }) });
+  if (!r.ok) $("err").textContent = await errText(r);
+  drawUpdateBar();
+};

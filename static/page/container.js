@@ -53,6 +53,13 @@ function drawHead() {
   a.append(run ? button("Stop", (b) => act("stop", b)) : button("Start", (b) => act("start", b)), button("Restart", (b) => act("restart", b)));
   if (isAdmin) a.append(button("Recreate", recreate, "Download the newest version of its image and make the container again with the same settings"));
   if (isAdmin && !run) a.append(button("Remove", remove));
+  const u = c.update || {};                         // 6.80.0: a newer version of its image
+  $("updnote").hidden = !(u.status === "update" || u.status === "downloaded");
+  if (!$("updnote").hidden) {
+    $("updnote").replaceChildren(el("b", u.status === "downloaded" ? "A newer version of its image is downloaded already. " : "A newer version of its image is available. "),
+      document.createTextNode(c.compose_project ? `It belongs to the Compose project ${c.compose_project}: update it there (Update on its stack, or Pull images then Apply).`
+        : isAdmin ? "Recreate makes the container again from it, with the same settings." : "An administrator can Recreate it to use it."));
+  }
 }
 async function act(action, b) {
   if (action !== "start" && !confirm((action === "stop" ? "Stop" : "Restart") + " the container \"" + c.name + "\"?")) return;

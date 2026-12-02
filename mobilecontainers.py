@@ -29,7 +29,8 @@ def _docker(*args, timeout=60):
 
 def _row(c, s):
     out = {"id": c["id"], "name": c.get("name", ""), "image": c.get("image", ""), "state": c.get("state", ""), "status": c.get("status", ""),
-           "health": c.get("health", ""), "project": c.get("project", ""), "ports": c.get("ports", ""), "icon": c.get("icon")}
+           "health": c.get("health", ""), "project": c.get("project", ""), "ports": c.get("ports", ""), "icon": c.get("icon"),
+           "update": c.get("update", "")}                          # 6.80.0: update, downloaded, current, unknown, pinned, local or empty
     if s is not None:
         st = s.get(c["id"]) or {}
         out.update(cpu=st.get("cpu"), mem=st.get("mem", ""), mem_pct=st.get("mem_pct"), pids=st.get("pids"))

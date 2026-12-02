@@ -44,6 +44,14 @@ def listing(user: str = Depends(current_user)):
         containericons.add_icons(d.get("images", []), key="repository")
     except Exception:                                # a logo must never break the list
         pass
+    try:
+        import imageupdates                          # 6.80.0: an image whose containers have a newer version waiting
+        u = imageupdates.results().get("containers") or {}
+        for im in d.get("images", []):
+            st = [(u.get(n) or {}).get("status", "") for n in im.get("used_by") or []]
+            im["update"] = "update" if "update" in st else "downloaded" if "downloaded" in st else ""
+    except Exception:
+        pass
     return d
 
 

@@ -19,6 +19,7 @@
   #jobbox { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
             padding: 8px 10px; max-height: 260px; overflow: auto; }
   @media (max-width: 640px) { .frow { grid-template-columns: 1fr; } }
+  #updlab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 6px; }   /* 6.80.0 */
   #logoslab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 6px; }   /* 6.76.0 */
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html" class="on">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
@@ -28,6 +29,8 @@ settings and log. You can start, stop and restart a container; administrators ca
 Compose projects have their own tab.</p>
 <p id="err" class="crit"></p>
 <p id="banner" class="muted"></p>
+<p id="updbar" class="muted" hidden><span id="updtext"></span> <button id="updnow" type="button">Check now</button>
+  <label id="updlab" title="Once a day the panel asks each image's registry (Docker Hub, GitHub...) whether there is a newer version. Nothing is downloaded or changed: you choose when to Recreate. Containers with a newer image also show on the Alerts page and the phone."><input type="checkbox" id="upddaily"> Check every day</label></p>
 <div id="summary" role="group" aria-label="Show containers by state" hidden></div>
 <p id="adminbar" hidden><button id="newbtn">New container</button> <button id="pullbtn">Download an image</button>
   <label id="logoslab" class="muted" title="Logos of known apps (Jellyfin, nginx, PostgreSQL...) from the open dashboard-icons catalog on GitHub, downloaded once and kept on this machine. Off: nothing is downloaded and the usual icon shows."><input type="checkbox" id="logoson"> Show app logos</label></p>
