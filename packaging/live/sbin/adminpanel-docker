@@ -19,7 +19,12 @@ like) and the password inside any address such as postgres://user:password@host;
                itself (/, /etc, /root, /boot, /proc, /sys, /dev, /run, /usr, /var/lib/docker ...) cannot be mounted.
                The command is given as separate words, never to a shell. Each container gets the label
                adminpanel.created-by with the panel account that made it.
-  remove ID    remove a container that is not running (its named volumes are kept)"""
+  remove ID    remove a container that is not running (its named volumes are kept)
+
+6.71.0 adds `exec ID SHELL`, the console of the Containers page (administrators only): a shell inside a running
+container, as `docker exec -it`. SHELL is auto (bash when the container has it, else sh), bash, sh or ash. It is
+refused for a container that would give the shell this whole machine: privileged, sharing the host's processes,
+network or users, or with Docker's socket or a system folder mounted. For those, use the Terminal and sudo."""
 import json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
@@ -391,6 +396,57 @@ def cmd_remove(cid):
     print("ok")
 
 
+# ---- 6.71.0: the console
+SHELLS = {"auto": ["sh", "-c", "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi"],
+          "bash": ["bash"], "sh": ["sh"], "ash": ["ash"]}
+
+
+def risky(c):
+    """Why a shell inside this container would be a shell on this machine, or ''."""
+    hc = c.get("HostConfig") or {}
+    if hc.get("Privileged") is True:
+        return "it runs privileged"
+    for k, what in (("PidMode", "processes"), ("NetworkMode", "network"), ("UsernsMode", "users"), ("IpcMode", "memory")):
+        if hc.get(k) == "host":
+            return f"it shares this machine's {what}"
+    for cap in hc.get("CapAdd") or []:
+        name = str(cap).upper()
+        name = name[4:] if name.startswith("CAP_") else name
+        if name in ("ALL", "SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO"):
+            return f"it has the {name} capability"
+    if hc.get("Devices"):
+        return "it has devices of this machine"
+    for m in c.get("Mounts") or []:
+        src = os.path.normpath(str(m.get("Source", "")))
+        if m.get("Type") != "bind":
+            continue
+        if src == "/" or "docker.sock" in src or "containerd.sock" in src:
+            return f"it has {src} of this machine mounted"
+        for s in SYSTEM_DIRS:
+            if src == s or src.startswith(s + "/") or s.startswith(src + "/"):
+                return f"it has {src} of this machine mounted"
+    return ""
+
+
+def cmd_exec(cid, shell):
+    if shell not in SHELLS:
+        bad("The shell is auto, bash, sh or ash.")
+    known(cid)
+    r = docker("inspect", cid, timeout=20)
+    try:
+        c = json.loads(r.stdout)[0]
+    except (ValueError, IndexError, TypeError):
+        die("docker inspect returned something unexpected", 1)
+    if (c.get("State") or {}).get("Running") is not True:
+        bad("The container is not running. Start it first.")
+    why = risky(c)
+    if why:
+        bad(f"No console for this container from the panel: {why}, so a shell in it is a shell on this machine. "
+            "Use the Terminal and sudo docker exec if you really need one.")
+    sys.stdout.flush()
+    os.execve(DOCKER, [DOCKER, "exec", "-it", "-e", "TERM=xterm-256color", cid] + SHELLS[shell], ENV)
+
+
 def known(cid):
     if not ID_RE.fullmatch(cid or ""):
         die("invalid container id")
@@ -435,11 +491,13 @@ def main():
         return cmd_run()
     if len(a) == 2 and a[0] == "remove":
         return cmd_remove(a[1])
+    if len(a) == 3 and a[0] == "exec":
+        return cmd_exec(a[1], a[2])
     if len(a) == 2 and a[0] == "logs":
         return cmd_logs(a[1])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | check")
 
 
 main()

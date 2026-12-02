@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Containers</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/vendor/xterm.css">
 <script src="/theme.js"></script>
 <script src="/shell.js" defer></script>
 <style>
@@ -33,6 +34,8 @@
   #jobbox { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
             padding: 8px 10px; max-height: 260px; overflow: auto; }
   @media (max-width: 640px) { .frow { grid-template-columns: 1fr; } }
+  #consolebox { height: 420px; background: #000; border: 1px solid var(--line); border-radius: 8px; padding: 6px; margin-top: 8px; }
+  .consolebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   #logbox { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto;
             white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 </style>
@@ -95,4 +98,6 @@ Compose projects have their own tab.</p>
 </table></div>
 <p class="muted" id="statsline"></p>
 <section id="detail" hidden></section>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
 <script src="/page/containers.js"></script>

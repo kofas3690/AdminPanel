@@ -137,7 +137,49 @@ function table(head, rows) {
   for (const r of rows) { const tr = el("tr"); for (const v of r) tr.append(v instanceof Node ? (() => { const td = el("td"); td.append(v); return td; })() : el("td", v)); tb.append(tr); }
   w.append(t); return w;
 }
+/* ---- 6.71.0: a console inside the container (administrators) */
+let con = null;                 // { ws, term, fit, id }
+function closeConsole() {
+  if (!con) return;
+  try { if (con.ws) con.ws.close(); } catch (e) {}
+  try { con.term.dispose(); } catch (e) {}
+  con = null;
+}
+function consoleParts(c) {
+  const h = el("h3", "Console"), bar = el("div", undefined, "consolebar"), sel = el("select"), go = el("button", "Open a console"), stop = el("button", "Close the console");
+  for (const [v, t] of [["auto", "bash, or sh if it has no bash"], ["sh", "sh"], ["bash", "bash"], ["ash", "ash (Alpine)"]]) sel.append(new Option(t, v));
+  stop.disabled = true;
+  const box = el("div"); box.id = "consolebox"; box.hidden = true;
+  const note = el("p", "A shell inside the container, as docker exec -it would open. It closes after 15 minutes without typing. " +
+    "Containers that run privileged or have system folders of this machine mounted have no console here: use the Terminal.", "muted");
+  go.onclick = () => {
+    closeConsole();
+    box.hidden = false; box.replaceChildren();
+    const term = new Terminal({ cursorBlink: true, fontSize: 13, scrollback: 3000, theme: { background: "#000000" } });
+    const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box); fit.fit();
+    const enc = new TextEncoder();
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/api/containers/console?id=${encodeURIComponent(c.id)}&shell=${sel.value}&cols=${term.cols}&rows=${term.rows}`);
+    ws.binaryType = "arraybuffer";
+    let opened = false;
+    con = { ws, term, fit, id: c.id };
+    ws.onopen = () => { opened = true; go.disabled = true; stop.disabled = false; term.focus(); };
+    ws.onmessage = (e) => { if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data)); };
+    ws.onclose = () => {
+      go.disabled = false; stop.disabled = true;
+      term.write(opened ? "\r\n[console closed]\r\n" : "\r\n[could not open: not signed in as an administrator, or too many consoles open]\r\n");
+    };
+    term.onData((d) => { if (ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d)); });
+    term.onResize(({ cols, rows }) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows })); });
+  };
+  stop.onclick = () => { if (con && con.ws) con.ws.close(); };
+  bar.append(el("span", "Shell:", "muted"), sel, go, stop);
+  return [h, note, bar, box];
+}
+window.addEventListener("resize", () => { if (con) try { con.fit.fit(); } catch (e) {} });
+
 async function openDetail(id) {
+  closeConsole();                 // the panel below is drawn again, so any open console goes with it
   openId = id;
   const box = $("detail"); box.hidden = false;
   box.replaceChildren(el("p", "Loading…", "muted"));
@@ -146,7 +188,7 @@ async function openDetail(id) {
   if (!r.ok) { box.replaceChildren(el("p", await errText(r), "crit")); return; }
   const c = await r.json(), s = c.state || {};
   const h = el("h2", c.name), close = el("button", "Close");
-  close.onclick = () => { openId = null; box.hidden = true; };
+  close.onclick = () => { closeConsole(); openId = null; box.hidden = true; };
   h.append(el("span", s.status, "pill " + (s.status === "running" ? "on" : s.status === "exited" || s.status === "dead" ? "bad" : "off")));
   if (s.health) h.append(el("span", "health: " + s.health, "pill " + (s.health === "healthy" ? "on" : s.health === "unhealthy" ? "bad" : "off")));
   h.append(close);
@@ -181,6 +223,7 @@ async function openDetail(id) {
   if (c.labels.length) {
     const det = el("details"); det.append(el("summary", `Labels (${c.labels.length})`), table(["Label", "Value"], c.labels)); parts.push(det);
   }
+  if (isAdmin && s.status === "running") parts.push(...consoleParts(c));
   parts.push(el("h3", "Log"));
   const lr = el("button", "Refresh log"), lb = el("pre", "Loading…"); lb.id = "logbox";
   const loadLog = async () => {

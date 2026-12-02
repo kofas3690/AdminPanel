@@ -241,3 +241,143 @@ def remove(body: Remove, request: Request, user: str = Depends(current_user)):
         raise
     audit(user, request.client.host, "container_remove", target=names[body.id][:100], ok=True)
     return {"ok": True}
+
+
+# ---- 6.71.0: a console inside a running container (administrators only: roles.ADMIN_ONLY)
+# The same plumbing as the Terminal (a pseudo-terminal, the browser's xterm.js), but the program is the Docker helper's
+# `exec`, which refuses containers whose shell would be a shell on this machine. At most 3 consoles at a time, 2 per
+# person; a console closes after 15 minutes without typing, and when the person signs out.
+import asyncio, os, pty
+from fastapi import WebSocket
+CONSOLE_MAX, CONSOLE_PER_USER, CONSOLE_IDLE = 3, 2, 15 * 60
+consoles = {}
+SETSID = "/usr/bin/setsid"
+TERM_ENV = dict(ENV, TERM="xterm-256color", LANG="C.UTF-8")
+
+
+@router.websocket("/console")
+async def console(ws: WebSocket, id: str = "", shell: str = "auto", cols: int = 80, rows: int = 24):
+    from logs import ws_user, origin_ok
+    from terminal import clamp, set_size, write_all
+    import re
+    user = ws_user(ws)
+    if user is None or not origin_ok(ws) or not re.fullmatch(ID[1:-1], id) or shell not in ("auto", "bash", "sh", "ash"):
+        await ws.close(code=1008)
+        return
+    if sum(consoles.values()) >= CONSOLE_MAX or consoles.get(user, 0) >= CONSOLE_PER_USER:
+        await ws.close(code=1013)
+        return
+    consoles[user] = consoles.get(user, 0) + 1
+
+    def release():
+        consoles[user] -= 1
+        if consoles[user] <= 0:
+            del consoles[user]
+
+    try:
+        await ws.accept()
+    except Exception:
+        release()
+        return
+    name = id[:12]
+    try:
+        for c in listing(user).get("containers", []):
+            if c["id"] == id:
+                name = c["name"]
+    except HTTPException:
+        pass
+    started = last_input = time.time()
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue()
+    master = slave = -1
+    proc, tasks, reading = None, [], [False]
+
+    def on_readable():
+        try:
+            data = os.read(master, 65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        queue.put_nowait(data)
+        if not data or queue.qsize() > 64:
+            stop_reading()
+
+    def start_reading():
+        if not reading[0]:
+            loop.add_reader(master, on_readable)
+            reading[0] = True
+
+    def stop_reading():
+        if reading[0]:
+            loop.remove_reader(master)
+            reading[0] = False
+
+    async def pump_out():
+        while True:
+            data = await queue.get()
+            if not data:
+                return
+            await ws.send_bytes(data)
+            if queue.qsize() < 16:
+                start_reading()
+
+    async def pump_in():
+        nonlocal last_input
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                return
+            if msg.get("bytes") is not None:
+                last_input = time.time()
+                await write_all(master, msg["bytes"])
+            elif msg.get("text") is not None:
+                try:
+                    c = json.loads(msg["text"])
+                    if c.get("type") == "resize":
+                        set_size(master, clamp(c["rows"]), clamp(c["cols"]))
+                except Exception:
+                    pass
+
+    async def watchdog():
+        while True:
+            await asyncio.sleep(15)
+            if ws_user(ws) is None or time.time() - last_input > CONSOLE_IDLE:
+                return
+
+    try:
+        master, slave = pty.openpty()
+        os.set_blocking(master, False)
+        set_size(master, clamp(rows), clamp(cols))
+        proc = await asyncio.create_subprocess_exec(SETSID, "--ctty", SUDO, "-n", HELPER, "exec", id, shell,
+                                                    stdin=slave, stdout=slave, stderr=slave, env=TERM_ENV)
+        os.close(slave)
+        slave = -1
+        audit(user, ws.client.host, "container_console_open", target=name[:100], program=shell)
+        start_reading()
+        tasks = [asyncio.create_task(c()) for c in (pump_out, pump_in, watchdog)]
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        stop_reading()
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), 5)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+            except ProcessLookupError:
+                pass
+        for fd in (master, slave):
+            if fd != -1:
+                os.close(fd)
+        release()
+        if proc is not None:
+            audit(user, ws.client.host, "container_console_close", target=name[:100], seconds=int(time.time() - started))
+        try:
+            await ws.close()
+        except Exception:
+            pass
