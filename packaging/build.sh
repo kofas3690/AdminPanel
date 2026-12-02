@@ -98,7 +98,7 @@ mkdir -p "$PKG/DEBIAN" "$PKG/opt/adminpanel" "$PKG/usr/local/sbin" "$PKG/usr/sbi
 for m in "${MODULES[@]}"; do install -m 644 "$ROOT/$m.py" "$PKG/opt/adminpanel/$m.py"; done
 # The bridge runs as another account (adminpanel-remote), which cannot enter /opt/adminpanel (private to
 # the panel). Its code lives in a root-owned folder instead: the panel account cannot change it either.
-for m in bridge actions; do install -m 644 "$ROOT/$m.py" "$PKG/usr/lib/adminpanel-bridge/$m.py"; done
+for m in bridge actions clockhealth; do install -m 644 "$ROOT/$m.py" "$PKG/usr/lib/adminpanel-bridge/$m.py"; done
 echo "$VERSION" > "$PKG/usr/lib/adminpanel-bridge/VERSION"; chmod 644 "$PKG/usr/lib/adminpanel-bridge/VERSION"
 cp -a "$ROOT/static" "$PKG/opt/adminpanel/static"
 find "$PKG/opt/adminpanel/static" \( -name '*.bak' -o -name '*~' -o -name '.DS_Store' \) -delete

@@ -131,7 +131,29 @@ function clockParts(h, td) {
   const box = el("div", "muted");
   box.append(el("span", "pill bad", "Clock"), document.createTextNode(" " + skewWords(h.skew) + " this server's "));
   if (/^https:\/\/[^\s"'<>]+$/.test(h.url)) box.append(clockLink(h.url));
+  if (h.remote) {                 // 6.68.0: on the remote list: restart its network time from here, over the bridge
+    const b = el("button", "", clockBusy[h.remote] ? "Restarting network time..." : "Restart network time");
+    b.disabled = !!clockBusy[h.remote];
+    b.title = "Restarts the time service there and corrects its clock as soon as a time server answers. " +
+      "It needs 'sudo adminpanel-setup remote-clock on' on that server once.";
+    b.onclick = () => resyncClock(h);
+    box.append(document.createTextNode(" "), b);
+  }
   td.append(box);
+}
+const clockBusy = {};
+async function resyncClock(h) {
+  if (!confirm("Restart network time on " + h.name + "?\n\nIts time service restarts and its clock is corrected as soon as a " +
+    "time server answers (up to about 20 seconds). Nothing else there changes.")) return;
+  clockBusy[h.remote] = true; renderLast();
+  try {
+    const r = await post("/api/remote/clock/resync", { host: h.remote });
+    if (!r.ok) { say(await errText(r), true); return; }
+    say((await r.json()).message || "");
+    await load();
+  } finally {
+    delete clockBusy[h.remote]; renderLast();
+  }
 }
 function clockSummary(data) {
   const s = $("csum");

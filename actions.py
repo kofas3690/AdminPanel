@@ -224,3 +224,43 @@ def service_logs(name, lines):
     if len(text.encode("utf-8", "replace")) > MAX_LOG_BYTES:
         text = text.encode("utf-8", "replace")[-MAX_LOG_BYTES:].decode("utf-8", "replace")
     return text
+
+
+# ---- the clock, for a central panel (6.68.0)
+# Reading is always allowed (it reads timedatectl, systemctl and chronyc, as anyone may). Restarting network time
+# uses the root helper's "resync" only, and its sudo rule is separate and off until `sudo adminpanel-setup
+# remote-clock on` is run on this machine. Setting the clock from the hardware clock is never offered this way: that
+# needs someone at this machine to compare the hardware clock with a clock they trust.
+TIME_HELPER = "/usr/local/sbin/adminpanel-time"
+
+
+def clock_info():
+    """This machine's clock, as its own Date & time page sees it (clockhealth.py next to this file), and whether a
+    central panel may restart network time here."""
+    try:
+        import clockhealth
+        i = clockhealth.info()
+    except Exception:
+        i = {"available": False}
+    a = _run(["sudo", "-n", "-l", TIME_HELPER, "resync"])          # only asks; runs nothing
+    src = i.get("sources") if isinstance(i.get("sources"), dict) else None
+    return {"available": bool(i.get("available")), "ntp": i.get("ntp") is True, "synced": i.get("synced") is True,
+            "service": str(i.get("service") or "")[:32], "rtc_offset": i.get("rtc_offset") if isinstance(i.get("rtc_offset"), int) else None,
+            "sources": {"usable": int(src["usable"]), "total": int(src["total"])} if src else None,
+            "problem": str(i.get("problem") or "")[:10], "title": str(i.get("title") or "")[:200], "hint": str(i.get("hint") or "")[:600],
+            "allowed": a.returncode == 0}
+
+
+def clock_resync():
+    """Restarts network time here (with chrony: waits for a usable time server, then corrects the clock at once),
+    then returns clock_info()."""
+    try:
+        r = subprocess.run(["sudo", "-n", TIME_HELPER, "resync"], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise ActionError(504, "Restarting network time there took too long. Look again in a minute.")
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or "").strip()
+        if err.startswith("sudo:") or "password is required" in err or "not allowed" in err:
+            raise ActionError(403, "That machine does not let a central panel restart its network time. Run 'sudo adminpanel-setup remote-clock on' there to allow it.")
+        raise ActionError(500, err[-200:] or "Could not restart network time there")
+    return clock_info()

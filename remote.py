@@ -46,8 +46,9 @@ def get_host(host_id):
     return rec
 
 
-def call(host_id, op, args=None):
-    """Runs one bridge operation on a listed server and returns its result."""
+def call(host_id, op, args=None, wait=None):
+    """Runs one bridge operation on a listed server and returns its result. `wait`: seconds to wait for the answer
+    when the operation takes longer than usual (6.68.0: restarting network time takes up to about 25 seconds)."""
     rec = get_host(host_id)
     if not REMOTE_KNOWN_HOSTS.exists():
         raise RemoteError(502, "No host keys are pinned for remote servers yet")
@@ -58,7 +59,7 @@ def call(host_id, op, args=None):
         client.connect(rec["address"], port=rec.get("port", 22), username=rec["user"],
                        key_filename=str(KEY_DIR / rec["key"]), look_for_keys=False, allow_agent=False,
                        timeout=TIMEOUT, banner_timeout=TIMEOUT, auth_timeout=TIMEOUT)
-        stdin, stdout, _ = client.exec_command("adminpanel-bridge", timeout=TIMEOUT)  # nosec B601: a fixed command; the request goes in as JSON on stdin
+        stdin, stdout, _ = client.exec_command("adminpanel-bridge", timeout=wait or TIMEOUT)  # nosec B601: a fixed command; the request goes in as JSON on stdin
         stdin.write(json.dumps({"id": 1, "op": op, "args": args or {}}) + "\n")
         stdin.flush()
         stdin.channel.shutdown_write()
@@ -323,6 +324,51 @@ def api_updates_state(host: str, user: str = Depends(current_user)):
         raise HTTPException(e.status, e.message)
     with _jobs_lock:
         return dict(_jobs.get(host) or {"state": "none"})
+
+
+# ---- 6.68.0: the clock of a listed machine. Looking at it, and restarting its network time (its Date & time page's
+# button) when that machine allows it (`sudo adminpanel-setup remote-clock on` there). Setting its clock from its
+# hardware clock is never done from here: that needs someone at that machine.
+OLD_BRIDGE = "That machine has an older adminpanel (before 6.68.0). Update it first."
+
+
+@router.get("/clock")
+def api_clock(host: str, user: str = Depends(current_user)):
+    try:
+        get_host(host)
+        return call(host, "clock.info")
+    except RemoteError as e:
+        if e.status == 404 and "unknown operation" in e.message:
+            raise HTTPException(409, OLD_BRIDGE)
+        raise HTTPException(e.status, e.message)
+
+
+class ClockBody(BaseModel):
+    host: str
+
+
+@router.post("/clock/resync")
+def api_clock_resync(body: ClockBody, request: Request, user: str = Depends(current_user)):
+    try:
+        get_host(body.host)
+    except RemoteError as e:
+        raise HTTPException(e.status, e.message)
+    name, ip = host_label(body.host), request.client.host
+    try:
+        res = call(body.host, "clock.resync", None, wait=60)
+    except RemoteError as e:
+        msg = OLD_BRIDGE if e.status == 404 and "unknown operation" in e.message else e.message
+        audit(user, ip, "remote_clock_resync", host=body.host, host_name=name, ok=False, error=msg[:200])
+        raise HTTPException(409 if e.status == 404 else e.status, msg)
+    audit(user, ip, "remote_clock_resync", host=body.host, host_name=name, ok=True)
+    try:
+        import fleet
+        fleet.forget_remote(body.host)
+    except Exception:
+        pass
+    good = isinstance(res, dict) and res.get("synced")
+    return {"ok": True, "clock": res,
+            "message": f"{name}: network time restarted" + (" and the clock is synchronized." if good else "; it may take a few minutes to synchronize.")}
 
 
 # ---- 6.62.1: update all behind, one machine after another; stops at the first that fails

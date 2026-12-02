@@ -275,6 +275,15 @@ def list_hosts(user: str = Depends(current_user)):
             "behind": sum(1 for x in [me, *out] if x.get("behind"))}
 
 
+def forget_remote(rid):
+    """6.68.0: after the clock of the remote machine `rid` was corrected, look at its Servers-page entry afresh next
+    time (the cached look still has the old difference)."""
+    for hid, rec in hosts.items():
+        if remote_match(rec.get("url", "")) == rid:
+            with _cache_lock:
+                _cache.pop(hid, None)
+
+
 def remote_match(url):
     """6.61.0: the id of the machine on the remote list (SSH bridge, `adminpanel-setup add-host`) whose address is this
     server's host name or address, or "". Only such a server can be updated from this page."""

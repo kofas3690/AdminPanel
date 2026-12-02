@@ -55,6 +55,14 @@ def op_updates_job(args):
     return actions.updates_job()
 
 
+def op_clock_info(args):
+    return actions.clock_info()
+
+
+def op_clock_resync(args):
+    return actions.clock_resync()
+
+
 def op_power_act(args):
     actions.check_power(args.get("action"))
     PENDING.append(args["action"])          # the machine goes down, so the answer must leave first
@@ -70,6 +78,8 @@ OPS = {                                  # operation -> (function, the argument 
     "power.act": (op_power_act, ("action",)),
     "updates.start": (op_updates_start, ("kind",)),      # 6.61.0
     "updates.job": (op_updates_job, ()),
+    "clock.info": (op_clock_info, ()),                   # 6.68.0
+    "clock.resync": (op_clock_resync, ()),
 }
 
 

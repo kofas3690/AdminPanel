@@ -11,6 +11,7 @@
 #   sudo adminpanel-setup remote-enable 'KEY'      (on the OTHER machine) let that key run the bridge, nothing else
 #   sudo adminpanel-setup remote-disable           (on the OTHER machine) undo remote-enable
 #   sudo adminpanel-setup remote-updates on|off|show   (on the OTHER machine) let the central panel run its updates
+#   sudo adminpanel-setup remote-clock on|off|show     (on the OTHER machine) let the central panel restart its network time
 #   sudo adminpanel-setup add-host NAME ADDRESS [PORT] [--fingerprint SHA256:...]   list another machine
 #   sudo adminpanel-setup remove-host NAME         remove a machine from the list
 #   sudo adminpanel-setup list-hosts               show the listed machines
@@ -351,9 +352,35 @@ step_remote_updates() {
     esac
 }
 
+# 6.68.0: let the central panel's Servers page restart network time here (the Date & time page's "Restart network
+# time"): only the time helper's "resync". Setting the clock from the hardware clock is never offered this way.
+REMOTE_CLOCK_RULE=/etc/sudoers.d/adminpanel-remote-clock
+step_remote_clock() {
+    local tmp
+    case "${1:-show}" in
+        on)
+            id "$REMOTE_USER" >/dev/null 2>&1 || die "this machine is not set up for a central panel yet. Run 'sudo adminpanel-setup remote-enable KEY' first."
+            [ -x /usr/local/sbin/adminpanel-time ] || die "/usr/local/sbin/adminpanel-time is missing. Reinstall the adminpanel package."
+            tmp=$(mktemp)
+            printf '# Installed by: adminpanel-setup remote-clock on (undo with: adminpanel-setup remote-clock off)\n%s ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-time resync\n' "$REMOTE_USER" > "$tmp"
+            if ! visudo -cf "$tmp" >/dev/null 2>&1; then rm -f "$tmp"; die "the generated sudo rule is invalid. Nothing was installed."; fi
+            install -m 0440 -o root -g root "$tmp" "$REMOTE_CLOCK_RULE"; rm -f "$tmp"
+            echo "done. The central panel can now restart network time here (nothing else)."
+            ;;
+        off)
+            rm -f "$REMOTE_CLOCK_RULE"
+            echo "done. The central panel can no longer restart network time here."
+            ;;
+        show)
+            if [ -f "$REMOTE_CLOCK_RULE" ]; then echo "on: the central panel may restart network time here"; else echo "off: the central panel may not restart network time here (sudo adminpanel-setup remote-clock on)"; fi
+            ;;
+        *) die "usage: adminpanel-setup remote-clock on|off|show" ;;
+    esac
+}
+
 step_remote_disable() {
     say "Removing the central panel's access to this machine"
-    rm -f "/etc/sudoers.d/$REMOTE_USER" "$REMOTE_APT_RULE"
+    rm -f "/etc/sudoers.d/$REMOTE_USER" "$REMOTE_APT_RULE" "$REMOTE_CLOCK_RULE"
     if id "$REMOTE_USER" >/dev/null 2>&1; then userdel -r "$REMOTE_USER" 2>/dev/null || userdel "$REMOTE_USER"; fi
     echo "done"
 }
@@ -484,10 +511,11 @@ case "$cmd" in
     remote-enable)  step_remote_enable "$@" ;;
     remote-disable) step_remote_disable ;;
     remote-updates) step_remote_updates "$@" ;;
+    remote-clock)   step_remote_clock "$@" ;;
     add-host)       step_add_host "$@" ;;
     remove-host)    step_remove_host "$@" ;;
     list-hosts)     step_list_hosts ;;
     ipallow)        step_ipallow "$@" ;;
     vpnonly)        step_vpnonly "$@" ;;
-    *)          sed -n '2,19p' "$0"; exit 2 ;;
+    *)          sed -n '2,20p' "$0"; exit 2 ;;
 esac
