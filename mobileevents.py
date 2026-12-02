@@ -99,6 +99,11 @@ def classify(a):
         return {"clock-off": "clock_ntp_off", "clock-far": "clock_wrong"}.get(aid, "clock_unsynced"), "host", None, "clock", None   # 6.66.0: opens the phone's clock screen
     if kind == "fleet-clock":                 # 6.67.0: another server's clock is off; opens the phone's Fleet overview
         return "fleet_clock", "host", a.get("host"), "fleet", None
+    if kind == "container-health":            # 6.84.0: a container in trouble; opens the phone's Containers screen
+        t = {"ctr-unhealthy": "container_unhealthy", "ctr-restarting": "container_restarting", "ctr-oom": "container_oom",
+             "ctr-exited": "container_exited", "ctr-cpu": "container_cpu_high", "ctr-mem": "container_memory_high"}.get(aid.split(":", 1)[0])
+        if t:
+            return t, "container", a.get("container"), "containers", None
     if kind == "image-update":                # 6.80.0: a newer image for a container; opens the phone's Containers screen
         return "image_update", "container", a.get("container"), "containers", None
     if kind == "vpn":

@@ -90,6 +90,7 @@ from databases import router as databases_router
 from images import router as images_router
 from containericons import router as containericons_router
 import imageupdates                    # 6.80.0: which containers have a newer image
+import containerhealth                 # 6.84.0: alerts for containers in trouble
 from vpnports import router as vpnports_router      # 6.81.0: container ports on the VPN only
 from apptemplates import router as apptemplates_router      # 6.83.0: ready-made settings for well-known apps
 from volumes import router as volumes_router
@@ -178,6 +179,7 @@ app.include_router(databases_router)
 app.include_router(images_router)
 app.include_router(containericons_router)
 app.include_router(imageupdates.router)
+app.include_router(containerhealth.router)
 app.include_router(vpnports_router)
 app.include_router(apptemplates_router)
 app.include_router(volumes_router)
@@ -204,6 +206,7 @@ def _start_alert_mail():
     certs_start()
     updatecheck.start()
     imageupdates.start_watcher()      # 6.80.0: the daily check for newer container images
+    containerhealth.start_watcher()   # 6.84.0: a look at the containers once a minute, for their alerts
     import remote as _remote
     _remote.start_schedule()          # 6.63.0: scheduled updates of the servers behind
 

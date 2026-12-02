@@ -24,7 +24,10 @@ like) and the password inside any address such as postgres://user:password@host;
 6.71.0 adds `exec ID SHELL`, the console of the Containers page (administrators only): a shell inside a running
 container, as `docker exec -it`. SHELL is auto (bash when the container has it, else sh), bash, sh or ash. It is
 refused for a container that would give the shell this whole machine: privileged, sharing the host's processes,
-network or users, or with Docker's socket or a system folder mounted. For those, use the Terminal and sudo."""
+network or users, or with Docker's socket or a system folder mounted. For those, use the Terminal and sudo.
+
+6.84.0 adds `health`, which only reads: every container's state, health check, restart count, whether it was stopped
+for running out of memory, and its last exit code, from one `docker inspect` (for the container alerts)."""
 import json, os, re, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
@@ -187,6 +190,43 @@ def cmd_inspect(cid):
         "size_root": c.get("SizeRootFs") if isinstance(c.get("SizeRootFs"), int) else None,
         "compose_project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100),
         "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels}))
+
+
+def cmd_health():
+    """6.84.0: what the container alerts need, for every container, in one docker inspect (nothing secret: no
+    environment, no labels but the Compose project)."""
+    if not os.path.exists(DOCKER):
+        return print(json.dumps({"installed": False, "running": False, "containers": []}))
+    r = docker("ps", "-aq", "--no-trunc", timeout=30)
+    if r.returncode != 0:
+        return print(json.dumps({"installed": True, "running": False, "containers": []}))
+    ids = [x for x in r.stdout.split() if ID_RE.fullmatch(x)][:MAX]
+    out = []
+    if ids:
+        r = docker("inspect", *ids, timeout=60)
+        try:
+            items = json.loads(r.stdout) if r.stdout.strip() else []
+        except ValueError:
+            die("docker inspect returned something unexpected", 1)
+        for c in items if isinstance(items, list) else []:
+            if not isinstance(c, dict) or not ID_RE.fullmatch(str(c.get("Id", ""))):
+                continue
+            st, cfg, hc = c.get("State") or {}, c.get("Config") or {}, c.get("HostConfig") or {}
+            health = st.get("Health") or {}
+            log = health.get("Log") or []
+            out.append({"id": c["Id"], "name": cut(str(c.get("Name", "")).lstrip("/"), 200), "image": cut(cfg.get("Image", ""), 200),
+                        "status": cut(st.get("Status", ""), 20), "restarting": st.get("Restarting") is True,
+                        "started": cut(st.get("StartedAt", ""), 40), "finished": cut(st.get("FinishedAt", ""), 40),
+                        "exit_code": st.get("ExitCode") if isinstance(st.get("ExitCode"), int) else None,
+                        "oom_killed": st.get("OOMKilled") is True,
+                        "health": cut(health.get("Status", ""), 20),
+                        "failing_streak": health.get("FailingStreak") if isinstance(health.get("FailingStreak"), int) else 0,
+                        "health_output": cut(ANSI.sub("", str((log[-1] or {}).get("Output", "") if log and isinstance(log[-1], dict) else "")).strip(), 300),
+                        "restarts": c.get("RestartCount") if isinstance(c.get("RestartCount"), int) else 0,
+                        "restart_policy": cut((hc.get("RestartPolicy") or {}).get("Name", ""), 30),
+                        "memory_limit": hc.get("Memory") if isinstance(hc.get("Memory"), int) else 0,
+                        "project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100)})
+    print(json.dumps({"installed": True, "running": True, "containers": out}))
 
 
 PCT = re.compile(r"^\d+(\.\d+)?%$")
@@ -730,6 +770,8 @@ def main():
         return cmd_overview()
     if a == ["stats"]:
         return cmd_stats()
+    if a == ["health"]:
+        return cmd_health()
     if len(a) == 2 and a[0] == "inspect":
         return cmd_inspect(a[1])
     if len(a) == 2 and a[0] == "pull":
@@ -746,7 +788,7 @@ def main():
         return cmd_recreate(a[1], a[2])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | check")
 
 
 main()

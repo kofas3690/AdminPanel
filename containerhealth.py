@@ -1,0 +1,215 @@
+"""Container alerts (6.84.0): a container that is unhealthy, keeps restarting, was stopped for running out of memory,
+stopped with an error, or has used a lot of CPU or memory for a while.
+
+Once a minute the watcher asks the Docker helper (`health`: one docker inspect, reading only) and, when some container
+runs and the use alerts are on, `stats`. It keeps a short memory in this process (restart counts of the last 15
+minutes, since when a container has been over a limit, an out-of-memory stop seen in the last hour), so nothing is
+written to disk but the settings. alerts.py asks alerts() for what is wrong now; email, chat and the phone
+(mobileevents: container_unhealthy, container_restarting, container_oom, container_exited, container_cpu_high,
+container_memory_high, screen `containers`) are told once per problem, as for every other alert.
+
+Settings (administrators): on or off, the CPU and memory limits and for how many minutes, and containers muted (their
+problems still show on the Alerts page under muted, but nobody is told)."""
+import json, re, subprocess, threading, time
+from datetime import datetime, timezone
+from typing import List
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from auth import current_user
+from audit import audit
+from store import PersistentDict
+
+router = APIRouter(prefix="/api/containers/health")
+store = PersistentDict("container_health")
+SUDO = "/usr/bin/sudo"
+HELPER = "/usr/local/sbin/adminpanel-docker"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
+DEFAULTS = {"enabled": True, "cpu": 90, "cpu_minutes": 10, "mem": 90, "mem_minutes": 5, "muted": []}
+EVERY = 60                       # seconds between samples
+LOOP_WINDOW = 15 * 60            # restarts counted over this long
+LOOP_COUNT = 3                   # this many restarts in the window is a loop
+OOM_KEEP = 3600                  # an out-of-memory stop is reported for an hour, even after the container started again
+EXITED_KEEP = 24 * 3600          # a stop with an error is reported for a day
+QUIET_CODES = (0, 137, 143)      # ended normally, or by docker stop (SIGKILL after the wait, SIGTERM)
+
+_lock = threading.Lock()
+_mem = {"sampled": 0, "ok": False, "error": "", "containers": [], "stats": {}, "restarts": {}, "over": {}, "oom": {}, "ncpu": 1}
+
+
+def settings():
+    s = dict(DEFAULTS)
+    s.update(store.get("cfg") or {})
+    return s
+
+
+def _run(*args, timeout=90):
+    r = subprocess.run([SUDO, "-n", HELPER, *args], capture_output=True, text=True, errors="replace", timeout=timeout, env=ENV,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise RuntimeError(((r.stderr or r.stdout).strip() or "the Docker helper failed")[:300])
+    return json.loads(r.stdout)
+
+
+def _ncpu():
+    try:
+        import psutil
+        return max(1, psutil.cpu_count() or 1)
+    except Exception:
+        return 1
+
+
+def _when(iso):
+    """Docker's time (2026-12-02T17:29:00.123456789Z) as a Unix time, or 0 (Docker's 0001-01-01 means never)."""
+    m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", iso or "")
+    if not m or iso.startswith("0001"):
+        return 0
+    try:
+        return int(datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+    except ValueError:
+        return 0
+
+
+def sample(now=None, cfg=None):
+    """One look at Docker; updates the memory that alerts() reads. Never raises."""
+    now = now or time.time()
+    cfg = cfg or settings()
+    try:
+        h = _run("health", timeout=90)
+    except Exception as e:
+        with _lock:
+            _mem.update(sampled=int(now), ok=False, error=str(e)[:300])
+        return
+    cs = h.get("containers", []) if h.get("running") else []
+    stats = {}
+    if cfg["enabled"] and any(c.get("status") == "running" for c in cs):
+        try:
+            stats = _run("stats", timeout=60).get("stats", {})
+        except Exception:
+            stats = {}
+    with _lock:
+        names = {c["name"] for c in cs}
+        for key in ("restarts", "over", "oom"):
+            for n in [n for n in _mem[key] if n not in names]:      # removed containers are forgotten
+                del _mem[key][n]
+        for c in cs:
+            n = c["name"]
+            old = _mem["restarts"].get(n, [])               # the last count from before the window stays, as the starting point
+            hist = [x for x in old if now - x[0] > LOOP_WINDOW][-1:] + [x for x in old if now - x[0] <= LOOP_WINDOW]
+            if not hist or hist[-1][1] != c.get("restarts", 0):
+                hist.append((now, c.get("restarts", 0)))
+            _mem["restarts"][n] = hist
+            if c.get("oom_killed"):
+                _mem["oom"][n] = now
+            elif n in _mem["oom"] and now - _mem["oom"][n] > OOM_KEEP:
+                del _mem["oom"][n]
+            st = stats.get(c["id"]) or {}
+            o = _mem["over"].setdefault(n, {})
+            cpu = st.get("cpu")
+            cpu = cpu / _ncpu() if isinstance(cpu, (int, float)) else None
+            for k, v, lim in (("cpu", cpu, cfg["cpu"]), ("mem", st.get("mem_pct"), cfg["mem"])):
+                if c.get("status") == "running" and isinstance(v, (int, float)) and v >= lim:
+                    o.setdefault(k, now)
+                    o[k + "_now"] = round(v, 1)
+                else:
+                    o.pop(k, None)
+                    o.pop(k + "_now", None)
+        _mem.update(sampled=int(now), ok=True, error="", containers=cs, stats=stats, ncpu=_ncpu())
+
+
+def _link(c):
+    return "/container.html?id=" + c["id"]
+
+
+def findings(now=None, cfg=None):
+    """Everything wrong now, muted ones marked (alerts.py leaves those out of the messages)."""
+    now = now or time.time()
+    cfg = cfg or settings()
+    if not cfg["enabled"]:
+        return []
+    out = []
+    with _lock:
+        cs, restarts, over, oom = list(_mem["containers"]), dict(_mem["restarts"]), dict(_mem["over"]), dict(_mem["oom"])
+    for c in cs:
+        n = c["name"]
+        base = {"kind": "container-health", "container": n, "link": _link(c), "muted": n in cfg["muted"]}
+        hist = restarts.get(n, [])
+        grew = (hist[-1][1] - hist[0][1]) if len(hist) > 1 else 0
+        code = c.get("exit_code")
+        if c.get("restarting") or c.get("status") == "restarting" or grew >= LOOP_COUNT:
+            how = f"It restarted {grew} times in the last 15 minutes" if grew >= LOOP_COUNT else "Docker is starting it again"
+            out.append({**base, "id": "ctr-restarting:" + n, "severity": "critical", "title": f"{n} keeps restarting",
+                        "detail": how + (f"; it last ended with code {code}." if code not in (None, 0) else ".") + " Its log says why."})
+        if n in oom or c.get("oom_killed"):
+            out.append({**base, "id": "ctr-oom:" + n, "severity": "critical", "title": f"{n} ran out of memory",
+                        "detail": "Its main process was stopped for using all the memory it may use. Give it a higher memory limit, or more memory to this server."})
+        elif c.get("status") == "exited" and code not in QUIET_CODES and code is not None and now - _when(c.get("finished")) <= EXITED_KEEP:
+            out.append({**base, "id": "ctr-exited:" + n, "severity": "warning", "title": f"{n} stopped with an error (code {code})",
+                        "detail": "It is not running. Its log says why; start it again on its page."})
+        if c.get("status") == "running" and c.get("health") == "unhealthy":
+            msg = (c.get("health_output") or "").splitlines()
+            out.append({**base, "id": "ctr-unhealthy:" + n, "severity": "critical", "title": f"{n} is unhealthy",
+                        "detail": f"Its own health check failed {c.get('failing_streak') or 'several'} times in a row" + (f": {msg[-1][:150]}" if msg else ".")})
+        o = over.get(n) or {}
+        if "cpu" in o and now - o["cpu"] >= cfg["cpu_minutes"] * 60:
+            out.append({**base, "id": "ctr-cpu:" + n, "severity": "warning", "title": f"{n} uses {o['cpu_now']:.0f}% of the CPU",
+                        "detail": f"Over {cfg['cpu']}% of this server's CPU for {int((now - o['cpu']) // 60)} minutes. A CPU limit on its page keeps it from slowing everything else."})
+        if "mem" in o and now - o["mem"] >= cfg["mem_minutes"] * 60:
+            lim = "its memory limit" if c.get("memory_limit") else "this server's memory"
+            out.append({**base, "id": "ctr-mem:" + n, "severity": "warning", "title": f"{n} uses {o['mem_now']:.0f}% of {lim}",
+                        "detail": f"Over {cfg['mem']}% for {int((now - o['mem']) // 60)} minutes. Near the limit, it is stopped for running out of memory."})
+    return out
+
+
+def alerts():
+    """For alerts.py."""
+    try:
+        return findings()
+    except Exception:
+        return []
+
+
+def watcher():
+    time.sleep(45)
+    while True:
+        try:
+            if settings()["enabled"]:
+                sample()
+        except Exception:                      # keep the loop alive whatever happens
+            pass
+        time.sleep(EVERY)
+
+
+def start_watcher():
+    threading.Thread(target=watcher, name="container-health", daemon=True).start()
+
+
+@router.get("")
+def current(user: str = Depends(current_user)):
+    cfg = settings()
+    with _lock:
+        m = {k: _mem[k] for k in ("sampled", "ok", "error")}
+    return {"settings": cfg, "findings": findings(cfg=cfg), **m}
+
+
+class Settings(BaseModel):
+    enabled: bool
+    cpu: int = Field(ge=10, le=100)
+    cpu_minutes: int = Field(ge=1, le=240)
+    mem: int = Field(ge=10, le=100)
+    mem_minutes: int = Field(ge=1, le=240)
+    muted: List[str] = Field(default_factory=list, max_length=200)
+
+
+@router.put("/settings")
+def save(body: Settings, request: Request, user: str = Depends(current_user)):
+    muted = sorted(set(body.muted))
+    if any(not NAME.match(n) for n in muted):
+        raise HTTPException(400, "Not a container name in the muted list")
+    cfg = {**body.model_dump(), "muted": muted}
+    store["cfg"] = cfg
+    audit(user, request.client.host, "container_alert_settings", enabled=cfg["enabled"], cpu=cfg["cpu"], cpu_minutes=cfg["cpu_minutes"],
+          mem=cfg["mem"], mem_minutes=cfg["mem_minutes"], muted=len(muted))
+    if cfg["enabled"]:
+        threading.Thread(target=sample, daemon=True).start()
+    return cfg

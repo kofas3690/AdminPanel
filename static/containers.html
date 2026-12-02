@@ -44,6 +44,23 @@ Compose projects have their own tab.</p>
 <p id="banner" class="muted"></p>
 <p id="updbar" class="muted" hidden><span id="updtext"></span> <button id="updnow" type="button">Check now</button>
   <label id="updlab" title="Once a day the panel asks each image's registry (Docker Hub, GitHub...) whether there is a newer version. Nothing is downloaded or changed: you choose when to Recreate. Containers with a newer image also show on the Alerts page and the phone."><input type="checkbox" id="upddaily"> Check every day</label></p>
+<p id="hbar" hidden><span id="htext" class="muted"></span> <button id="hset" type="button" hidden>Alert settings</button></p>
+<ul id="hlist" hidden></ul>
+<section id="hform" class="dkform" hidden>
+  <h2>Container alerts</h2>
+  <p class="help">Once a minute the panel looks at every container. It raises an alert (Alerts page, email or chat when they are on, and the phone)
+  when one is <b>unhealthy</b> (its own health check fails), <b>keeps restarting</b> (3 times in 15 minutes), <b>ran out of memory</b>,
+  <b>stopped with an error</b>, or uses a lot of <b>CPU</b> or <b>memory</b> for a while. Each problem is told once, and again only after it went away.</p>
+  <p><label><input type="checkbox" id="hon"> Watch the containers</label></p>
+  <div class="frow"><label for="hcpu">CPU</label><span>over <input id="hcpu" type="number" min="10" max="100" style="width:5em">% of this server for
+    <input id="hcpum" type="number" min="1" max="240" style="width:5em"> minutes</span></div>
+  <div class="frow"><label for="hmem">Memory</label><span>over <input id="hmem" type="number" min="10" max="100" style="width:5em">% of its limit (or of this server) for
+    <input id="hmemm" type="number" min="1" max="240" style="width:5em"> minutes</span></div>
+  <p class="help">Muted containers still show their problems on the Alerts page, under muted, but nobody is told:</p>
+  <div id="hmuted" class="lines"></div>
+  <p id="herr" class="crit"></p>
+  <p><button id="hsave" type="button">Save</button> <button id="hclose" type="button">Close</button></p>
+</section>
 <div id="summary" role="group" aria-label="Show containers by state" hidden></div>
 <section id="vpnsec" class="dkform" hidden>
   <h2>Ports on the VPN</h2>

@@ -428,6 +428,7 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
   loadDash(); loadStats();
   if (isAdmin) resumeJobs();
   drawUpdateBar();
+  loadHealth(); setInterval(loadHealth, 60000);       // 6.84.0: container alerts
   if (isAdmin) loadVpn();
   if (isAdmin) {                                    // 6.76.0: app logos on or off (for everyone; administrators choose)
     try { const r = await api("/api/containers/logos"); if (r.ok) $("logoson").checked = (await r.json()).enabled; } catch (e) {}
@@ -602,3 +603,44 @@ $("nname").addEventListener("input", () => {
 $("tplbtn").onclick = openTemplates;
 $("tplcancel").onclick = () => { $("tplbox").hidden = true; };
 $("tplq").addEventListener("input", () => { if (tpls) drawTemplates(); });
+
+/* ---- 6.84.0: container alerts (unhealthy, restarting, out of memory, stopped with an error, high CPU or memory) */
+let health = null;
+async function loadHealth() {
+  const r = await api("/api/containers/health");
+  if (!r.ok) return;
+  health = await r.json();
+  const f = health.findings.filter((x) => !x.muted), list = $("hlist");
+  $("hbar").hidden = false; $("hset").hidden = !isAdmin;
+  $("htext").textContent = !health.settings.enabled ? "Container alerts are off." :
+    !health.sampled ? "Container alerts are on; the first look is in a minute." :
+    !health.ok ? "Container alerts are on, but Docker could not be asked: " + health.error :
+    f.length ? `Container alerts: ${f.length} ${f.length === 1 ? "problem" : "problems"} now.` : "Container alerts are on: nothing wrong now.";
+  list.replaceChildren();
+  for (const x of f) {
+    const li = el("li"), a = el("a", x.title); a.href = x.link;
+    li.append(a, document.createTextNode(" — " + x.detail)); li.className = x.severity === "critical" ? "crit" : "warn";
+    list.append(li);
+  }
+  list.hidden = !f.length;
+}
+function drawHealthForm() {
+  const s = health.settings, box = $("hmuted");
+  $("hon").checked = s.enabled; $("hcpu").value = s.cpu; $("hcpum").value = s.cpu_minutes; $("hmem").value = s.mem; $("hmemm").value = s.mem_minutes;
+  box.replaceChildren(); $("herr").textContent = "";
+  const names = [...new Set([...((data && data.containers) || []).map((c) => c.name), ...s.muted])].sort();
+  if (!names.length) box.append(el("p", "No containers yet.", "muted"));
+  for (const n of names) {
+    const lab = el("label"), cb = el("input"); cb.type = "checkbox"; cb.value = n; cb.checked = s.muted.includes(n);
+    lab.append(cb, document.createTextNode(" " + n)); lab.style.marginRight = "14px"; box.append(lab);
+  }
+}
+$("hset").onclick = () => { if (!health) return; $("hform").hidden = !$("hform").hidden; if (!$("hform").hidden) drawHealthForm(); };
+$("hclose").onclick = () => { $("hform").hidden = true; };
+$("hsave").onclick = async () => {
+  const body = { enabled: $("hon").checked, cpu: +$("hcpu").value, cpu_minutes: +$("hcpum").value, mem: +$("hmem").value, mem_minutes: +$("hmemm").value,
+    muted: [...$("hmuted").querySelectorAll("input:checked")].map((c) => c.value) };
+  const r = await api("/api/containers/health/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { $("herr").textContent = await errText(r); return; }
+  $("hform").hidden = true; await loadHealth();
+};
