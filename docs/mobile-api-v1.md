@@ -456,3 +456,25 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `logs`: the last `tail` lines, each starting with Docker's time (`2026-12-02T10:00:00.123456789Z text`). To follow a log, ask again every few seconds with `since` = the `now` of the previous answer minus 1, and drop lines whose time is not later than the last line you have.
 - `vpn` (6.82.0): on each list row, the Quick VPN addresses of its ports that are published on 127.0.0.1 and passed on from the VPN (the Containers page's *VPN only*), such as `["10.77.0.130:3001"]`; empty otherwise. In the details, each port has `vpn` (that address, or null), and `update` is `{status, ref, error}` from the daily image check, or null.
 - `action`: `start`, `stop` or `restart`, as the Containers page's buttons, recorded in the audit log with the phone. A phone should ask before `stop` and `restart`. Creating, removing, recreating and the console are not offered on the phone.
+
+## 36. Stacks (since 6.89.0, `features.stacks`)
+
+Stacks are Compose projects written in the web panel's Stacks editor (Compose tab). They are for administrators on the web, because a stack's file can hold passwords, and so they are for administrators on a full phone here: `stacks_view` and `stack_actions` are true only for an administrator on a phone that is not read-only. The compose file is never sent to a phone, and a phone cannot write, edit or delete a stack.
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /stacks` | `stacks_view` | `{installed, compose, stacks}` |
+| `GET /stacks/{name}/logs?tail=100\|300\|1000&since=` | `stacks_view` | `{lines, truncated, now}`, as a container's log (section 35); each line is `SERVICE-N  \| TIME text`, such as `app-1  \| 2026-12-02T10:00:00.123456789Z started` |
+| `POST /stacks/{name}/action` `{action}` | `stack_actions`; Idempotency-Key | 202 `{action, job}` |
+| `GET /stacks/jobs/{id}` | `stacks_view` | `{id, title, status, lines, error, started, ended}` |
+
+- `installed` false: Docker is not installed. `compose` false: Docker Compose is not installed, so stacks can be listed but not deployed. Neither is an error.
+- `stacks`: rows `{name, status, running, containers_total, services, containers, icon, updates, by, saved, vpn, auto_update, auto_update_held}`, by name.
+  - `status` is Compose's own words, such as `running(2)`, or empty when nothing of it exists in Docker (never deployed, or taken down).
+  - `services`: `{service, image, ports, icon}` from the file as it was saved. `containers`: `{id, name, service, state, status, image, update}` of the containers Docker has for it now. A container's `id` opens its details and log with the calls of section 35.
+  - `updates`: how many of its containers have a newer image (6.80.0).
+  - `vpn`: the Quick VPN addresses of its ports that are on the VPN (6.87.0), such as `["10.77.0.130:3001"]`.
+  - `auto_update`: it is updated automatically (6.88.0). `auto_update_held`: its last automatic update was rolled back and is held.
+- `action`: `deploy` (`docker compose up -d`: makes again what changed), `update` (download the newest images, then `up -d`), or `down` (its containers and networks go; its volumes and folders stay). Each runs as a job: ask `GET /stacks/jobs/{id}` every few seconds until `status` is `done` or `failed` (`error` says why). A download can take minutes. A phone should ask before `down`. Every action is in the audit log with the phone (`phone_stack_deploy`, `phone_stack_update`, `phone_stack_down`) and as the web panel's own (`stack_deploy`, `stack_update`, `stack_down`).
+- A job is kept by the panel while it runs and for a while after (the last 20 jobs); after the panel restarts it is gone (404).
+
