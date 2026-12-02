@@ -8,10 +8,16 @@ system folders...) apply unchanged. Nothing in a template asks for more than tha
 
 Ports: each port in a template is suggested on its usual number, or the next free one when this machine or another
 container uses it already. Who can reach it: a database is always "this machine only"; an app's web page is "VPN only"
-when Quick VPN is set up (see vpnports.py), otherwise "all addresses", with the warning the form shows for those."""
+when Quick VPN is set up (see vpnports.py), otherwise "all addresses", with the warning the form shows for those.
+
+6.85.0: the whole LinuxServer.io catalog follows the panel's own templates (lsiocatalog.py): about 200 more apps, from a
+copy in the package or the newest list an administrator downloaded with "Update the list". An image the panel's own
+templates cover already is shown once, as the panel's own. An image that needs what the form does not offer (privileged
+mode, the host's network, capabilities, devices...) comes with `needs` and cannot be used from here."""
 import os, pwd, re
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from auth import current_user
+from audit import audit
 
 router = APIRouter(prefix="/api/containers/templates")
 BASE = "/srv/apps"
@@ -193,7 +199,16 @@ def free_port(want, proto, taken, also=()):
 
 
 def _image_repo(image):
-    return image.split("@", 1)[0].rsplit(":", 1)[0] if ":" in image.rsplit("/", 1)[-1] else image.split("@", 1)[0]
+    """The image without its tag or digest, and without the registry for the usual ones: lscr.io/linuxserver/x:1,
+    ghcr.io/linuxserver/x and linuxserver/x are all linuxserver/x; nginx and docker.io/library/nginx are nginx."""
+    r = (image or "").split("@", 1)[0]
+    if ":" in r.rsplit("/", 1)[-1]:
+        r = r.rsplit(":", 1)[0]
+    for pre in ("lscr.io/", "ghcr.io/", "docker.io/", "registry-1.docker.io/", "index.docker.io/"):
+        if r.startswith(pre):
+            r = r[len(pre):]
+            break
+    return r[8:] if r.startswith("library/") else r
 
 
 def resolve(t, taken, vpn, puid, pgid, tz, in_use=()):
@@ -214,12 +229,12 @@ def resolve(t, taken, vpn, puid, pgid, tz, in_use=()):
         else:
             ip = ""
         ports.append({"host": host, "container": p["container"], "proto": proto, "ip": ip, "web": p.get("web", ""),
-                      "moved": host != p.get("host", p["container"])})
+                      "moved": host != p.get("host", p["container"]), "about": p.get("about", "")})
     vols = []
     for v in t["volumes"]:
         s = v["source"]
         src = "{name}_" + s[7:] if s.startswith("volume:") else f"{BASE}/{{name}}/{s}"
-        vols.append({"source": src, "target": v["target"], "read_only": bool(v.get("read_only"))})
+        vols.append({"source": src, "target": v["target"], "read_only": bool(v.get("read_only")), "about": v.get("about", "")})
     marks = {"@puid": str(puid), "@pgid": str(pgid), "@tz": tz}
     # a password is left empty here and made in the browser (secret: true), so no password is ever made or sent by the server
     env = [{"name": e["name"], "value": "" if e["value"] == "@secret" else marks.get(e["value"], e["value"]), "secret": e["value"] == "@secret"}
@@ -227,10 +242,11 @@ def resolve(t, taken, vpn, puid, pgid, tz, in_use=()):
     repo = _image_repo(t["image"])
     using = sorted(c["name"] for c in in_use if _image_repo(c.get("image", "")) == repo and c.get("name"))
     out = {k: t[k] for k in ("id", "title", "category", "image", "about", "docs")}
-    out.update(note=t.get("note", ""), shm_mb=t.get("shm_mb"), ports=ports, volumes=vols, env=env, in_use=using[:5])
+    out.update(note=t.get("note", ""), shm_mb=t.get("shm_mb"), ports=ports, volumes=vols, env=env, in_use=using[:5],
+               source=t.get("source", "panel"), needs=list(t.get("needs", [])), extras=list(t.get("extras", [])))
     try:
         import containericons
-        out["icon"] = containericons.pick(t["image"], t["id"])
+        out["icon"] = containericons.pick(t["image"], t.get("icon_name", t["id"]))
     except Exception:
         out["icon"] = None
     return out
@@ -251,5 +267,26 @@ def templates(user: str = Depends(current_user)):
     taken = taken_ports(cs)
     puid, pgid = _ids(user)
     tz = _tz()
+    try:
+        import lsiocatalog
+        more, info = lsiocatalog.templates()
+    except Exception:
+        more, info = [], {"count": 0, "updated": "", "source": "none"}
+    ours = {_image_repo(t["image"]) for t in CATALOG}
+    more = [t for t in more if _image_repo(t["image"]) not in ours]          # the panel's own template, with its notes, is shown once
     return {"base": BASE, "puid": puid, "pgid": pgid, "tz": tz, "vpn": bool(v.get("vpn")), "vpn_address": v.get("address", ""),
-            "templates": [resolve(t, taken, bool(v.get("vpn")), puid, pgid, tz, cs) for t in CATALOG]}
+            "lsio": {**info, "count": len(more)},
+            "templates": [resolve(t, taken, bool(v.get("vpn")), puid, pgid, tz, cs) for t in CATALOG + more]}
+
+
+@router.post("/refresh")
+def refresh(request: Request, user: str = Depends(current_user)):
+    """6.85.0: download the newest LinuxServer.io list (administrators; roles.ADMIN_ONLY covers this route)."""
+    import lsiocatalog
+    try:
+        out = lsiocatalog.refresh()
+    except ValueError as e:
+        audit(user, request.client.host, "lsio_catalog_refresh", ok=False, error=str(e)[:200])
+        raise HTTPException(502, str(e))
+    audit(user, request.client.host, "lsio_catalog_refresh", ok=True, count=out["count"])
+    return out

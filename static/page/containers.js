@@ -522,30 +522,67 @@ $("vpnadd").onclick = async () => {
    list them). Folders go under /srv/apps/NAME and follow the name while it is changed; a password is made here, in the browser. */
 let tpls = null, tplNow = null;
 async function openTemplates() {
-  $("newform").hidden = true; $("pullbox").hidden = true; $("tplbox").hidden = false; $("tplerr").textContent = "";
+  $("newform").hidden = true; $("pullbox").hidden = true; $("tplbox").hidden = false; $("tplerr").replaceChildren();
   const r = await api("/api/containers/templates");
   if (!r.ok) { $("tplerr").textContent = await errText(r); return; }
-  tpls = await r.json(); drawTemplates(); $("tplq").focus();
+  tpls = await r.json();
+  const cats = categories(), sel = $("tplcat"), was = sel.value;     // 6.85.0: one kind of app at a time
+  while (sel.options.length > 1) sel.remove(1);
+  for (const c of cats) sel.append(new Option(c, c));
+  sel.value = cats.includes(was) ? was : "";
+  drawSource(); drawTemplates(); $("tplq").focus();
+}
+// the panel's own kinds first (in their order), then LinuxServer.io's, A to Z
+function categories() {
+  const own = [], more = [];
+  for (const t of tpls.templates) { const l = t.source === "panel" ? own : more; if (!own.includes(t.category) && !more.includes(t.category)) l.push(t.category); }
+  return [...own, ...more.sort((a, b) => a.localeCompare(b))];
+}
+function drawSource() {
+  const p = $("tplsrc"), l = tpls.lsio || { count: 0 };
+  p.replaceChildren();
+  if (!l.count) { p.textContent = "The LinuxServer.io catalog is not available here."; }
+  else p.append(document.createTextNode(`Also ${l.count} apps from the LinuxServer.io catalog (${l.source === "downloaded" ? "downloaded" : "the copy that came with the panel"}` +
+    (l.updated ? `, list of ${l.updated.slice(0, 10)}` : "") + "), with the settings from their instructions. "));
+  const b = el("button", "Update the list"); b.type = "button";
+  b.title = "Downloads the newest list of images from api.linuxserver.io (nothing else is downloaded until you start an app)";
+  b.onclick = async () => {
+    b.disabled = true; b.textContent = "Downloading…";
+    const r = await api("/api/containers/templates/refresh", { method: "POST" });
+    if (!r.ok) { b.disabled = false; b.textContent = "Update the list"; $("tplerr").textContent = await errText(r); return; }
+    await openTemplates();
+  };
+  p.append(b);
 }
 function drawTemplates() {
-  const g = $("tplgrid"), q = $("tplq").value.trim().toLowerCase(), cats = [];
+  const g = $("tplgrid"), q = $("tplq").value.trim().toLowerCase(), only = $("tplcat").value;
   g.replaceChildren();
-  for (const t of tpls.templates) if (!cats.includes(t.category)) cats.push(t.category);
-  for (const cat of cats) {
-    const list = tpls.templates.filter((t) => t.category === cat && (!q || [t.title, t.about, t.category, t.image].join(" ").toLowerCase().includes(q)));
+  for (const cat of categories()) {
+    if (only && cat !== only) continue;
+    const list = tpls.templates.filter((t) => t.category === cat && (!q || [t.title, t.about, t.category, t.image].join(" ").toLowerCase().includes(q)))
+      .sort((a, b) => (a.source === "panel" ? 0 : 1) - (b.source === "panel" ? 0 : 1) || (a.source === "panel" ? 0 : a.title.localeCompare(b.title)));
     if (!list.length) continue;
     g.append(el("div", cat, "tplcat"));
     for (const t of list) {
-      const b = el("button", undefined, "tpl"), txt = el("div");
+      const b = el("button", undefined, "tpl" + (t.needs.length ? " off" : "")), txt = el("div");
       b.type = "button"; b.title = t.image;
       txt.append(el("div", t.title, "t"), el("div", t.about, "a"));
+      if (t.needs.length) txt.append(el("div", "Needs " + t.needs.join(", ") + ": not from here", "u warn"));
       if (t.in_use.length) txt.append(el("div", "Already here: " + t.in_use.join(", "), "u warn"));
+      if (t.source !== "panel") txt.append(el("div", "linuxserver.io", "src"));
       b.append(DK.logoBox(t.icon, "box"), txt);
-      b.onclick = () => useTemplate(t);
+      b.onclick = () => t.needs.length ? cannotUse(t) : useTemplate(t);
       g.append(b);
     }
   }
   if (!g.children.length) g.append(el("p", "No app matches.", "muted"));
+}
+// 6.85.0: an app that needs privileged mode, the host's network, a capability or a device is not started from this form
+function cannotUse(t) {
+  const e = $("tplerr"), a = el("a", "its instructions"); a.href = t.docs; a.target = "_blank"; a.rel = "noopener noreferrer";
+  e.replaceChildren(document.createTextNode(`${t.title} needs ${t.needs.join(", ")}. The New container form does not offer that, because it gives a ` +
+    "container more of this machine. Read "), a, document.createTextNode(", then set it up as a stack (Compose tab) if you trust it."));
+  e.scrollIntoView({ block: "nearest" });
 }
 function secret() {
   const a = new Uint8Array(24); crypto.getRandomValues(a);
@@ -572,13 +609,20 @@ function tplNotice() {
     "Choose \u201cthis machine only\u201d and put it behind a website (Websites page), or set up Quick VPN first.", "warn"));
   if (t.env.some((e) => e.secret)) box.append(el("p", "A new random password is filled in below. Copy it now: once the container runs, only its name is shown.", "warn"));
   if (t.in_use.length) box.append(el("p", "This app runs here already as " + t.in_use.join(", ") + ". A second one needs its own name, ports and folders (filled in).", "warn"));
+  const what = [...t.ports.filter((p) => p.about).map((p) => `Port ${p.host} → ${p.container}/${p.proto}: ${p.about}`),
+    ...t.volumes.filter((v) => v.about).map((v) => `${v.source.replaceAll("{name}", name)} → ${v.target}: ${v.about}`)];
+  if (what.length) { const ul = el("ul"); for (const w of what) ul.append(el("li", w)); box.append(el("p", "Filled in:"), ul); }
+  if (t.extras.length) {                            // 6.85.0: what its instructions mention but the form leaves to you
+    const ul = el("ul"); for (const w of t.extras) ul.append(el("li", w));
+    box.append(el("p", "Also in its instructions, not filled in (add what you need):"), ul);
+  }
   box.hidden = false;
 }
 function useTemplate(t) {
   $("tplbox").hidden = true;
   openForm();
   tplNow = t;
-  const name = freeName(t.id);
+  const name = freeName(t.source === "panel" ? t.id : t.title);      // a LinuxServer.io app is named as LinuxServer.io names it
   $("nports").replaceChildren(); $("nvols").replaceChildren(); $("nenv").replaceChildren();
   $("nimage").value = t.image; $("nname").value = name; $("nrestart").value = "unless-stopped"; $("nnet").value = "";
   for (const k of ["nmem", "ncpus", "nuser", "ncmd"]) $(k).value = "";
@@ -593,7 +637,7 @@ function useTemplate(t) {
 }
 $("nname").addEventListener("input", () => {
   if (!tplNow) return;
-  const name = $("nname").value.trim() || tplNow.id;
+  const name = $("nname").value.trim() || (tplNow.source === "panel" ? tplNow.id : tplNow.title);
   for (const row of $("nvols").children) {
     if (!row.tpl || row.src.value !== row.last) continue;          // a folder changed by hand is left alone
     row.src.value = row.last = row.tpl.replaceAll("{name}", name);
@@ -603,6 +647,7 @@ $("nname").addEventListener("input", () => {
 $("tplbtn").onclick = openTemplates;
 $("tplcancel").onclick = () => { $("tplbox").hidden = true; };
 $("tplq").addEventListener("input", () => { if (tpls) drawTemplates(); });
+$("tplcat").onchange = () => { if (tpls) drawTemplates(); };
 
 /* ---- 6.84.0: container alerts (unhealthy, restarting, out of memory, stopped with an error, high CPU or memory) */
 let health = null;
@@ -610,7 +655,8 @@ async function loadHealth() {
   const r = await api("/api/containers/health");
   if (!r.ok) return;
   health = await r.json();
-  const f = health.findings.filter((x) => !x.muted), list = $("hlist");
+  if (!health || !health.settings) return;
+  const f = (health.findings || []).filter((x) => !x.muted), list = $("hlist");
   $("hbar").hidden = false; $("hset").hidden = !isAdmin;
   $("htext").textContent = !health.settings.enabled ? "Container alerts are off." :
     !health.sampled ? "Container alerts are on; the first look is in a minute." :

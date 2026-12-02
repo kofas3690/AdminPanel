@@ -31,6 +31,9 @@
   .tpl .t { font-weight: 600; }
   .tpl .a { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
   .tpl .u { font-size: 12px; margin-top: 4px; }
+  .tpl.off { opacity: .62; }
+  .tpl .src { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  #ntpl ul { margin: 4px 0; padding-left: 18px; }
   .tplcat { grid-column: 1 / -1; margin: 8px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   #ntpl { border-left: 3px solid var(--accent); padding: 6px 10px; margin: 8px 0 12px; font-size: 13px; }
   #ntpl p { margin: 3px 0; }
@@ -77,7 +80,9 @@ Compose projects have their own tab.</p>
   <p class="help">Ready-made settings for well-known apps (most from linuxserver.io). Choosing one fills in the New container form: its image, ports,
   folders under <code>/srv/apps/<i>name</i></code>, variables (your account's PUID and PGID, this server's time zone, a new random password where
   the app wants one) and shared memory. Read it, change what you like, then start it. Nothing is downloaded until you do.</p>
-  <p><input id="tplq" type="search" placeholder="Search apps…" aria-label="Search the app templates" style="min-width:16em"> <button id="tplcancel" type="button">Close</button></p>
+  <p><input id="tplq" type="search" placeholder="Search apps…" aria-label="Search the app templates" style="min-width:16em">
+    <select id="tplcat" aria-label="Show one kind of app"><option value="">All kinds</option></select> <button id="tplcancel" type="button">Close</button></p>
+  <p id="tplsrc" class="help"></p>
   <p id="tplerr" class="crit"></p>
   <div id="tplgrid"></div>
 </section>
