@@ -22,16 +22,66 @@
   dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
   dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
   code.c { font-size: 12px; overflow-wrap: anywhere; }
+  #newform, #pullbox { border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 14px 0; background: var(--panel); }
+  #newform h2, #pullbox h2 { margin-top: 0; }
+  .frow { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; align-items: center; margin: 6px 0; }
+  .frow label { color: var(--muted); }
+  .lines .line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+  .lines input[type=number] { width: 90px; }
+  .lines input.wide { min-width: 220px; flex: 1; }
+  .help { font-size: 12.5px; color: var(--muted); margin: 2px 0 8px; }
+  #jobbox { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+            padding: 8px 10px; max-height: 260px; overflow: auto; }
+  @media (max-width: 640px) { .frow { grid-template-columns: 1fr; } }
   #logbox { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto;
             white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html" class="on">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
 <h1>Containers</h1>
 <p class="muted">Docker on this machine at a glance, every container with its live CPU and memory use, and the details of one: its ports, networks, storage,
-settings and log. You can start, stop and restart a container. Compose projects have their own tab.</p>
+settings and log. You can start, stop and restart a container; administrators can also start a new one, download images and remove a stopped one.
+Compose projects have their own tab.</p>
 <p id="err" class="crit"></p>
 <p id="banner" class="muted"></p>
 <div id="dash" class="cards" hidden></div>
+<p id="adminbar" hidden><button id="newbtn">New container</button> <button id="pullbtn">Download an image</button></p>
+<section id="pullbox" hidden>
+  <h2>Download an image</h2>
+  <div class="frow"><label for="pimage">Image</label><input id="pimage" placeholder="nginx:1.27 or ghcr.io/owner/app:tag" autocomplete="off"></div>
+  <p class="help">From Docker Hub unless the name starts with another registry. Without a tag, the newest (latest) is downloaded.</p>
+  <p><button id="pullgo">Download</button> <button id="pullcancel" type="button">Close</button></p>
+</section>
+<section id="newform" hidden>
+  <h2>New container</h2>
+  <p class="help">Starts a container from an image, as <code>docker run -d</code> would. The image is downloaded first if it is not here yet.
+  Privileged mode, extra capabilities, devices and system folders are not offered: they would give the container this whole machine.</p>
+  <div class="frow"><label for="nimage">Image</label><input id="nimage" list="imagelist" placeholder="nginx:1.27" autocomplete="off" required></div>
+  <datalist id="imagelist"></datalist>
+  <div class="frow"><label for="nname">Name</label><input id="nname" placeholder="web (optional; Docker picks one if empty)" autocomplete="off"></div>
+  <div class="frow"><label for="nrestart">Restart</label><select id="nrestart">
+    <option value="unless-stopped">Unless stopped (also after a reboot)</option><option value="always">Always</option>
+    <option value="on-failure">Only when it fails</option><option value="no">Never</option></select></div>
+  <h3>Published ports</h3>
+  <div class="lines" id="nports"></div><button type="button" id="addport">Add a port</button>
+  <p class="help">The port on this machine, then the port inside the container. "This machine only" listens on 127.0.0.1, so only this server (and its web server) can reach it.
+  The firewall may still need the port opened.</p>
+  <h3>Volumes and folders</h3>
+  <div class="lines" id="nvols"></div><button type="button" id="addvol">Add a volume or folder</button>
+  <p class="help">A name (such as <code>app_data</code>) is a Docker volume, made if it does not exist. A path starting with / is a folder on this machine, such as /srv/app.
+  Without one, the container's files are lost when it is removed.</p>
+  <h3>Environment</h3>
+  <div class="lines" id="nenv"></div><button type="button" id="addenv">Add a variable</button>
+  <h3>More</h3>
+  <div class="frow"><label for="nnet">Network</label><select id="nnet"><option value="">Docker's default (bridge)</option></select></div>
+  <div class="frow"><label for="nmem">Memory limit (MB)</label><input id="nmem" type="number" min="0" placeholder="none"></div>
+  <div class="frow"><label for="ncpus">CPU limit</label><input id="ncpus" type="number" min="0" step="0.1" placeholder="none (e.g. 0.5 or 2)"></div>
+  <div class="frow"><label for="nuser">Run as user</label><input id="nuser" placeholder="the image's default (e.g. 1000 or 1000:1000)" autocomplete="off"></div>
+  <div class="frow"><label for="ncmd">Command</label><input id="ncmd" placeholder="the image's default" autocomplete="off"></div>
+  <p class="help">The command is split into words like a shell would ("quotes" keep spaces), but no shell runs it.</p>
+  <p id="nerr" class="crit"></p>
+  <p><button id="ngo">Start the container</button> <button id="ncancel" type="button">Close</button></p>
+</section>
+<section id="jobsec" hidden><h3 id="jobtitle"></h3><pre id="jobbox"></pre></section>
 <div class="filters" id="filters" hidden>
   <input id="q" type="search" placeholder="Filter by name, image or port" aria-label="Filter containers">
   <select id="show" aria-label="Which containers">

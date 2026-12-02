@@ -8,7 +8,18 @@ which must be one that Docker itself lists.
 6.69.0 adds three that only read: `overview` (counts and disk use, for the dashboard), `inspect ID` (one container's
 settings, cut to the fields the page shows) and `stats` (CPU, memory, network and disk use of the running ones).
 `inspect` hides the value of every environment variable whose name looks like a secret (PASSWORD, TOKEN, KEY and the
-like) and the password inside any address such as postgres://user:password@host; the panel never receives them."""
+like) and the password inside any address such as postgres://user:password@host; the panel never receives them.
+
+6.70.0 adds three that change things, for administrators only:
+  pull IMAGE   download an image (its progress is printed as it comes)
+  run          start a new container from a description read as JSON from standard input. Only these settings
+               exist: image, name, published ports, volumes and folders, environment, restart policy, memory and CPU
+               limits, network, user and command. There is no way to ask for privileged mode, extra capabilities,
+               devices, the host's process or user namespaces, or Docker's own socket, and folders of the system
+               itself (/, /etc, /root, /boot, /proc, /sys, /dev, /run, /usr, /var/lib/docker ...) cannot be mounted.
+               The command is given as separate words, never to a shell. Each container gets the label
+               adminpanel.created-by with the panel account that made it.
+  remove ID    remove a container that is not running (its named volumes are kept)"""
 import json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
@@ -189,6 +200,197 @@ def cmd_stats():
     print(json.dumps({"stats": out}))
 
 
+# ---- 6.70.0: pull, run, remove
+IMAGE_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{0,254}")
+NAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}")
+VOLNAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
+ENVNAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")
+USER_RE = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}(:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31})?")
+PANEL_USER_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
+RESTART = ("no", "on-failure", "unless-stopped", "always")
+# folders that would give a container this machine (or Docker itself); a mount of one of these, or anything inside
+# them, is refused
+SYSTEM_DIRS = ("/etc", "/root", "/boot", "/proc", "/sys", "/dev", "/run", "/var/run", "/usr", "/bin", "/sbin", "/lib",
+               "/lib32", "/lib64", "/libx32", "/var/lib/docker", "/var/lib/containerd", "/opt/adminpanel", "/var/lib/adminpanel",
+               "/snap", "/var/snap")
+
+
+def bad(msg):
+    die(msg, 3)
+
+
+def image_ok(ref):
+    if not isinstance(ref, str) or not IMAGE_RE.fullmatch(ref) or ".." in ref or "//" in ref:
+        bad("That is not an image name (like nginx, nginx:1.27 or ghcr.io/owner/app:tag).")
+    return ref
+
+
+def host_path_ok(p):
+    if not isinstance(p, str) or not p.startswith("/") or len(p) > 400 or "\0" in p or "," in p or ":" in p:
+        bad(f"A folder on this machine must be a full path such as /srv/app/data: {cut(p, 80)}")
+    norm = os.path.normpath(p)
+    if norm == "/" or any(part == ".." for part in p.split("/")):
+        bad(f"That folder cannot be mounted: {cut(p, 80)}")
+    # the folder as written and where it really leads (a link to /etc is /etc); neither may be a system folder, be
+    # inside one, or hold one (/var holds /var/lib/docker)
+    for q in {norm, os.path.realpath(norm)}:
+        if q == "/" or "docker.sock" in q or "containerd.sock" in q:
+            bad("That cannot be mounted: it would give the container this whole machine.")
+        for s in SYSTEM_DIRS:
+            if q == s or q.startswith(s + "/"):
+                bad(f"{q} is part of the system itself and cannot be mounted into a container.")
+            if s.startswith(q + "/"):
+                bad(f"{q} holds {s}, which is part of the system itself; mount a folder inside it instead.")
+    return norm
+
+
+def port_ok(v, what):
+    if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 65535:
+        bad(f"{what} must be a number from 1 to 65535.")
+    return v
+
+
+def build_run(spec):
+    """The `docker run` arguments for a description, or a refusal (exit 3) saying what is wrong."""
+    if not isinstance(spec, dict):
+        bad("The description is not an object.")
+    known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by"}
+    extra = sorted(set(spec) - known_keys)
+    if extra:
+        bad("Unknown settings: " + ", ".join(cut(x, 30) for x in extra[:5]))
+    args = ["run", "-d"]
+    by = spec.get("by", "")
+    if not isinstance(by, str) or not PANEL_USER_RE.fullmatch(by):
+        bad("Missing who asked for it.")
+    args += ["--label", "adminpanel.created-by=" + by]
+    name = spec.get("name") or ""
+    if name:
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            bad("A name may have letters, digits, _ . and - (up to 63), starting with a letter or digit.")
+        args += ["--name", name]
+    restart = spec.get("restart") or "no"
+    if restart not in RESTART:
+        bad("Restart must be one of: " + ", ".join(RESTART))
+    args += ["--restart", restart]
+    ports = spec.get("ports") or []
+    if not isinstance(ports, list) or len(ports) > 20:
+        bad("At most 20 published ports.")
+    for p in ports:
+        if not isinstance(p, dict):
+            bad("A port is not an object.")
+        hp, cp = port_ok(p.get("host"), "The port on this machine"), port_ok(p.get("container"), "The port in the container")
+        proto = p.get("proto") or "tcp"
+        if proto not in ("tcp", "udp"):
+            bad("A port's protocol is tcp or udp.")
+        ip = p.get("ip") or ""
+        if ip not in ("", "0.0.0.0", "127.0.0.1", "::", "::1"):
+            bad("A published port listens on all addresses, or on this machine only (127.0.0.1).")
+        args += ["-p", (f"[{ip}]:" if ":" in ip else f"{ip}:" if ip else "") + f"{hp}:{cp}/{proto}"]
+    vols = spec.get("volumes") or []
+    if not isinstance(vols, list) or len(vols) > 20:
+        bad("At most 20 volumes or folders.")
+    for v in vols:
+        if not isinstance(v, dict):
+            bad("A volume is not an object.")
+        target = v.get("target")
+        if not isinstance(target, str) or not target.startswith("/") or len(target) > 400 or "," in target or ":" in target \
+                or os.path.normpath(target) == "/" or ".." in target.split("/"):
+            bad(f"The place in the container must be a full path such as /data: {cut(target, 80)}")
+        src = v.get("source")
+        if isinstance(src, str) and src.startswith("/"):
+            src = host_path_ok(src)
+            kind = "bind"
+        elif isinstance(src, str) and VOLNAME_RE.fullmatch(src):
+            kind = "volume"
+        else:
+            bad(f"A volume is a name (letters, digits, _ . -) or a folder on this machine starting with /: {cut(src, 80)}")
+        args += ["--mount", f"type={kind},source={src},target={os.path.normpath(target)}" + (",readonly" if v.get("read_only") is True else "")]
+    env = spec.get("env") or []
+    if not isinstance(env, list) or len(env) > 100:
+        bad("At most 100 environment variables.")
+    for e in env:
+        if not (isinstance(e, list) and len(e) == 2 and isinstance(e[0], str) and isinstance(e[1], str)):
+            bad("An environment variable is a name and a value.")
+        if not ENVNAME_RE.fullmatch(e[0]):
+            bad(f"Not a variable name: {cut(e[0], 40)}")
+        if len(e[1]) > 4000 or CTRL.search(e[1]):
+            bad(f"The value of {e[0]} is too long or has control characters.")
+        args += ["-e", f"{e[0]}={e[1]}"]
+    mem = spec.get("memory_mb")
+    if mem not in (None, 0):
+        if not isinstance(mem, int) or isinstance(mem, bool) or not 6 <= mem <= 1_000_000:
+            bad("The memory limit is a number of MB from 6.")
+        args += ["--memory", f"{mem}m"]
+    cpus = spec.get("cpus")
+    if cpus not in (None, 0):
+        if not isinstance(cpus, (int, float)) or isinstance(cpus, bool) or not 0.05 <= cpus <= 256:
+            bad("The CPU limit is a number such as 0.5 or 2.")
+        args += ["--cpus", f"{float(cpus):g}"]
+    net = spec.get("network") or ""
+    if net:
+        if not isinstance(net, str) or not VOLNAME_RE.fullmatch(net):
+            bad("Not a network name.")
+        r = docker("network", "ls", "--format", "{{.Name}}", timeout=20)
+        if net not in r.stdout.split():
+            bad(f"Docker has no network called {net}.")
+        args += ["--network", net]
+    user = spec.get("user") or ""
+    if user:
+        if not isinstance(user, str) or not USER_RE.fullmatch(user):
+            bad("The user is a name or number, optionally with a group: 1000 or 1000:1000.")
+        args += ["--user", user]
+    args.append(image_ok(spec.get("image")))
+    cmd = spec.get("command") or []
+    if not isinstance(cmd, list) or len(cmd) > 50 or not all(isinstance(x, str) and len(x) <= 1000 and not CTRL.search(x) for x in cmd):
+        bad("The command is at most 50 words.")
+    return args + cmd
+
+
+def cmd_pull(ref):
+    image_ok(ref)
+    if not os.path.exists(DOCKER):
+        die("Docker is not installed", 1)
+    try:
+        p = subprocess.Popen([DOCKER, "pull", ref], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                             env=ENV, stdin=subprocess.DEVNULL)
+        for line in p.stdout:
+            print(cut(ANSI.sub("", line.rstrip("\n")), 300), flush=True)
+        rc = p.wait(timeout=900)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        die("The download took more than 15 minutes and was stopped", 1)
+    sys.exit(0 if rc == 0 else 1)
+
+
+def cmd_run():
+    raw = sys.stdin.read(65537)
+    if len(raw) > 65536:
+        bad("The description is too long.")
+    try:
+        spec = json.loads(raw)
+    except ValueError:
+        bad("The description is not JSON.")
+    args = build_run(spec)
+    r = docker(*args, timeout=900)                   # pulls the image first when it is not here yet
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or "docker run failed").strip().splitlines()
+        die(cut(ANSI.sub("", err[-1] if err else "docker run failed"), 300), 1)
+    cid = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    print(json.dumps({"id": cid if ID_RE.fullmatch(cid) else ""}))
+
+
+def cmd_remove(cid):
+    known(cid)
+    r = docker("inspect", "--format", "{{.State.Running}}", cid, timeout=20)
+    if r.stdout.strip() != "false":
+        bad("Stop the container first; only a container that is not running can be removed.")
+    r = docker("rm", cid, timeout=60)
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or "failed").strip().splitlines()
+        die(cut(err[-1] if err else "failed", 240), 1)
+    print("ok")
+
+
 def known(cid):
     if not ID_RE.fullmatch(cid or ""):
         die("invalid container id")
@@ -227,11 +429,17 @@ def main():
         return cmd_stats()
     if len(a) == 2 and a[0] == "inspect":
         return cmd_inspect(a[1])
+    if len(a) == 2 and a[0] == "pull":
+        return cmd_pull(a[1])
+    if a == ["run"]:
+        return cmd_run()
+    if len(a) == 2 and a[0] == "remove":
+        return cmd_remove(a[1])
     if len(a) == 2 and a[0] == "logs":
         return cmd_logs(a[1])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID | overview | inspect ID | stats | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | check")
 
 
 main()

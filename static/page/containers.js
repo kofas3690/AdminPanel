@@ -1,7 +1,7 @@
 /* Containers (6.69.0): a dashboard, the list with live CPU and memory, and one container's details. Text only: every
    value from Docker is put on the page with textContent, never as HTML. */
 const $ = (id) => document.getElementById(id);
-let data = null, stats = {}, openId = null, statsTimer = null;
+let data = null, stats = {}, openId = null, statsTimer = null, isAdmin = false;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -100,7 +100,9 @@ function draw() {
     if (c.state !== "running") { const b = el("button", "Start"); b.onclick = () => act(c, "start", b, "Starting…"); ac.append(b); }
     else { const b = el("button", "Stop"); b.onclick = () => act(c, "stop", b, "Stopping…"); ac.append(b); }
     const rb = el("button", "Restart"); rb.onclick = () => act(c, "restart", rb, "Restarting…");
-    ac.append(rb); tr.append(ac); tb.append(tr);
+    ac.append(rb);
+    if (isAdmin && c.state !== "running") { const xb = el("button", "Remove"); xb.onclick = () => removeOne(c, xb); ac.append(xb); }
+    tr.append(ac); tb.append(tr);
   }
 }
 async function load() {
@@ -194,6 +196,139 @@ async function openDetail(id) {
   box.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+/* ---- 6.70.0: new container, download an image, remove (administrators) */
+async function removeOne(c, btn) {
+  const typed = prompt(`Remove the container "${c.name}"? Its own files are lost; its named volumes are kept.\n\nType its name to confirm:`);
+  if (typed === null) return;
+  btn.disabled = true;
+  const r = await api("/api/containers/remove", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, name: typed.trim() }) });
+  btn.disabled = false;
+  if (!r.ok) { $("err").textContent = c.name + ": " + await errText(r); return; }
+  if (openId === c.id) { openId = null; $("detail").hidden = true; }
+  await load(); loadDash();
+}
+
+function words(s) {
+  // split like a shell: spaces separate words, "double" or 'single' quotes keep them together; nothing is expanded
+  const out = []; let cur = "", q = null, any = false;
+  for (const ch of s) {
+    if (q) { if (ch === q) q = null; else cur += ch; continue; }
+    if (ch === '"' || ch === "'") { q = ch; any = true; continue; }
+    if (/\s/.test(ch)) { if (cur || any) out.push(cur); cur = ""; any = false; continue; }
+    cur += ch;
+  }
+  if (q) throw new Error("A quote in the command is not closed.");
+  if (cur || any) out.push(cur);
+  return out;
+}
+function lineRow(box, fields) {
+  const row = el("div", undefined, "line");
+  for (const f of fields) row.append(f);
+  const x = el("button", "Remove"); x.type = "button"; x.onclick = () => row.remove(); row.append(x);
+  box.append(row); return row;
+}
+function inp(ph, type, cls) { const i = el("input"); i.placeholder = ph; if (type) i.type = type; if (cls) i.className = cls; i.autocomplete = "off"; return i; }
+function addPort() {
+  const h = inp("on this machine", "number"), c = inp("in the container", "number"), p = el("select"), lab = el("label"), lo = el("input");
+  h.min = c.min = 1; h.max = c.max = 65535;
+  for (const v of ["tcp", "udp"]) p.append(new Option(v, v));
+  lo.type = "checkbox"; lab.append(lo, document.createTextNode(" this machine only"));
+  const row = lineRow($("nports"), [h, el("span", "→"), c, p, lab]);
+  row.get = () => ({ host: +h.value, container: +c.value, proto: p.value, ip: lo.checked ? "127.0.0.1" : "" });
+}
+function addVol() {
+  const s = inp("app_data or /srv/app", "", "wide"), t = inp("/data (in the container)", "", "wide"), lab = el("label"), ro = el("input");
+  ro.type = "checkbox"; lab.append(ro, document.createTextNode(" read only"));
+  const row = lineRow($("nvols"), [s, el("span", "→"), t, lab]);
+  row.get = () => ({ source: s.value.trim(), target: t.value.trim(), read_only: ro.checked });
+}
+function addEnv() {
+  const n = inp("NAME"), v = inp("value", "", "wide");
+  const row = lineRow($("nenv"), [n, el("span", "="), v]);
+  row.get = () => [n.value.trim(), v.value];
+}
+async function fillChoices() {
+  const [ri, rn] = await Promise.all([api("/api/images"), api("/api/dnetworks")]);
+  if (ri.ok) {
+    const dl = $("imagelist"); dl.replaceChildren();
+    for (const i of (await ri.json()).images || []) if (!i.dangling) dl.append(new Option(i.repository + ":" + i.tag));
+  }
+  if (rn.ok) {
+    const s = $("nnet"); while (s.options.length > 1) s.remove(1);
+    for (const n of (await rn.json()).networks || []) if (!["none", "bridge"].includes(n.name)) s.append(new Option(n.name + (n.project ? " (" + n.project + ")" : ""), n.name));
+  }
+}
+function openForm() {
+  $("pullbox").hidden = true; $("newform").hidden = false; $("nerr").textContent = "";
+  if (!$("nports").children.length) addPort();
+  fillChoices(); $("nimage").focus();
+}
+async function follow(jid, title, onDone) {
+  $("jobsec").hidden = false; $("jobtitle").textContent = title; $("jobbox").textContent = "Starting…";
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 1000));
+    const r = await api("/api/containers/jobs/" + jid);
+    if (!r.ok) { $("jobbox").textContent = await errText(r); return; }
+    const j = await r.json();
+    $("jobbox").textContent = j.lines.join("\n") || "Working…";
+    $("jobbox").scrollTop = $("jobbox").scrollHeight;
+    if (j.status !== "running") {
+      $("jobtitle").textContent = title + (j.status === "done" ? ": done" : ": failed");
+      if (j.status === "failed" && j.error) $("jobbox").textContent += "\n\n" + j.error;
+      onDone(j); return;
+    }
+  }
+}
+async function startNew() {
+  $("nerr").textContent = "";
+  let command;
+  try { command = $("ncmd").value.trim() ? words($("ncmd").value.trim()) : []; } catch (e) { $("nerr").textContent = e.message; return; }
+  const spec = {
+    image: $("nimage").value.trim(), name: $("nname").value.trim(), restart: $("nrestart").value,
+    ports: [...$("nports").children].map((r) => r.get()).filter((p) => p.host || p.container),
+    volumes: [...$("nvols").children].map((r) => r.get()).filter((v) => v.source || v.target),
+    env: [...$("nenv").children].map((r) => r.get()).filter((e) => e[0]),
+    network: $("nnet").value, user: $("nuser").value.trim(), command,
+    memory_mb: $("nmem").value ? Math.round(+$("nmem").value) : null, cpus: $("ncpus").value ? +$("ncpus").value : null,
+  };
+  if (!spec.image) { $("nerr").textContent = "Choose an image."; return; }
+  for (const p of spec.ports) if (!(p.host >= 1 && p.host <= 65535 && p.container >= 1 && p.container <= 65535)) { $("nerr").textContent = "Each port needs both numbers, from 1 to 65535."; return; }
+  for (const v of spec.volumes) if (!v.source || !v.target.startsWith("/")) { $("nerr").textContent = "Each volume needs a name or folder, and a place in the container starting with /."; return; }
+  const lines = [`Start a container from ${spec.image}` + (spec.name ? ` called ${spec.name}` : "") + "?"];
+  for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
+  for (const v of spec.volumes) lines.push(`  ${v.source} → ${v.target}${v.read_only ? " (read only)" : ""}`);
+  if (!confirm(lines.join("\n"))) return;
+  $("ngo").disabled = true;
+  const r = await api("/api/containers/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(spec) });
+  if (!r.ok) { $("ngo").disabled = false; $("nerr").textContent = await errText(r); return; }
+  const { job } = await r.json();
+  follow(job, "Start " + (spec.name || spec.image), async (j) => {
+    $("ngo").disabled = false;
+    if (j.status === "done") { $("newform").hidden = true; await load(); loadDash(); if (j.result && j.result.id) openDetail(j.result.id); }
+    else $("nerr").textContent = j.error || "It did not start.";
+  });
+}
+async function startPull() {
+  const image = $("pimage").value.trim();
+  if (!image) return;
+  $("pullgo").disabled = true;
+  const r = await api("/api/containers/pull", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image }) });
+  if (!r.ok) { $("pullgo").disabled = false; $("jobsec").hidden = false; $("jobtitle").textContent = "Download " + image; $("jobbox").textContent = await errText(r); return; }
+  const { job } = await r.json();
+  follow(job, "Download " + image, () => { $("pullgo").disabled = false; loadDash(); fillChoices(); });
+}
+$("newbtn").onclick = openForm;
+$("pullbtn").onclick = () => { $("newform").hidden = true; $("pullbox").hidden = false; $("pimage").focus(); };
+$("pullcancel").onclick = () => { $("pullbox").hidden = true; };
+$("ncancel").onclick = () => { $("newform").hidden = true; };
+$("addport").onclick = addPort; $("addvol").onclick = addVol; $("addenv").onclick = addEnv;
+$("ngo").onclick = startNew; $("pullgo").onclick = startPull;
+
 $("q").addEventListener("input", draw);
 $("show").addEventListener("change", draw);
-(async () => { await load(); loadDash(); loadStats(); })();
+(async () => {
+  try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; } } catch (e) {}
+  await load();
+  $("adminbar").hidden = !isAdmin || !data || !data.running;
+  loadDash(); loadStats();
+})();
