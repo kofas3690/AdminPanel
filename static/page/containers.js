@@ -268,7 +268,7 @@ function lineRow(box, fields) {
   box.append(row); return row;
 }
 function inp(ph, type, cls) { const i = el("input"); i.placeholder = ph; if (type) i.type = type; if (cls) i.className = cls; i.autocomplete = "off"; return i; }
-function addPort() {
+function addPort(v) {
   const h = inp("on this machine", "number"), c = inp("in the container", "number"), p = el("select"), on = el("select");
   h.min = c.min = 1; h.max = c.max = 65535;
   for (const v of ["tcp", "udp"]) p.append(new Option(v, v));
@@ -279,8 +279,13 @@ function addPort() {
   p.onchange = () => { if (p.value === "udp" && on.value === "vpn") on.value = ""; on.querySelector('option[value="vpn"]')?.toggleAttribute("disabled", p.value === "udp"); };
   const row = lineRow($("nports"), [h, el("span", "→"), c, p, on]);
   row.get = () => ({ host: +h.value, container: +c.value, proto: p.value, ip: on.value });
+  if (v) {                                          // 6.83.0: filled in from a template
+    h.value = v.host; c.value = v.container; p.value = v.proto; p.onchange();
+    on.value = [...on.options].some((o) => o.value === v.ip && !o.disabled) ? v.ip : "";
+  }
+  return row;
 }
-function addVol() {
+function addVol(v) {
   const s = inp("app_data or /srv/app", "", "wide"), t = inp("/data (in the container)", "", "wide"), lab = el("label"), ro = el("input");
   ro.type = "checkbox"; lab.append(ro, document.createTextNode(" read only"));
   const warn = el("span", "", "warn");
@@ -288,15 +293,20 @@ function addVol() {
   const check = () => { warn.textContent = ro.checked && writable(t.value) ? "the container usually needs to write here" : ""; };
   ro.onchange = check; t.oninput = check;
   row.get = () => ({ source: s.value.trim(), target: t.value.trim(), read_only: ro.checked });
+  row.src = s;
+  if (v) { s.value = v.source; t.value = v.target; ro.checked = !!v.read_only; check(); }
+  return row;
 }
 // 6.71.1: places an app writes its own files to; "read only" there usually stops it from starting or saving
 function writable(target) {
   return /(^|\/)(config|configs|conf|data|cache|db|database|var|state|storage|app|uploads|logs?)(\/|$)/i.test((target || "").trim());
 }
-function addEnv() {
+function addEnv(e) {
   const n = inp("NAME"), v = inp("value", "", "wide");
   const row = lineRow($("nenv"), [n, el("span", "="), v]);
   row.get = () => [n.value.trim(), v.value];
+  if (e) { n.value = e.name; v.value = e.value; if (e.secret) v.title = "A new random password, made in this browser. Copy it before you start: afterwards only its name is shown."; }
+  return row;
 }
 async function fillChoices() {
   const [ri, rn] = await Promise.all([api("/api/images"), api("/api/dnetworks")]);
@@ -402,11 +412,11 @@ async function startPull() {
   const { job } = await r.json();
   follow(job, "Download " + image, () => { $("pullgo").disabled = false; loadDash(); fillChoices(); });
 }
-$("newbtn").onclick = openForm;
-$("pullbtn").onclick = () => { $("newform").hidden = true; $("pullbox").hidden = false; $("pimage").focus(); };
+$("newbtn").onclick = () => { $("tplbox").hidden = true; clearTemplate(); openForm(); };
+$("pullbtn").onclick = () => { $("newform").hidden = true; $("tplbox").hidden = true; $("pullbox").hidden = false; $("pimage").focus(); };
 $("pullcancel").onclick = () => { $("pullbox").hidden = true; };
 $("ncancel").onclick = () => { $("newform").hidden = true; };
-$("addport").onclick = addPort; $("addvol").onclick = addVol; $("addenv").onclick = addEnv;
+$("addport").onclick = () => addPort(); $("addvol").onclick = () => addVol(); $("addenv").onclick = () => addEnv();
 $("ngo").onclick = startNew; $("pullgo").onclick = startPull;
 
 $("q").addEventListener("input", draw);
@@ -506,3 +516,89 @@ $("vpnadd").onclick = async () => {
   if (!r.ok) { $("err").textContent = await errText(r); return; }
   $("vpnport").value = ""; loadVpn();
 };
+
+/* ---- 6.83.0: app templates. A template only fills in the New container form above (built in; nothing is downloaded to
+   list them). Folders go under /srv/apps/NAME and follow the name while it is changed; a password is made here, in the browser. */
+let tpls = null, tplNow = null;
+async function openTemplates() {
+  $("newform").hidden = true; $("pullbox").hidden = true; $("tplbox").hidden = false; $("tplerr").textContent = "";
+  const r = await api("/api/containers/templates");
+  if (!r.ok) { $("tplerr").textContent = await errText(r); return; }
+  tpls = await r.json(); drawTemplates(); $("tplq").focus();
+}
+function drawTemplates() {
+  const g = $("tplgrid"), q = $("tplq").value.trim().toLowerCase(), cats = [];
+  g.replaceChildren();
+  for (const t of tpls.templates) if (!cats.includes(t.category)) cats.push(t.category);
+  for (const cat of cats) {
+    const list = tpls.templates.filter((t) => t.category === cat && (!q || [t.title, t.about, t.category, t.image].join(" ").toLowerCase().includes(q)));
+    if (!list.length) continue;
+    g.append(el("div", cat, "tplcat"));
+    for (const t of list) {
+      const b = el("button", undefined, "tpl"), txt = el("div");
+      b.type = "button"; b.title = t.image;
+      txt.append(el("div", t.title, "t"), el("div", t.about, "a"));
+      if (t.in_use.length) txt.append(el("div", "Already here: " + t.in_use.join(", "), "u warn"));
+      b.append(DK.logoBox(t.icon, "box"), txt);
+      b.onclick = () => useTemplate(t);
+      g.append(b);
+    }
+  }
+  if (!g.children.length) g.append(el("p", "No app matches.", "muted"));
+}
+function secret() {
+  const a = new Uint8Array(24); crypto.getRandomValues(a);
+  return btoa(String.fromCharCode(...a)).replace(/[+/=]/g, "").slice(0, 24);
+}
+function freeName(id) {
+  const names = new Set(((data && data.containers) || []).map((c) => c.name));
+  let n = id, i = 2;
+  while (names.has(n)) n = id + "-" + i++;
+  return n;
+}
+function clearTemplate() { tplNow = null; $("ntpl").hidden = true; $("ntpl").replaceChildren(); }
+function tplNotice() {
+  const t = tplNow, box = $("ntpl"), name = $("nname").value.trim() || "NAME";
+  box.replaceChildren();
+  const head = el("p"); head.append(el("b", t.title), document.createTextNode(" — " + t.about + " "));
+  const a = el("a", "Its instructions"); a.href = t.docs; a.target = "_blank"; a.rel = "noopener noreferrer"; head.append(a);
+  box.append(head);
+  if (t.note) box.append(el("p", t.note.replaceAll("NAME", name)));
+  const web = t.ports.filter((p) => p.web);
+  if (web.length) box.append(el("p", "Its page: " + web.map((p) => `port ${p.host} (${p.web})`).join(" or ") + ". The container's page opens when it has started."));
+  for (const p of t.ports) if (p.moved) box.append(el("p", `Port ${p.container}/${p.proto} is in use on this machine already, so ${p.host} is suggested instead.`, "muted"));
+  if (web.some((p) => p.ip === "")) box.append(el("p", tpls.vpn ? "" : "Quick VPN is not set up, so its page is on all addresses: anyone who can reach this server can open it. " +
+    "Choose \u201cthis machine only\u201d and put it behind a website (Websites page), or set up Quick VPN first.", "warn"));
+  if (t.env.some((e) => e.secret)) box.append(el("p", "A new random password is filled in below. Copy it now: once the container runs, only its name is shown.", "warn"));
+  if (t.in_use.length) box.append(el("p", "This app runs here already as " + t.in_use.join(", ") + ". A second one needs its own name, ports and folders (filled in).", "warn"));
+  box.hidden = false;
+}
+function useTemplate(t) {
+  $("tplbox").hidden = true;
+  openForm();
+  tplNow = t;
+  const name = freeName(t.id);
+  $("nports").replaceChildren(); $("nvols").replaceChildren(); $("nenv").replaceChildren();
+  $("nimage").value = t.image; $("nname").value = name; $("nrestart").value = "unless-stopped"; $("nnet").value = "";
+  for (const k of ["nmem", "ncpus", "nuser", "ncmd"]) $(k).value = "";
+  $("nshm").value = t.shm_mb || "";
+  for (const p of t.ports) addPort(p);
+  for (const v of t.volumes) { const row = addVol({ ...v, source: v.source.replaceAll("{name}", name) }); row.tpl = v.source; row.last = row.src.value; }
+  for (const e of t.env) addEnv({ ...e, value: e.secret ? secret() : e.value });
+  if (!t.ports.length) addPort();
+  tplNotice();
+  $("newform").scrollIntoView({ block: "start" });
+  $("nname").focus();
+}
+$("nname").addEventListener("input", () => {
+  if (!tplNow) return;
+  const name = $("nname").value.trim() || tplNow.id;
+  for (const row of $("nvols").children) {
+    if (!row.tpl || row.src.value !== row.last) continue;          // a folder changed by hand is left alone
+    row.src.value = row.last = row.tpl.replaceAll("{name}", name);
+  }
+  tplNotice();
+});
+$("tplbtn").onclick = openTemplates;
+$("tplcancel").onclick = () => { $("tplbox").hidden = true; };
+$("tplq").addEventListener("input", () => { if (tpls) drawTemplates(); });

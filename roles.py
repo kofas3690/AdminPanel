@@ -17,7 +17,8 @@ DEFAULT_ROLE = "admin"
 
 # Never for operators or viewers, whatever the method (they open shells or read other accounts' files).
 ADMIN_ONLY = ("/api/terminal", "/api/fs", "/api/auditlog", "/api/ipallow", "/api/presetsadmin", "/api/backup/phone", "/api/packages/phone",
-              "/api/containers/console", "/api/compose/stacks")      # 6.74.0: stack files hold passwords, and deploying one is root
+              "/api/containers/console", "/api/compose/stacks",      # 6.74.0: stack files hold passwords, and deploying one is root
+              "/api/containers/templates")                          # 6.83.0: they fill the New container form, which is for administrators
 # Administrators only may change these; operators and viewers can still look.
 ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
                "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",

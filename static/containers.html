@@ -21,6 +21,19 @@
   @media (max-width: 640px) { .frow { grid-template-columns: 1fr; } }
   #updlab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 6px; }   /* 6.80.0 */
   #logoslab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 6px; }   /* 6.76.0 */
+  /* 6.83.0: app templates */
+  #tplbox { border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 14px 0; background: var(--panel); }
+  #tplbox h2 { margin-top: 0; }
+  #tplgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 10px; }
+  .tpl { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px; border: 1px solid var(--line); border-radius: 8px;
+         background: var(--bg); color: inherit; font: inherit; cursor: pointer; }
+  .tpl:hover, .tpl:focus-visible { border-color: var(--accent); }
+  .tpl .t { font-weight: 600; }
+  .tpl .a { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .tpl .u { font-size: 12px; margin-top: 4px; }
+  .tplcat { grid-column: 1 / -1; margin: 8px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  #ntpl { border-left: 3px solid var(--accent); padding: 6px 10px; margin: 8px 0 12px; font-size: 13px; }
+  #ntpl p { margin: 3px 0; }
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html" class="on">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
 <h1>Containers</h1>
@@ -40,8 +53,17 @@ Compose projects have their own tab.</p>
   <div id="vpnlist"></div>
   <p><input id="vpnport" type="number" min="1" max="65535" placeholder="port, e.g. 3001" style="width:12em"> <button id="vpnadd" type="button">Add to the VPN</button></p>
 </section>
-<p id="adminbar" hidden><button id="newbtn">New container</button> <button id="pullbtn">Download an image</button>
+<p id="adminbar" hidden><button id="newbtn">New container</button> <button id="tplbtn">From a template</button> <button id="pullbtn">Download an image</button>
   <label id="logoslab" class="muted" title="Logos of known apps (Jellyfin, nginx, PostgreSQL...) from the open dashboard-icons catalog on GitHub, downloaded once and kept on this machine. Off: nothing is downloaded and the usual icon shows."><input type="checkbox" id="logoson"> Show app logos</label></p>
+<section id="tplbox" hidden>
+  <h2>Start an app from a template</h2>
+  <p class="help">Ready-made settings for well-known apps (most from linuxserver.io). Choosing one fills in the New container form: its image, ports,
+  folders under <code>/srv/apps/<i>name</i></code>, variables (your account's PUID and PGID, this server's time zone, a new random password where
+  the app wants one) and shared memory. Read it, change what you like, then start it. Nothing is downloaded until you do.</p>
+  <p><input id="tplq" type="search" placeholder="Search apps…" aria-label="Search the app templates" style="min-width:16em"> <button id="tplcancel" type="button">Close</button></p>
+  <p id="tplerr" class="crit"></p>
+  <div id="tplgrid"></div>
+</section>
 <section id="pullbox" hidden>
   <h2>Download an image</h2>
   <div class="frow"><label for="pimage">Image</label><input id="pimage" placeholder="nginx:1.27 or ghcr.io/owner/app:tag" autocomplete="off"></div>
@@ -52,6 +74,7 @@ Compose projects have their own tab.</p>
   <h2>New container</h2>
   <p class="help">Starts a container from an image, as <code>docker run -d</code> would. The image is downloaded first if it is not here yet.
   Privileged mode, extra capabilities, devices and system folders are not offered: they would give the container this whole machine.</p>
+  <div id="ntpl" hidden></div>
   <div class="frow"><label for="nimage">Image</label><input id="nimage" list="imagelist" placeholder="nginx:1.27" autocomplete="off" required></div>
   <datalist id="imagelist"></datalist>
   <div class="frow"><label for="nname">Name</label><input id="nname" placeholder="web (optional; Docker picks one if empty)" autocomplete="off"></div>
