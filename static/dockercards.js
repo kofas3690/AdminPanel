@@ -22,6 +22,18 @@ const DK = (() => {
     if (size) s.style.cssText = `width:${size}px;height:${size}px;vertical-align:-2px`;
     p.setAttribute("d", SVG[name]); s.append(p); return s;
   }
+  /* 6.76.0: the box at the left of a card: the logo of the app when the server knows one, else the drawn icon
+     (also when the logo cannot be loaded, e.g. no internet) */
+  function logoBox(logo, fallback) {
+    const box = el("div", undefined, "cicon");
+    if (logo && /^[a-z0-9][a-z0-9-]{0,79}$/.test(logo)) {
+      const img = document.createElement("img");
+      img.alt = ""; img.loading = "lazy"; img.decoding = "async"; img.src = "/api/containers/logo/" + logo + ".png";
+      img.onerror = () => { box.classList.remove("haslogo"); box.replaceChildren(icon(fallback)); };
+      box.classList.add("haslogo"); box.append(img);
+    } else box.append(icon(fallback));
+    return box;
+  }
   function ib(name, label, fn) { const b = el("button", undefined, "ib"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label); b.append(icon(name)); b.onclick = fn; return b; }
   function tile(k, v, title) { const t = el("div", undefined, "tile"); t.append(el("div", k, "k"), el("div", v, "v")); if (title) t.title = title; return t; }
   function tag(text, kind) { return el("span", text, "state " + kind); }
@@ -61,5 +73,5 @@ const DK = (() => {
     try { const j = await r.json(); if (typeof j.detail === "string") return j.detail; if (Array.isArray(j.detail) && j.detail[0] && j.detail[0].msg) return j.detail[0].msg; } catch (e) {}
     return "Request failed (" + r.status + ")";
   }
-  return { el, icon, ib, tile, tag, summary, sorts, sizeOf, api, errText };
+  return { el, icon, logoBox, ib, tile, tag, summary, sorts, sizeOf, api, errText };
 })();

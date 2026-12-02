@@ -117,7 +117,15 @@ class StackName(BaseModel):
 
 @router.get("/stacks")
 def stacks(user: str = Depends(current_user)):
-    return _json(stacks_run("list", timeout=60))
+    d = _json(stacks_run("list", timeout=60))
+    try:
+        import containericons                       # 6.76.0: the logo of each service, and of the stack (its first known one)
+        for s in d.get("stacks", []):
+            containericons.add_icons(s.get("services", []))
+            s["icon"] = next((x["icon"] for x in s.get("services", []) if x.get("icon")), None)
+    except Exception:                                # a logo must never break the list
+        pass
+    return d
 
 
 @router.get("/stacks/file")

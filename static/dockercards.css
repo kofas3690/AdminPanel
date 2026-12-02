@@ -29,6 +29,8 @@
 .crow.sel { background: var(--hover); }
 .cicon { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; background: var(--hover); color: var(--accent); }
 .cicon svg { width: 24px; height: 24px; }
+.cicon.haslogo { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.cicon img { width: 30px; height: 30px; object-fit: contain; }   /* 6.76.0: app logos */
 .cname { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cname .namebtn { font-weight: 700; font-size: 15px; text-decoration: none; color: var(--text); }
 .cname .namebtn:hover { text-decoration: underline; }

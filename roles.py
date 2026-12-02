@@ -23,7 +23,7 @@ ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/ap
                "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",
                "/api/fleet", "/api/remote", "/api/hosts", "/api/freespace", "/api/selfupdate",
                "/api/containers/pull", "/api/containers/run", "/api/containers/remove",
-               "/api/images/prune-unused")       # 6.70.0 (6.75.0 prune-unused): Docker access is the same as root
+               "/api/images/prune-unused", "/api/containers/logos")       # 6.70.0 (6.75.0 prune-unused): Docker access is the same as root
 # Every role may do these (sign out, change their own password and two-step, manage their own sessions).
 ANY_ROLE = ("/api/logout", "/api/login", "/api/me", "/api/panel/password", "/api/panel/2fa/",
             "/api/security/", "/api/mobile/")

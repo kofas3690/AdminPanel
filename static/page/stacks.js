@@ -139,7 +139,7 @@
   let data = null;
   function card(s) {
     const row = el("div", undefined, "crow");
-    const ic = el("div", undefined, "cicon"); ic.append(icon("stack"));
+    const ic = DK.logoBox(s.icon, "stack");
     const mid = el("div"), nm = el("div", undefined, "cname");
     nm.append(el("b", s.name), state(s));
     const meta = el("div", undefined, "meta");

@@ -36,9 +36,15 @@ def run(*args, timeout=130):
 @router.get("")
 def listing(user: str = Depends(current_user)):
     try:
-        return json.loads(run("list", timeout=90).stdout)
+        d = json.loads(run("list", timeout=90).stdout)
     except ValueError:
         raise HTTPException(500, "The images helper returned something unexpected")
+    try:
+        import containericons                       # 6.76.0: each image's logo, when one is known
+        containericons.add_icons(d.get("images", []), key="repository")
+    except Exception:                                # a logo must never break the list
+        pass
+    return d
 
 
 @router.post("/remove")

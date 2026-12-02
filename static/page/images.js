@@ -76,7 +76,7 @@ async function detail(im, box) {
 
 function card(im) {
   const row = el("div", undefined, "crow" + (openId === im.id ? " sel" : ""));
-  const ic = el("div", undefined, "cicon"); ic.append(icon("box"));
+  const ic = DK.logoBox(im.icon, "box");
   const mid = el("div"), nm = el("div", undefined, "cname");
   nm.append(el("b", label(im)), im.used ? tag("In use", "up") : im.dangling ? tag("Dangling", "amber") : tag("Unused", "grey"));
   mid.append(nm);

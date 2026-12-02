@@ -84,7 +84,8 @@ def cmd_list():
                     "state": cut(c.get("State", ""), 30), "status": status,
                     "ports": cut(c.get("Ports", ""), 300), "created": cut(c.get("CreatedAt", ""), 60),
                     "project": cut(labels.get("com.docker.compose.project", ""), 100), "networks": cut(c.get("Networks", ""), 200),
-                    "health": health, "by": cut(labels.get("adminpanel.created-by", ""), 64)})
+                    "health": health, "by": cut(labels.get("adminpanel.created-by", ""), 64),
+                    "icon_label": cut(labels.get("adminpanel.icon", ""), 80)})          # 6.76.0: a logo chosen by hand
     print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "containers": out}))
 
 

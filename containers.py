@@ -37,9 +37,16 @@ def run(*args, timeout=100):
 @router.get("")
 def listing(user: str = Depends(current_user)):
     try:
-        return json.loads(run("list", timeout=60).stdout)
+        d = json.loads(run("list", timeout=60).stdout)
     except ValueError:
         raise HTTPException(500, "The Docker helper returned something unexpected")
+    try:
+        import containericons                       # 6.76.0: each container's logo, when one is known
+        containericons.add_icons(d.get("containers", []))
+        d["logos_pending"] = containericons.pending()
+    except Exception:                                # a logo must never break the list
+        pass
+    return d
 
 
 @router.post("/action")

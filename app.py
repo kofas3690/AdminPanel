@@ -87,6 +87,7 @@ from hosts import router as hosts_router
 from compose import router as compose_router
 from databases import router as databases_router
 from images import router as images_router
+from containericons import router as containericons_router
 from volumes import router as volumes_router
 from dnetworks import router as dnetworks_router
 from schedule import router as schedule_router
@@ -171,6 +172,7 @@ app.include_router(hosts_router)
 app.include_router(compose_router)
 app.include_router(databases_router)
 app.include_router(images_router)
+app.include_router(containericons_router)
 app.include_router(volumes_router)
 app.include_router(dnetworks_router)
 app.include_router(schedule_router)

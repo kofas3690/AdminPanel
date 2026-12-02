@@ -153,7 +153,7 @@ function stateTag(c) {
 }
 function containerCard(c) {
   const row = el("div", undefined, "crow" + (openId === c.id ? " sel" : ""));
-  const ic = el("div", undefined, "cicon"); ic.append(icon("box"));
+  const ic = DK.logoBox(c.icon, "box");
   const mid = el("div"), nm = el("div", undefined, "cname");
   const nb = el("button", c.name, "namebtn"); nb.type = "button"; nb.title = "Details, console and log"; nb.onclick = () => openDetail(c.id);
   nm.append(nb, stateTag(c));
@@ -213,6 +213,7 @@ async function load() {
   $("err").textContent = "";
   data = await r.json();
   draw();
+  if (data.logos_pending && !load.retried) { load.retried = true; setTimeout(load, 4000); }    // 6.76.0: the logos list is on its way
 }
 
 /* ---- live use: one sample every 5 seconds while the page is visible and something runs */
@@ -513,6 +514,14 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
   $("adminbar").hidden = !isAdmin || !data || !data.running;
   loadDash(); loadStats();
   if (isAdmin) resumeJobs();
+  if (isAdmin) {                                    // 6.76.0: app logos on or off (for everyone; administrators choose)
+    try { const r = await api("/api/containers/logos"); if (r.ok) $("logoson").checked = (await r.json()).enabled; } catch (e) {}
+    $("logoson").onchange = async () => {
+      const r = await api("/api/containers/logos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: $("logoson").checked }) });
+      if (!r.ok) { $("err").textContent = await errText(r); return; }
+      setTimeout(load, $("logoson").checked ? 2500 : 0);    // the list of logos is fetched in the background the first time
+    };
+  }
   // 6.75.0: "Start a new container" on the Images page opens the form with that image
   const want = new URLSearchParams(location.search).get("image");
   if (isAdmin && want && /^[a-zA-Z0-9][a-zA-Z0-9._/:@+-]{0,254}$/.test(want) && data && data.running) {
