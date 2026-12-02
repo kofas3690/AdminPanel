@@ -1,0 +1,140 @@
+"""Docker containers on the phone (6.79.0): /api/mobile/v1/containers (contract section 35).
+
+Anyone who may view sees the containers (with their app logos and, when asked, live CPU and memory), one container's
+details and its log. Starting, stopping and restarting (capability `container_actions`: operators and administrators
+on a full phone, the same as the Containers page) need an Idempotency-Key and go in the audit log with the phone.
+Nothing else that Docker can do is offered on the phone: no new containers, no removal, no console, no recreate, and
+no values of environment variables (names only), since a value can be a password whose name does not give it away."""
+import json
+from typing import Literal
+from fastapi import Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+from auth import current_user
+from audit import audit
+from mobileapi import router, reply, require, idempotent
+import containers
+
+ID = r"^[0-9a-f]{64}$"
+TAILS = ("100", "300", "1000")
+MAX_LINES = 1000
+
+
+def _docker(*args, timeout=60):
+    """The helper's JSON answer; Docker missing or stopped is an answer, not an error."""
+    try:
+        return json.loads(containers.run(*args, timeout=timeout).stdout)
+    except ValueError:
+        raise HTTPException(502, "The Docker helper returned something unexpected")
+
+
+def _row(c, s):
+    out = {"id": c["id"], "name": c.get("name", ""), "image": c.get("image", ""), "state": c.get("state", ""), "status": c.get("status", ""),
+           "health": c.get("health", ""), "project": c.get("project", ""), "ports": c.get("ports", ""), "icon": c.get("icon")}
+    if s is not None:
+        st = s.get(c["id"]) or {}
+        out.update(cpu=st.get("cpu"), mem=st.get("mem", ""), mem_pct=st.get("mem_pct"), pids=st.get("pids"))
+    return out
+
+
+@router.get("/containers")
+def list_containers(request: Request, user: str = Depends(current_user), stats: int = Query(0, ge=0, le=1)):
+    require(request, user, "view")
+    d = containers.listing(user)                     # with the logos (containericons, 6.76.0)
+    if not d.get("installed") or not d.get("running"):
+        return reply(request, {"installed": bool(d.get("installed")), "running": False, "error": str(d.get("error", ""))[:300],
+                               "containers": [], "counts": {"running": 0, "stopped": 0, "unhealthy": 0}})
+    s = None
+    if stats and any(c.get("state") == "running" for c in d.get("containers", [])):
+        try:
+            s = _docker("stats", timeout=60).get("stats", {})
+        except HTTPException:
+            s = {}
+    rows = [_row(c, s if stats else None) for c in d.get("containers", [])]
+    rows.sort(key=lambda x: (x["state"] != "running", x["name"].lower()))
+    counts = {"running": sum(1 for x in rows if x["state"] == "running"), "stopped": sum(1 for x in rows if x["state"] != "running"),
+              "unhealthy": sum(1 for x in rows if x["health"] == "unhealthy")}
+    return reply(request, {"installed": True, "running": True, "error": "", "version": str(d.get("version", ""))[:40], "containers": rows, "counts": counts})
+
+
+def _valid(cid):
+    import re
+    if not re.fullmatch(ID, cid or ""):
+        raise HTTPException(400, "Not a container id")
+
+
+@router.get("/containers/{cid}")
+def one(cid: str, request: Request, user: str = Depends(current_user)):
+    require(request, user, "view")
+    _valid(cid)
+    c = _docker("inspect", cid, timeout=40)
+    try:
+        import containericons
+        icon = containericons.pick(c.get("image", ""), dict(c.get("labels") or []).get("adminpanel.icon", ""))
+    except Exception:
+        icon = None
+    keep = ("id", "name", "image", "created", "command", "state", "restarts", "restart_policy", "user", "network_mode", "memory_limit", "cpus",
+            "compose_project", "ports", "networks", "privileged", "size_rw")
+    out = {k: c.get(k) for k in keep}
+    out["mounts"] = [{k: m.get(k) for k in ("type", "name", "source", "destination", "rw")} for m in c.get("mounts", [])]
+    out["env_names"] = [e[0] for e in c.get("env", [])]           # names only, never values, on the phone
+    out["labels"] = len(c.get("labels", []))
+    out["icon"] = icon
+    return reply(request, out)
+
+
+@router.get("/containers/{cid}/logs")
+def logs(cid: str, request: Request, user: str = Depends(current_user), tail: str = Query("300"), since: int = Query(0, ge=0, lt=10 ** 11)):
+    require(request, user, "view")
+    _valid(cid)
+    if tail not in TAILS:
+        raise HTTPException(400, "tail is 100, 300 or 1000")
+    import time
+    now = int(time.time())
+    text = containers.run("logs", cid, tail, *([str(since)] if since else []), timeout=70).stdout
+    lines = text.splitlines()
+    return reply(request, {"lines": lines[-MAX_LINES:], "truncated": len(lines) > MAX_LINES, "now": now})
+
+
+LOGO_MAX = 200 * 1024
+
+
+@router.get("/containers/logo/{name}")
+def logo(name: str, request: Request, user: str = Depends(current_user)):
+    """An app logo inside the normal envelope, as base64 (like the distribution logo, section 19), so the phone gets it over the
+    same pinned connection as everything else: {name, logo: {type: "image/png", data} or null}. Only PNG, at most 200 KB."""
+    require(request, user, "view")
+    import base64, containericons
+    data = None
+    if containericons.NAME_RE.match(name or ""):
+        try:
+            data = containericons._get_png(name)
+        except Exception:
+            data = None
+    ok = data is not None and data.startswith(containericons.PNG) and len(data) <= LOGO_MAX
+    return reply(request, {"name": name[:80], "logo": {"type": "image/png", "data": base64.b64encode(data).decode()} if ok else None})
+
+
+class Action(BaseModel):
+    action: Literal["start", "stop", "restart"]
+
+
+@router.post("/containers/{cid}/action")
+def action(cid: str, body: Action, request: Request, user: str = Depends(current_user)):
+    require(request, user, "container_actions")
+    _valid(cid)
+    ph = getattr(request.state, "phone", None) or {}
+    names = {c["id"]: c.get("name", "") for c in containers.listing(user).get("containers", [])}
+    if cid not in names:
+        raise HTTPException(404, "Docker has no such container")
+
+    def make():
+        try:
+            containers.run(body.action, cid, timeout=100)
+        except HTTPException as e:
+            audit(user, request.client.host, "container_" + body.action, target=names[cid][:100], ok=False, phone=ph.get("id", ""), error=str(e.detail)[:200])
+            raise
+        audit(user, request.client.host, "container_" + body.action, target=names[cid][:100], ok=True, phone=ph.get("id", ""))
+        d = containers.listing(user)
+        now = next((c for c in d.get("containers", []) if c["id"] == cid), None)
+        return 200, {"action": body.action, "container": _row(now, None) if now else None}
+    return idempotent(request, user, "container_action:" + cid, body.model_dump(), make)

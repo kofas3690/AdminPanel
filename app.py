@@ -19,6 +19,7 @@ import mobiletemp                     # temporary read-only access (v1 router; m
 import mobileapprovals                 # two-person approval (v1 router; must come before include_router)
 import mobilemaint                      # maintenance windows (v1 router; must come before include_router)
 import mobileunits                      # service dependents (v1 router)
+import mobilecontainers                 # 6.79.0: Docker containers on the phone (v1 router)
 import mobilerestore                   # phone restore routes (6.31.0)
 import mobilebackups                    # backup management routes on the v1 router (must come before include_router)
 import mobilefreespace                   # free-space overview for the phone (v1 router; must come before include_router)

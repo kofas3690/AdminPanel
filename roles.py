@@ -30,7 +30,7 @@ ANY_ROLE = ("/api/logout", "/api/login", "/api/me", "/api/panel/password", "/api
 # A phone token is narrower than the person's own sign-in: never these, whatever the person's role...
 PHONE_DENY = ADMIN_ONLY + ("/api/panel", "/api/security", "/api/mobile/pair/start")
 # ...and besides reading, only these actions.
-PHONE_POST = ("/api/units/action", "/api/backup/start", "/api/updates/run/", "/api/schedule/set", "/api/schedule/cancel", "/api/mobile/")
+PHONE_POST = ("/api/units/action", "/api/containers/action", "/api/backup/start", "/api/updates/run/", "/api/schedule/set", "/api/schedule/cancel", "/api/mobile/")
 # POSTs that only read, so viewers may use them.
 VIEWER_POST = ("/api/backup/contents", "/api/nettools", "/api/weblogs/tail")
 

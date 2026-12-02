@@ -436,3 +436,21 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `action` `resync` restarts network time (with chrony it waits up to 20 seconds for a usable time server, then corrects the clock at once). `from-rtc` sets the clock from the hardware clock; it is refused (400, with the reason) while network time has synchronized the clock, or when the hardware clock's date is not between 2024 and 2100. A phone should ask before `from-rtc`.
 - `available` is false where there is no `timedatectl` (a container); then nothing else means anything.
 - The alerts `clock_wrong`, `clock_ntp_off` and `clock_unsynced` (section 7) open the `clock` screen since 6.66.0.
+
+## 35. Docker containers (since 6.79.0, `features.containers`)
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /containers?stats=0\|1` | anyone who may view | `{installed, running, error, version, containers, counts}` |
+| `GET /containers/{id}` | anyone who may view | one container's details (below) |
+| `GET /containers/{id}/logs?tail=100\|300\|1000&since=` | anyone who may view | `{lines, truncated, now}` |
+| `GET /containers/logo/{icon}` | anyone who may view | `{name, logo}`: `logo` is `{type: "image/png", data}` (base64) or null |
+| `POST /containers/{id}/action` `{action}` | `container_actions` (operators and administrators on a full phone); Idempotency-Key | `{action, container}`: `container` is its row after the action, or null |
+
+- `containers`: rows `{id, name, image, state, status, health, project, ports, icon}`, running ones first, then by name. With `stats=1` each row also has `cpu` (percent of one core, or null), `mem` (Docker's text such as `640MiB / 2GiB`), `mem_pct` and `pids`; that takes Docker about two seconds, so ask for it only on the screen that shows it. `counts`: `{running, stopped, unhealthy}`.
+- `installed` false: Docker is not installed. `running` false: its service is not running (`error` says why). Neither is an error.
+- `state` is Docker's: `running`, `exited`, `created`, `paused`, `restarting` or `dead`. `health`: `healthy`, `unhealthy`, `starting` or empty (no health check). `project`: the Compose project, or empty.
+- `icon`: the name of the app's logo, or null. Fetch it with `GET /containers/logo/{icon}`: the PNG as base64 inside the envelope, like the distribution logo (section 19), so it comes over the same pinned connection. `logo` is null when there is none to send (no internet, switched off on the Containers page, not a PNG, or over 200 KB): then show a plain icon. A logo does not change, so the phone may keep it.
+- The details: `{id, name, image, icon, created, command, state, restarts, restart_policy, user, network_mode, memory_limit, cpus, compose_project, ports, networks, mounts, env_names, labels, privileged, size_rw}`. `state` is `{status, started, finished, exit_code, error, oom_killed, pid, health, failing_streak, health_log}`. `ports`: `{container, host_ip, host_port}`. `networks`: `{name, ip, gateway, ipv6, mac, aliases}`. `mounts`: `{type, name, source, destination, rw}`. `env_names` are the names of its variables only: values are never sent to a phone. `labels` is how many it has.
+- `logs`: the last `tail` lines, each starting with Docker's time (`2026-12-02T10:00:00.123456789Z text`). To follow a log, ask again every few seconds with `since` = the `now` of the previous answer minus 1, and drop lines whose time is not later than the last line you have.
+- `action`: `start`, `stop` or `restart`, as the Containers page's buttons, recorded in the audit log with the phone. A phone should ask before `stop` and `restart`. Creating, removing, recreating and the console are not offered on the phone.

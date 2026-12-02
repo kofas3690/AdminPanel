@@ -119,9 +119,10 @@ PROBES = {
     "backup_run": ("POST", "/api/backup/start"),
     "reboot_now": ("POST", "/api/power/reboot"),
     "audit_view": ("GET", "/api/auditlog"),
+    "container_actions": ("POST", "/api/containers/action"),          # 6.79.0: start, stop, restart a Docker container
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "restore": True, "backup_check": True, "backup_delete": True, "vpn": True, "packages": True, "panel_update": True, "snippets": True, "disk_health": True, "apt_busy": True, "release_notes": True, "panel_update_run": True, "fleet_schedule": True, "clock": True, "instant_alerts": True, "server_status": False}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "restore": True, "backup_check": True, "backup_delete": True, "vpn": True, "packages": True, "panel_update": True, "snippets": True, "disk_health": True, "apt_busy": True, "release_notes": True, "panel_update_run": True, "fleet_schedule": True, "clock": True, "instant_alerts": True, "server_status": False, "containers": True}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 
