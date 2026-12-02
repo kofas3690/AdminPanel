@@ -115,9 +115,9 @@ check([x["event"] for x in rows][:2] == ["container_console_open", "container_co
 check(containers.consoles == {}, f"no console left counted: {containers.consoles}")
 import roles
 check(roles.decide("operator", "WS", "/api/containers/console") and roles.decide("viewer", "WS", "/api/containers/console"), "admin only in the role table")
-js = open("static/page/containers.js").read()
+js = open("static/page/container.js").read()          # 6.77.0: the console moved to the container's own page
 check("/api/containers/console" in js and "innerHTML" not in js and "closeConsole" in js, "the page")
-html = open("static/containers.html").read()
+html = open("static/container.html").read()
 check("/vendor/xterm.js" in html and "/vendor/addon-fit.js" in html and "/vendor/xterm.css" in html, "the page loads xterm")
 print("\n".join(fails) if fails else "container console ok")
 sys.exit(1 if fails else 0)

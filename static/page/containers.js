@@ -1,4 +1,4 @@
-/* Containers (6.69.0): a dashboard, the list with live CPU and memory, and one container's details. Text only: every
+/* Containers (6.69.0): a dashboard, and the list with live CPU and memory (one container's details: container.js, 6.77.0). Text only: every
    value from Docker is put on the page with textContent, never as HTML. */
 const $ = (id) => document.getElementById(id);
 let data = null, stats = {}, openId = null, statsTimer = null, isAdmin = false;
@@ -155,7 +155,7 @@ function containerCard(c) {
   const row = el("div", undefined, "crow" + (openId === c.id ? " sel" : ""));
   const ic = DK.logoBox(c.icon, "box");
   const mid = el("div"), nm = el("div", undefined, "cname");
-  const nb = el("button", c.name, "namebtn"); nb.type = "button"; nb.title = "Details, console and log"; nb.onclick = () => openDetail(c.id);
+  const nb = el("button", c.name, "namebtn"); nb.type = "button"; nb.title = "Details, log, live use and console"; nb.onclick = () => openDetail(c.id);
   nm.append(nb, stateTag(c));
   const m1 = el("div", undefined, "meta"), m2 = el("div", undefined, "meta");
   const t1 = el("span"); t1.append(icon("clock"), document.createTextNode(" " + c.status)); t1.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px";
@@ -191,7 +191,6 @@ async function act(c, action, btn) {
   const r = await api("/api/containers/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, action }) });
   if (!r.ok) $("err").textContent = c.name + ": " + await errText(r);
   await load();
-  if (openId === c.id) openDetail(c.id);
 }
 function draw() {
   const d = data, box = $("rows"); box.replaceChildren();
@@ -227,121 +226,8 @@ async function loadStats() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !statsTimer) loadStats(); });
 
-/* ---- one container */
-function kv(rows) {
-  const dl = el("dl", undefined, "kv");
-  for (const [k, v] of rows) { if (v === "" || v === null || v === undefined) continue; dl.append(el("dt", k)); const dd = el("dd"); if (v instanceof Node) dd.append(v); else dd.textContent = v; dl.append(dd); }
-  return dl;
-}
-function table(head, rows) {
-  const w = el("div", undefined, "tbl-wrap"), t = el("table"), th = el("tr"), tb = el("tbody");
-  for (const h of head) th.append(el("th", h));
-  const thead = el("thead"); thead.append(th); t.append(thead, tb);
-  for (const r of rows) { const tr = el("tr"); for (const v of r) tr.append(v instanceof Node ? (() => { const td = el("td"); td.append(v); return td; })() : el("td", v)); tb.append(tr); }
-  w.append(t); return w;
-}
-/* ---- 6.71.0: a console inside the container (administrators) */
-let con = null;                 // { ws, term, fit, id }
-function closeConsole() {
-  if (!con) return;
-  try { if (con.ws) con.ws.close(); } catch (e) {}
-  try { con.term.dispose(); } catch (e) {}
-  con = null;
-}
-function consoleParts(c) {
-  const h = el("h3", "Console"), bar = el("div", undefined, "consolebar"), sel = el("select"), go = el("button", "Open a console"), stop = el("button", "Close the console");
-  for (const [v, t] of [["auto", "bash, or sh if it has no bash"], ["sh", "sh"], ["bash", "bash"], ["ash", "ash (Alpine)"]]) sel.append(new Option(t, v));
-  stop.disabled = true;
-  const box = el("div"); box.id = "consolebox"; box.hidden = true;
-  const note = el("p", "A shell inside the container, as docker exec -it would open. It closes after 15 minutes without typing. " +
-    "Containers that run privileged or have system folders of this machine mounted have no console here: use the Terminal.", "muted");
-  go.onclick = () => {
-    closeConsole();
-    box.hidden = false; box.replaceChildren();
-    const term = new Terminal({ cursorBlink: true, fontSize: 13, scrollback: 3000, theme: { background: "#000000" } });
-    const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box); fit.fit();
-    const enc = new TextEncoder();
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${location.host}/api/containers/console?id=${encodeURIComponent(c.id)}&shell=${sel.value}&cols=${term.cols}&rows=${term.rows}`);
-    ws.binaryType = "arraybuffer";
-    let opened = false;
-    con = { ws, term, fit, id: c.id };
-    ws.onopen = () => { opened = true; go.disabled = true; stop.disabled = false; term.focus(); };
-    ws.onmessage = (e) => { if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data)); };
-    ws.onclose = () => {
-      go.disabled = false; stop.disabled = true;
-      term.write(opened ? "\r\n[console closed]\r\n" : "\r\n[could not open: not signed in as an administrator, or too many consoles open]\r\n");
-    };
-    term.onData((d) => { if (ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d)); });
-    term.onResize(({ cols, rows }) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows })); });
-  };
-  stop.onclick = () => { if (con && con.ws) con.ws.close(); };
-  bar.append(el("span", "Shell:", "muted"), sel, go, stop);
-  return [h, note, bar, box];
-}
-window.addEventListener("resize", () => { if (con) try { con.fit.fit(); } catch (e) {} });
-
-async function openDetail(id) {
-  closeConsole();                 // the panel below is drawn again, so any open console goes with it
-  openId = id;
-  if (data && data.running) draw();             // marks its card
-  const box = $("detail"); box.hidden = false;
-  box.replaceChildren(el("p", "Loading…", "muted"));
-  const r = await api("/api/containers/inspect?id=" + encodeURIComponent(id));
-  if (openId !== id) return;
-  if (!r.ok) { box.replaceChildren(el("p", await errText(r), "crit")); return; }
-  const c = await r.json(), s = c.state || {};
-  const h = el("h2", c.name), close = el("button", "Close");
-  close.onclick = () => { closeConsole(); openId = null; box.hidden = true; if (data && data.running) draw(); };
-  h.append(el("span", s.status, "pill " + (s.status === "running" ? "on" : s.status === "exited" || s.status === "dead" ? "bad" : "off")));
-  if (s.health) h.append(el("span", "health: " + s.health, "pill " + (s.health === "healthy" ? "on" : s.health === "unhealthy" ? "bad" : "off")));
-  h.append(close);
-  const parts = [h];
-  const exit = s.status !== "running" && s.exit_code !== null ? String(s.exit_code) + (s.exit_code === 0 ? " (ended normally)" : s.oom_killed ? " (killed: out of memory)" : s.exit_code === 137 ? " (killed)" : s.exit_code === 143 ? " (stopped)" : " (an error)") : "";
-  parts.push(kv([
-    ["Image", c.image], ["Started", s.status === "running" ? when(s.started) : ""], ["Ended", s.status !== "running" ? when(s.finished) : ""],
-    ["Exit code", exit], ["Error", s.error], ["Restarts", c.restarts ? String(c.restarts) : ""],
-    ["Restart policy", c.restart_policy && c.restart_policy !== "no" ? c.restart_policy + (c.restart_max ? ` (at most ${c.restart_max})` : "") : "never restarted by Docker"],
-    ["Compose project", c.compose_project], ["Command", c.command && c.command.length ? (() => { const x = el("code", c.command.join(" "), "c"); return x; })() : ""],
-    ["Runs as", c.user || "root (the image's default)"], ["Folder", c.workdir], ["Host name", c.hostname], ["Network mode", c.network_mode],
-    ["Limits", [c.cpus ? c.cpus + " CPUs" : "", c.memory_limit ? bytes(c.memory_limit) + " memory" : ""].filter(Boolean).join(", ") || "none"],
-    ["Disk", c.size_rw !== null ? bytes(c.size_rw || 0) + " written by the container" + (c.size_root ? ", " + bytes(c.size_root) + " with its image" : "") : ""],
-    ["Log driver", c.log_driver], ["Created", when(c.created)], ["Id", (() => { const x = el("code", c.id, "c"); return x; })()],
-  ]));
-  if (c.privileged) parts.push(el("p", "This container runs privileged: it has almost the same power over this machine as root.", "warn"));
-  else if (c.cap_add && c.cap_add.length) parts.push(el("p", "Extra powers (capabilities): " + c.cap_add.join(", "), "muted"));
-  if (s.health_log && s.health_log.length && s.health !== "healthy") parts.push(el("p", "Last health check: " + s.health_log[s.health_log.length - 1], "muted"));
-
-  parts.push(el("h3", "Ports"));
-  parts.push(c.ports.length ? table(["In the container", "On this machine"], c.ports.map((p) => [p.container, p.host_port ? (p.host_ip && p.host_ip !== "0.0.0.0" && p.host_ip !== "::" ? p.host_ip + ":" : "all addresses, port ") + p.host_port : "not published"])) : el("p", "None.", "muted"));
-  parts.push(el("h3", "Networks"));
-  parts.push(c.networks.length ? table(["Network", "Address", "Gateway", "Names"], c.networks.map((n) => [n.name, [n.ip, n.ipv6].filter(Boolean).join(", "), n.gateway, n.aliases.join(", ")])) : el("p", "None.", "muted"));
-  parts.push(el("h3", "Storage"));
-  parts.push(c.mounts.length ? table(["In the container", "From", "Kind", "Access"], c.mounts.map((m) => [m.destination, m.type === "volume" ? "volume " + m.name : m.source, m.type, m.rw ? "read and write" : "read only"])) : el("p", "Nothing mounted: its files are lost when it is removed.", "muted"));
-  parts.push(el("h3", "Environment"));
-  if (!c.env.length) parts.push(el("p", "None.", "muted"));
-  else {
-    parts.push(table(["Name", "Value"], c.env.map(([k, v, hid]) => [k, c.env_values ? (hid ? (v === "(hidden)" ? "hidden: the name looks like a secret" : v) : v) : ""])));
-    parts.push(el("p", c.env_values ? "Values whose name looks like a secret (password, token, key...) and passwords inside addresses are never sent to this page." : "Only administrators see the values.", "muted"));
-  }
-  if (c.labels.length) {
-    const det = el("details"); det.append(el("summary", `Labels (${c.labels.length})`), table(["Label", "Value"], c.labels)); parts.push(det);
-  }
-  if (isAdmin && s.status === "running") parts.push(...consoleParts(c));
-  parts.push(el("h3", "Log"));
-  const lr = el("button", "Refresh log"), lb = el("pre", "Loading…"); lb.id = "logbox";
-  const loadLog = async () => {
-    lb.textContent = "Loading…";
-    const x = await api("/api/containers/logs?id=" + encodeURIComponent(id));
-    lb.textContent = x.ok ? ((await x.json()).log || "(the log is empty)") : await errText(x);
-    lb.scrollTop = lb.scrollHeight;
-  };
-  lr.onclick = loadLog;
-  parts.push(el("p", "The last 300 lines.", "muted"), lr, lb);
-  box.replaceChildren(...parts);
-  loadLog();
-  box.scrollIntoView({ behavior: "smooth", block: "start" });
-}
+/* ---- one container: 6.77.0 has its own page (overview, log, live use, console, settings, recreate) */
+function openDetail(id) { location.href = "/container.html?id=" + encodeURIComponent(id); }
 
 /* ---- 6.70.0: new container, download an image, remove (administrators) */
 async function removeOne(c, btn) {
@@ -351,7 +237,6 @@ async function removeOne(c, btn) {
   const r = await api("/api/containers/remove", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, name: typed.trim() }) });
   btn.disabled = false;
   if (!r.ok) { $("err").textContent = c.name + ": " + await errText(r); return; }
-  if (openId === c.id) { openId = null; $("detail").hidden = true; }
   await load(); loadDash();
 }
 
@@ -456,7 +341,8 @@ async function resumeJobs() {
   const js = (await r.json()).jobs || [];
   const j = js.find((x) => x.status === "running") || js[0];
   if (!j) return;
-  follow(j.id, j.title, async (x) => { await load(); loadDash(); if (x.status === "done" && x.result && x.result.id) openDetail(x.result.id); });
+  const wasRunning = j.status === "running";       // 6.77.0: a job that already ended only shows its result here; it does not open a page
+  follow(j.id, j.title, async (x) => { await load(); loadDash(); if (wasRunning && x.kind === "run" && x.status === "done" && x.result && x.result.id) openDetail(x.result.id); });
 }
 async function startNew() {
   $("nerr").textContent = "";

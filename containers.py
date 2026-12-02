@@ -100,15 +100,26 @@ def inspect(id: str, user: str = Depends(current_user)):
         d["env_values"] = False
     else:
         d["env_values"] = True
+    try:
+        import containericons                       # 6.77.0: the details page shows the app's logo too
+        d["icon"] = containericons.pick(d.get("image", ""), dict(d.get("labels") or []).get("adminpanel.icon", ""))
+    except Exception:                                # a logo must never break the page
+        d["icon"] = None
     return d
 
 
 @router.get("/logs")
-def logs(id: str, user: str = Depends(current_user)):
+def logs(id: str, tail: str = "300", since: int = 0, user: str = Depends(current_user)):
+    """6.77.0: tail is 100, 300, 1000, 5000 or all; since (seconds since 1970) gives only what came after it, which is
+    how the details page follows a log. "now" is the time to ask from next."""
     import re
     if not re.fullmatch(ID[1:-1], id):
         raise HTTPException(400, "Invalid container id")
-    return {"log": run("logs", id, timeout=40).stdout}
+    if tail not in ("100", "300", "1000", "5000", "all") or not 0 <= since < 10 ** 11:
+        raise HTTPException(400, "Invalid lines or time")
+    now = int(time.time())
+    args = ["logs", id, tail] + ([str(since)] if since else [])
+    return {"log": run(*args, timeout=70).stdout, "now": now}
 
 
 # ---- 6.70.0: pull an image, run a new container, remove one (administrators only; see roles.ADMIN_WRITE)
@@ -254,6 +265,46 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
             spec.pop(k)
     j = _new_job("run", "Start " + (body.name or body.image), user)
     threading.Thread(target=_run_worker, args=(j, spec, request.client.host), daemon=True).start()
+    return {"job": j["id"]}
+
+
+def _recreate_worker(j, cid, name, ip):
+    new_id, unchanged = "", False
+    try:
+        p = subprocess.Popen([SUDO, "-n", HELPER, "recreate", cid, j["by"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             errors="replace", env=ENV, stdin=subprocess.DEVNULL)
+        for line in p.stdout:
+            line = line.rstrip("\n")
+            if line.startswith("RESULT "):
+                try:
+                    res = json.loads(line[7:])
+                    new_id, unchanged = str(res.get("id", "")), res.get("unchanged") is True
+                except ValueError:
+                    pass
+                continue
+            _feed(j, line)
+        ok = p.wait(timeout=60) == 0
+    except Exception as e:
+        ok = False
+        _feed(j, str(e)[:300])
+    err = "" if ok else (j["lines"][-1] if j["lines"] else "Recreating failed")
+    _finish(j, ok, err, {"id": new_id, "unchanged": unchanged} if ok else None)
+    audit(j["by"], ip, "container_recreate", target=name[:100], ok=ok, **({"unchanged": True} if unchanged else {}), **({} if ok else {"error": err[-200:]}))
+
+
+class Recreate(BaseModel):
+    id: str = Field(pattern=ID)
+
+
+@router.post("/recreate")
+def recreate(body: Recreate, request: Request, user: str = Depends(current_user)):
+    """6.77.0: pull the newest version of the container's image and recreate it with the same settings, as a job.
+    Administrators only (roles.ADMIN_WRITE). The helper refuses a container whose settings it cannot carry over."""
+    name = next((c["name"] for c in listing(user).get("containers", []) if c["id"] == body.id), "")
+    if not name:
+        raise HTTPException(404, "Docker has no such container")
+    j = _new_job("recreate", "Recreate " + name, user)
+    threading.Thread(target=_recreate_worker, args=(j, body.id, name, request.client.host), daemon=True).start()
     return {"job": j["id"]}
 
 

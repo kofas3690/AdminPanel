@@ -1,0 +1,349 @@
+/* One container (6.77.0), in the style of Portainer's container page: a header with its logo, state and actions, and
+   tabs for the overview, the log (followed live), live use with graphs, a console (administrators) and its settings.
+   Every value from Docker is put on the page with textContent, never as HTML. */
+const { el, api, errText } = DK;
+const $ = (id) => document.getElementById(id);
+const ID = new URLSearchParams(location.search).get("id") || "";
+let c = null, isAdmin = false, tab = "overview";
+const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+
+function bytes(n) {
+  if (typeof n !== "number" || !n) return "";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (n >= 10 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i];
+}
+function when(iso) {
+  if (!iso || iso.startsWith("0001-")) return "";
+  const t = Date.parse(iso); if (isNaN(t)) return iso;
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  const ago = s < 120 ? s + " s" : s < 7200 ? Math.round(s / 60) + " min" : s < 172800 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days";
+  return new Date(t).toLocaleString() + " (" + ago + " ago)";
+}
+function kv(rows) {
+  const dl = el("dl", undefined, "kv");
+  for (const [k, v] of rows) { if (v === "" || v === null || v === undefined) continue; dl.append(el("dt", k)); const dd = el("dd"); if (v instanceof Node) dd.append(v); else dd.textContent = v; dl.append(dd); }
+  return dl;
+}
+function table(head, rows) {
+  const w = el("div", undefined, "tbl-wrap"), t = el("table"), th = el("tr"), tb = el("tbody");
+  for (const h of head) th.append(el("th", h));
+  const thead = el("thead"); thead.append(th); t.append(thead, tb);
+  for (const r of rows) { const tr = el("tr"); for (const v of r) { const td = el("td"); if (v instanceof Node) td.append(v); else td.textContent = v; tr.append(td); } tb.append(tr); }
+  w.append(t); return w;
+}
+const code = (t) => el("code", t, "c");
+
+/* ---- the header */
+function stateTag(s) {
+  if (s.status === "running") return s.health === "unhealthy" ? DK.tag("Unhealthy", "amber") : DK.tag(s.health === "healthy" ? "Healthy" : "Running", "up");
+  if (s.status === "paused") return DK.tag("Paused", "grey");
+  if (s.status === "restarting") return DK.tag("Restarting", "amber");
+  return DK.tag(s.status === "created" ? "Created" : "Stopped", "down");
+}
+function button(text, fn, title) { const b = el("button", text); b.type = "button"; b.onclick = () => fn(b); if (title) b.title = title; return b; }
+function drawHead() {
+  const s = c.state || {}, run = s.status === "running";
+  $("head").hidden = false;
+  $("hicon").replaceChildren(DK.logoBox(c.icon, "box"));
+  $("hname").replaceChildren(el("span", c.name), stateTag(s));
+  document.title = c.name + " – Container";
+  $("hsub").textContent = [c.image, c.compose_project ? "Compose: " + c.compose_project : "", run ? "up since " + when(s.started) : s.finished && !s.finished.startsWith("0001-") ? "stopped " + when(s.finished) : ""].filter(Boolean).join(" · ");
+  const a = $("hacts"); a.replaceChildren();
+  a.append(run ? button("Stop", (b) => act("stop", b)) : button("Start", (b) => act("start", b)), button("Restart", (b) => act("restart", b)));
+  if (isAdmin) a.append(button("Recreate", recreate, "Download the newest version of its image and make the container again with the same settings"));
+  if (isAdmin && !run) a.append(button("Remove", remove));
+}
+async function act(action, b) {
+  if (action !== "start" && !confirm((action === "stop" ? "Stop" : "Restart") + " the container \"" + c.name + "\"?")) return;
+  b.disabled = true; $("err").textContent = "";
+  const r = await post("/api/containers/action", { id: c.id, action });
+  if (!r.ok) $("err").textContent = await errText(r);
+  await load();
+}
+async function remove(b) {
+  const typed = prompt(`Remove the container "${c.name}"? Its own files are lost; its named volumes are kept.\n\nType its name to confirm:`);
+  if (typed === null) return;
+  b.disabled = true;
+  const r = await post("/api/containers/remove", { id: c.id, name: typed.trim() });
+  if (!r.ok) { b.disabled = false; $("err").textContent = await errText(r); return; }
+  location.href = "/containers.html";
+}
+
+/* ---- recreate: a job, like a download */
+function dur(s) { return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"; }
+async function recreate(b) {
+  if (!confirm(`Recreate "${c.name}"?\n\nThe newest version of ${c.image} is downloaded. If there is one, the container is stopped and made again ` +
+               "from it with the same name, ports, folders, volumes, variables and limits, then the old one is removed (its volumes stay). " +
+               "If anything goes wrong, the old container is put back.\n\nIts own files outside volumes and folders are lost, as with any new container.")) return;
+  b.disabled = true; $("err").textContent = "";
+  const r = await post("/api/containers/recreate", { id: c.id });
+  if (!r.ok) { b.disabled = false; $("err").textContent = await errText(r); return; }
+  const jid = (await r.json()).job;
+  $("jobsec").hidden = false; $("jobtitle").textContent = "Recreate " + c.name; $("jobbox").textContent = "Starting…";
+  for (;;) {
+    const x = await api("/api/containers/jobs/" + jid);
+    if (!x.ok) { $("jobbox").textContent = await errText(x); return; }
+    const j = await x.json(), p = j.progress || {};
+    $("jobprog").textContent = j.status === "running" ? (p.parts && p.downloaded < p.parts ? `Downloading: ${p.downloaded} of ${p.parts} parts, ${dur(p.seconds || 0)}.` : "Working… " + dur(p.seconds || 0))
+                                                      : (j.status === "done" ? "Done" : "Failed") + " after " + dur(p.seconds || 0) + ".";
+    $("jobbox").textContent = j.lines.join("\n") || "Working…"; $("jobbox").scrollTop = $("jobbox").scrollHeight;
+    if (j.status !== "running") {
+      b.disabled = false;
+      if (j.status === "failed" && j.error && !j.lines.includes(j.error)) $("jobbox").textContent += "\n\n" + j.error;
+      $("jobtitle").textContent = "Recreate " + c.name + (j.status === "done" ? ": done" : ": failed");
+      if (j.status === "done" && j.result && j.result.id && j.result.id !== c.id) { history.replaceState(null, "", "?id=" + j.result.id + location.hash); location.reload(); }
+      return;
+    }
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+}
+
+/* ---- tabs */
+const TABS = [["overview", "Overview"], ["log", "Log"], ["stats", "Live use"], ["console", "Console"], ["settings", "Settings"]];
+function drawTabs() {
+  const nav = $("tabs"); nav.hidden = false; nav.replaceChildren();
+  for (const [k, label] of TABS) {
+    if (k === "console" && !isAdmin) continue;
+    const b = el("button", label); b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(tab === k));
+    if (tab === k) b.classList.add("on");
+    b.onclick = () => { show(k); history.replaceState(null, "", "#" + k); };
+    nav.append(b);
+  }
+}
+function show(k) {
+  if (k === "console" && !isAdmin) k = "overview";
+  if (!TABS.some(([x]) => x === k)) k = "overview";
+  tab = k; drawTabs();
+  for (const [x] of TABS) $("tab-" + x).hidden = x !== k;
+  if (k !== "console") closeConsole();
+  if (k === "overview") drawOverview();
+  if (k === "log") startLog();
+  if (k === "stats") startStats();
+  if (k === "console") drawConsole();
+  if (k === "settings") drawSettings();
+}
+
+/* ---- overview */
+function drawOverview() {
+  const s = c.state || {}, box = $("tab-overview");
+  const exit = s.status !== "running" && s.exit_code !== null ? String(s.exit_code) + (s.exit_code === 0 ? " (ended normally)" : s.oom_killed ? " (killed: out of memory)" : s.exit_code === 137 ? " (killed)" : s.exit_code === 143 ? " (stopped)" : " (an error)") : "";
+  const parts = [kv([
+    ["Image", c.image], ["Started", s.status === "running" ? when(s.started) : ""], ["Ended", s.status !== "running" ? when(s.finished) : ""],
+    ["Exit code", exit], ["Error", s.error], ["Restarts", c.restarts ? String(c.restarts) : ""],
+    ["Restart policy", c.restart_policy && c.restart_policy !== "no" ? c.restart_policy + (c.restart_max ? ` (at most ${c.restart_max})` : "") : "never restarted by Docker"],
+    ["Health", s.health ? s.health + (s.failing_streak ? `, ${s.failing_streak} checks failed in a row` : "") : ""],
+    ["Compose project", c.compose_project], ["Command", c.command && c.command.length ? code(c.command.join(" ")) : ""],
+    ["Runs as", c.user || "root (the image's default)"], ["Folder", c.workdir], ["Host name", c.hostname], ["Network mode", c.network_mode],
+    ["Ports", c.ports.filter((p) => p.host_port).map((p) => (p.host_ip && p.host_ip !== "0.0.0.0" && p.host_ip !== "::" ? p.host_ip + ":" : "") + p.host_port + " → " + p.container).filter((v, i, a) => a.indexOf(v) === i).join(", ") || "none published"],
+    ["Limits", [c.cpus ? c.cpus + " CPUs" : "", c.memory_limit ? bytes(c.memory_limit) + " memory" : ""].filter(Boolean).join(", ") || "none"],
+    ["Disk", c.size_rw !== null ? bytes(c.size_rw || 0) + " written by the container" + (c.size_root ? ", " + bytes(c.size_root) + " with its image" : "") : ""],
+    ["Log driver", c.log_driver], ["Created", when(c.created)], ["Id", code(c.id)],
+  ])];
+  if (c.privileged) parts.push(el("p", "This container runs privileged: it has almost the same power over this machine as root.", "warn"));
+  else if (c.cap_add && c.cap_add.length) parts.push(el("p", "Extra powers (capabilities): " + c.cap_add.join(", "), "muted"));
+  if (s.health_log && s.health_log.length && s.health !== "healthy") parts.push(el("p", "Last health check: " + s.health_log[s.health_log.length - 1], "muted"));
+  box.replaceChildren(...parts);
+}
+
+/* ---- log: the last lines, then what comes after, every 2 seconds while Follow is on */
+let logLines = [], logSince = 0, logTimer = null, logGen = 0;
+const MAX_LINES = 20000;
+const TS = /^(\d{4}-\d\d-\d\dT[\d:.]+Z) ?/;
+function drawLog(stick) {
+  const box = $("logbox"), q = $("lq").value.toLowerCase(), times = $("ltimes").checked;
+  const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  const shown = q ? logLines.filter((l) => l.toLowerCase().includes(q)) : logLines;
+  const frag = document.createDocumentFragment();
+  for (const l of shown.slice(-MAX_LINES)) {
+    const m = TS.exec(l), line = el("div");
+    if (m && times) line.append(el("span", new Date(m[1]).toLocaleString() + "  ", "t"));
+    const text = m ? l.slice(m[0].length) : l;
+    if (q) {                                       // mark the search text (as text, never HTML)
+      let i = 0, lo = text.toLowerCase();
+      for (let j = lo.indexOf(q); j >= 0; j = lo.indexOf(q, i)) { line.append(text.slice(i, j), el("mark", text.slice(j, j + q.length))); i = j + q.length; }
+      line.append(text.slice(i));
+    } else line.append(text);
+    frag.append(line);
+  }
+  box.replaceChildren(frag);
+  box.style.whiteSpace = $("lwrap").checked ? "pre-wrap" : "pre";
+  $("lnote").textContent = (q ? `${shown.length} of ${logLines.length} lines` : `${logLines.length} lines`) + ($("lfollow").checked ? ", following (new lines every 2 seconds)" : "") + ".";
+  if (stick || atEnd) box.scrollTop = box.scrollHeight;
+}
+async function fetchLog(first) {
+  const gen = logGen;
+  const tail = first ? $("ltail").value : "all";
+  const x = await api(`/api/containers/logs?id=${encodeURIComponent(ID)}&tail=${tail}` + (first ? "" : "&since=" + logSince));
+  if (gen !== logGen) return;
+  if (!x.ok) { $("lnote").textContent = await errText(x); return; }
+  const d = await x.json();
+  let lines = (d.log || "").split("\n"); if (lines.length && lines[lines.length - 1] === "") lines.pop();
+  if (!first) {                                   // --since is whole seconds: drop what we already have
+    const last = logLines.length ? (TS.exec(logLines[logLines.length - 1]) || [])[1] : null;
+    if (last) lines = lines.filter((l) => { const m = TS.exec(l); return !m || m[1] > last; });
+  }
+  logLines = first ? lines : logLines.concat(lines);
+  if (logLines.length > MAX_LINES) logLines = logLines.slice(-MAX_LINES);
+  logSince = Math.max(0, (d.now || 0) - 1);
+  if (first || lines.length) drawLog(first);
+}
+function scheduleLog() {
+  clearTimeout(logTimer); logTimer = null;
+  if (tab === "log" && $("lfollow").checked && !document.hidden) logTimer = setTimeout(async () => { await fetchLog(false); scheduleLog(); }, 2000);
+}
+async function startLog() {
+  logGen++; logLines = []; $("logbox").textContent = "Loading…";
+  await fetchLog(true); scheduleLog();
+}
+$("ltail").onchange = startLog;
+$("lfollow").onchange = () => { drawLog(false); if ($("lfollow").checked) fetchLog(false).then(scheduleLog); else scheduleLog(); };
+$("ltimes").onchange = $("lwrap").onchange = () => drawLog(false);
+$("lq").addEventListener("input", () => drawLog(false));
+$("ldown").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([logLines.join("\n") + "\n"], { type: "text/plain" }));
+  a.download = (c ? c.name : "container") + "-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".log";
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+
+/* ---- live use: a sample every 5 seconds, the last 120 kept, drawn as two small graphs */
+let samples = [], statsTimer = null;
+function chart(svg, values, max, color) {
+  const NS = "http://www.w3.org/2000/svg", W = 600, H = 160, n = 120;
+  svg.replaceChildren();
+  for (const f of [0.25, 0.5, 0.75]) {
+    const g = document.createElementNS(NS, "line");
+    g.setAttribute("x1", 0); g.setAttribute("x2", W); g.setAttribute("y1", H * f); g.setAttribute("y2", H * f);
+    g.setAttribute("stroke", "currentColor"); g.setAttribute("stroke-opacity", ".12"); g.setAttribute("vector-effect", "non-scaling-stroke");
+    svg.append(g);
+  }
+  const pts = values.map((v, i) => [(W * (n - values.length + i)) / (n - 1), v === null ? null : H - (Math.min(v, max) / max) * (H - 4) - 2]);
+  const d = pts.filter((p) => p[1] !== null).map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+  if (d) {
+    const area = document.createElementNS(NS, "path"), line = document.createElementNS(NS, "path");
+    const first = pts.find((p) => p[1] !== null), last = [...pts].reverse().find((p) => p[1] !== null);
+    area.setAttribute("d", d + ` L${last[0].toFixed(1)} ${H} L${first[0].toFixed(1)} ${H} Z`); area.setAttribute("fill", color); area.setAttribute("fill-opacity", ".12");
+    line.setAttribute("d", d); line.setAttribute("fill", "none"); line.setAttribute("stroke", color); line.setAttribute("stroke-width", "2");
+    line.setAttribute("vector-effect", "non-scaling-stroke"); line.setAttribute("stroke-linejoin", "round");
+    svg.append(area, line);
+  }
+  const scale = svg.parentElement.querySelector(".scale");          // the scale is text beside the graph, which is stretched to fit
+  if (scale) scale.textContent = "top of the graph: " + max + "%";
+}
+function drawStats() {
+  const s = samples.length ? samples[samples.length - 1] : null, run = (c.state || {}).status === "running";
+  $("stiles").replaceChildren(
+    DK.tile("CPU", run && s && s.cpu !== null ? s.cpu.toFixed(1) + "%" : "–"),
+    DK.tile("Memory", run && s ? (s.mem || "").split(" / ")[0] || "–" : "–", s ? s.mem : ""),
+    DK.tile("Memory %", run && s && s.mem_pct !== null ? s.mem_pct.toFixed(1) + "%" : "–"),
+    DK.tile("Network in / out", run && s ? s.net || "–" : "–", "since the container started"),
+    DK.tile("Disk read / write", run && s ? s.block || "–" : "–", "since the container started"),
+    DK.tile("Processes", run && s && s.pids !== null ? String(s.pids) : "–"));
+  const cpu = samples.map((x) => x.cpu), mem = samples.map((x) => x.mem_pct);
+  const cmax = Math.max(100, ...cpu.filter((v) => v !== null).map((v) => Math.ceil(v / 100) * 100));
+  const cs = getComputedStyle(document.documentElement);
+  chart($("cpuchart"), cpu, cmax, cs.getPropertyValue("--accent").trim() || "#4c9aff");
+  chart($("memchart"), mem, 100, cs.getPropertyValue("--ok").trim() || "#3fb950");
+  $("snote").textContent = run ? "A sample every 5 seconds while this tab is open; the last 10 minutes are kept on this page." : "The container is not running.";
+}
+async function statsTick() {
+  statsTimer = null;
+  if (tab !== "stats" || document.hidden) return;
+  if ((c.state || {}).status === "running") {
+    const x = await api("/api/containers/stats");
+    if (x.ok) {
+      const s = ((await x.json()).stats || {})[ID];
+      samples.push(s || { cpu: null, mem_pct: null });
+      if (samples.length > 120) samples.shift();
+    }
+  }
+  if (tab === "stats") { drawStats(); statsTimer = setTimeout(statsTick, 5000); }
+}
+function startStats() { drawStats(); if (!statsTimer) statsTick(); }
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (tab === "stats" && !statsTimer) statsTick();
+  if (tab === "log") scheduleLog();
+});
+
+/* ---- console (administrators): a shell inside the container, as docker exec -it */
+let con = null;
+function closeConsole() {
+  if (!con) return;
+  try { if (con.ws) con.ws.close(); } catch (e) {}
+  try { con.term.dispose(); } catch (e) {}
+  con = null;
+}
+function drawConsole() {
+  const box = $("tab-console");
+  if (con) return;
+  if ((c.state || {}).status !== "running") { box.replaceChildren(el("p", "The container is not running. Start it to open a console.", "muted")); return; }
+  const bar = el("div", undefined, "consolebar"), sel = el("select"), go = el("button", "Open a console"), stop = el("button", "Close the console");
+  for (const [v, t] of [["auto", "bash, or sh if it has no bash"], ["sh", "sh"], ["bash", "bash"], ["ash", "ash (Alpine)"]]) sel.append(new Option(t, v));
+  stop.disabled = true;
+  const tbox = el("div"); tbox.id = "consolebox"; tbox.hidden = true;
+  const note = el("p", "A shell inside the container, as docker exec -it would open. It closes after 15 minutes without typing. " +
+    "Containers that run privileged or have system folders of this machine mounted have no console here: use the Terminal.", "muted");
+  go.onclick = () => {
+    closeConsole();
+    tbox.hidden = false; tbox.replaceChildren();
+    const term = new Terminal({ cursorBlink: true, fontSize: 13, scrollback: 3000, theme: { background: "#000000" } });
+    const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(tbox); fit.fit();
+    const enc = new TextEncoder();
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/api/containers/console?id=${encodeURIComponent(c.id)}&shell=${sel.value}&cols=${term.cols}&rows=${term.rows}`);
+    ws.binaryType = "arraybuffer";
+    let opened = false;
+    con = { ws, term, fit };
+    ws.onopen = () => { opened = true; go.disabled = true; stop.disabled = false; term.focus(); };
+    ws.onmessage = (e) => { if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data)); };
+    ws.onclose = () => {
+      go.disabled = false; stop.disabled = true;
+      term.write(opened ? "\r\n[console closed]\r\n" : "\r\n[could not open: not signed in as an administrator, or too many consoles open]\r\n");
+    };
+    term.onData((d) => { if (ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d)); });
+    term.onResize(({ cols, rows }) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows })); });
+  };
+  stop.onclick = () => { if (con && con.ws) con.ws.close(); };
+  bar.append(el("span", "Shell:", "muted"), sel, go, stop);
+  box.replaceChildren(note, bar, tbox);
+}
+window.addEventListener("resize", () => { if (con) try { con.fit.fit(); } catch (e) {} });
+
+/* ---- settings */
+function drawSettings() {
+  const parts = [];
+  parts.push(el("h3", "Ports"));
+  parts.push(c.ports.length ? table(["In the container", "On this machine"], c.ports.map((p) => [p.container, p.host_port ? (p.host_ip && p.host_ip !== "0.0.0.0" && p.host_ip !== "::" ? p.host_ip + ":" : "all addresses, port ") + p.host_port : "not published"])) : el("p", "None.", "muted"));
+  parts.push(el("h3", "Storage"));
+  parts.push(c.mounts.length ? table(["In the container", "From", "Kind", "Access"], c.mounts.map((m) => [m.destination, m.type === "volume" ? "volume " + m.name : m.source, m.type, m.rw ? "read and write" : "read only"])) : el("p", "Nothing mounted: its files are lost when it is removed.", "muted"));
+  parts.push(el("h3", "Networks"));
+  parts.push(c.networks.length ? table(["Network", "Address", "Gateway", "MAC", "Names"], c.networks.map((n) => [n.name, [n.ip, n.ipv6].filter(Boolean).join(", "), n.gateway, n.mac, n.aliases.join(", ")])) : el("p", "None.", "muted"));
+  parts.push(el("h3", "Environment"));
+  if (!c.env.length) parts.push(el("p", "None.", "muted"));
+  else {
+    parts.push(table(["Name", "Value"], c.env.map(([k, v, hid]) => [k, c.env_values ? (hid ? (v === "(hidden)" ? "hidden: the name looks like a secret" : v) : v) : ""])));
+    parts.push(el("p", c.env_values ? "Values whose name looks like a secret (password, token, key...) and passwords inside addresses are never sent to this page." : "Only administrators see the values.", "muted"));
+  }
+  parts.push(el("h3", "Labels"));
+  parts.push(c.labels.length ? table(["Label", "Value"], c.labels) : el("p", "None.", "muted"));
+  $("tab-settings").replaceChildren(...parts);
+}
+
+/* ---- loading */
+async function load() {
+  const r = await api("/api/containers/inspect?id=" + encodeURIComponent(ID));
+  if (!r.ok) { $("err").textContent = r.status === 400 || r.status === 404 ? "No such container (it may have been removed or recreated). Go back to all containers." : await errText(r); return false; }
+  c = await r.json();
+  drawHead();
+  if (tab === "overview") drawOverview();
+  if (tab === "settings") drawSettings();
+  if (tab === "console" && !con) drawConsole();
+  return true;
+}
+(async () => {
+  if (!/^[0-9a-f]{64}$/.test(ID)) { $("err").textContent = "No container chosen. Go back to all containers."; return; }
+  try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; } } catch (e) {}
+  if (await load()) show((location.hash || "#overview").slice(1));
+})();

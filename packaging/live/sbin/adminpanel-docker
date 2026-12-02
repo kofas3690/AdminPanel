@@ -25,7 +25,7 @@ like) and the password inside any address such as postgres://user:password@host;
 container, as `docker exec -it`. SHELL is auto (bash when the container has it, else sh), bash, sh or ash. It is
 refused for a container that would give the shell this whole machine: privileged, sharing the host's processes,
 network or users, or with Docker's socket or a system folder mounted. For those, use the Terminal and sudo."""
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
@@ -262,8 +262,9 @@ def port_ok(v, what):
     return v
 
 
-def build_run(spec):
-    """The `docker run` arguments for a description, or a refusal (exit 3) saying what is wrong."""
+def build_run(spec, labels=()):
+    """The `docker run` arguments for a description, or a refusal (exit 3) saying what is wrong. `labels` (6.77.0) are
+    the container's own labels carried over by recreate; the page itself cannot send any."""
     if not isinstance(spec, dict):
         bad("The description is not an object.")
     known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by"}
@@ -275,6 +276,8 @@ def build_run(spec):
     if not isinstance(by, str) or not PANEL_USER_RE.fullmatch(by):
         bad("Missing who asked for it.")
     args += ["--label", "adminpanel.created-by=" + by]
+    for k, v in labels:
+        args += ["--label", f"{k}={v}"]
     name = spec.get("name") or ""
     if name:
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
@@ -493,11 +496,188 @@ def cmd_action(verb, cid):
     print("ok")
 
 
-def cmd_logs(cid):
+TAILS = ("100", "300", "1000", "5000", "all")
+
+
+def cmd_logs(cid, tail=str(LOG_LINES), since=""):
+    """The log with times; 6.77.0: how many lines (TAILS), and only what came after SINCE (whole seconds since 1970,
+    for following a log). A larger log is cut to its last LOG_CAP characters, so `all` stays safe."""
+    if tail not in TAILS and tail != str(LOG_LINES):
+        die("lines: one of " + ", ".join(TAILS))
+    if since and not (since.isdigit() and len(since) <= 12):
+        die("since: whole seconds")
     known(cid)
-    r = docker("logs", "--tail", str(LOG_LINES), "--timestamps", cid, timeout=30)
+    args = ["logs", "--timestamps", "--tail", tail]
+    if since:
+        args += ["--since", since]
+    r = docker(*args, cid, timeout=60)
     text = CTRL.sub("", ANSI.sub("", (r.stdout or "") + (r.stderr or "")))
-    print(text[-LOG_CAP:], end="")
+    print(text[-LOG_CAP * (5 if tail in ("5000", "all") else 1):], end="")
+
+
+# ---- 6.77.0: recreate a container with the newest version of its image (what Portainer calls Recreate, with Pull)
+# Only a container whose settings this panel can carry over exactly: the same ones New container offers (name, ports,
+# folders and volumes, variables, restart, limits, network, user, command) and its labels. Anything else (a device,
+# extra powers, a host name of its own, an entry point...) is named and the container is left alone: use the command
+# line or Compose for it. A Compose container is recreated by its project (Compose, Pull images then Apply).
+RECREATE_REFUSE = (("Privileged", "privileged mode"), ("CapAdd", "extra capabilities"), ("CapDrop", "dropped capabilities"),
+                   ("Devices", "devices"), ("DeviceRequests", "GPUs or other devices"), ("SecurityOpt", "security options"),
+                   ("Sysctls", "kernel settings"), ("ExtraHosts", "extra host names"), ("Dns", "DNS servers"), ("DnsSearch", "DNS domains"),
+                   ("DnsOptions", "DNS options"), ("Tmpfs", "tmpfs mounts"), ("Ulimits", "ulimits"), ("Init", "--init"),
+                   ("ReadonlyRootfs", "a read-only file system"), ("GroupAdd", "extra groups"), ("Links", "links"), ("VolumesFrom", "volumes-from"),
+                   ("PublishAllPorts", "-P (all ports)"), ("OomKillDisable", "OOM kill off"), ("CpusetCpus", "CPU pinning"),
+                   ("MemoryReservation", "a memory reservation"), ("CpuShares", "CPU shares"), ("PidsLimit", "a process limit"))
+
+
+def spec_from(c, img):
+    """(spec for build_run, labels, problems) from docker inspect of a container and of its image."""
+    cfg, hc, ic = c.get("Config") or {}, c.get("HostConfig") or {}, (img.get("Config") or {})
+    probs = []
+    labels = cfg.get("Labels") or {}
+    if labels.get("com.docker.compose.project"):
+        probs.append("it belongs to the Compose project " + cut(labels["com.docker.compose.project"], 60) + ": use Pull images, then Apply, on the Compose page")
+    for k, what in RECREATE_REFUSE:
+        if hc.get(k) not in (None, False, 0, "", [], {}):
+            probs.append(what)
+    for k, what in (("PidMode", "the host's processes"), ("IpcMode", "shared memory"), ("UsernsMode", "a user namespace")):
+        if hc.get(k) not in (None, "", "private", "shareable"):
+            probs.append(what)
+    if (hc.get("ShmSize") or 0) not in (0, 67108864):
+        probs.append("a /dev/shm size")
+    if (hc.get("LogConfig") or {}).get("Config"):
+        probs.append("log options")
+    if hc.get("Runtime") not in (None, "", "runc"):
+        probs.append("the runtime " + cut(hc.get("Runtime"), 30))
+    mem = hc.get("Memory") or 0
+    if hc.get("MemorySwap") not in (None, 0, -1, 2 * mem):
+        probs.append("a swap limit")
+    for k, what in (("Entrypoint", "its own entry point"), ("WorkingDir", "its own working folder"), ("Healthcheck", "its own health check"),
+                    ("StopSignal", "its own stop signal"), ("Domainname", "a domain name")):
+        if cfg.get(k) not in (None, "", []) and cfg.get(k) != ic.get(k):
+            probs.append(what)
+    if cfg.get("StopTimeout") is not None:
+        probs.append("its own stop timeout")
+    if cfg.get("Tty") or cfg.get("OpenStdin"):
+        probs.append("a terminal (-it)")
+    image = str(cfg.get("Image") or "")
+    if image.startswith("sha256:") or ID_RE.fullmatch(image) or not IMAGE_RE.fullmatch(image):
+        probs.append("it was made from an image id, not a name, so there is no newer version to look for")
+    ports = []
+    for key, binds in (hc.get("PortBindings") or {}).items():
+        num, _, proto = str(key).partition("/")
+        for b in binds or []:
+            hp = str((b or {}).get("HostPort", ""))
+            if not num.isdigit() or not hp.isdigit():
+                probs.append(f"the port {cut(key, 20)} (a range or a random port)")
+                continue
+            ports.append({"host": int(hp), "container": int(num), "proto": proto or "tcp", "ip": str((b or {}).get("HostIp", ""))})
+    vols = []
+    for m in c.get("Mounts") or []:
+        t, dst = m.get("Type"), str(m.get("Destination", ""))
+        if t == "bind":
+            vols.append({"source": str(m.get("Source", "")), "target": dst, "read_only": m.get("RW") is False})
+        elif t == "volume" and m.get("Driver", "local") == "local":
+            vols.append({"source": str(m.get("Name", "")), "target": dst, "read_only": m.get("RW") is False})
+        else:
+            probs.append(f"the {cut(t, 20)} mount at {cut(dst, 80)}")
+    base_env = set(ic.get("Env") or [])
+    env = [list(str(e).partition("=")[::2]) for e in (cfg.get("Env") or []) if e not in base_env]
+    nm = str(hc.get("NetworkMode") or "")
+    nets = list(((c.get("NetworkSettings") or {}).get("Networks") or {}).items())
+    network = ""
+    if nm in ("", "default", "bridge"):
+        if [n for n, _ in nets if n != "bridge"]:
+            probs.append("more than one network")
+    elif nm.startswith(("host", "container:", "none")):
+        probs.append("the network mode " + cut(nm, 40))
+    else:
+        network = nm
+        if len(nets) > 1:
+            probs.append("more than one network")
+    for n, x in nets:
+        if (x or {}).get("IPAMConfig"):
+            probs.append(f"a fixed address on {cut(n, 40)}")
+    cmd = cfg.get("Cmd") or []
+    spec = {"image": image, "name": str(c.get("Name", "")).lstrip("/"), "ports": ports, "volumes": vols, "env": env,
+            "restart": ((hc.get("RestartPolicy") or {}).get("Name") or "no"), "network": network,
+            "user": (cfg.get("User") or "") if (cfg.get("User") or "") != (ic.get("User") or "") else "",
+            "command": cmd if cmd != (ic.get("Cmd") or []) else []}
+    if mem:
+        if mem % 1048576:
+            probs.append("a memory limit that is not whole MB")
+        spec["memory_mb"] = mem // 1048576
+    if hc.get("NanoCpus"):
+        spec["cpus"] = round(hc["NanoCpus"] / 1e9, 3)
+    keep = [(k, v) for k, v in sorted(labels.items()) if k not in (ic.get("Labels") or {}) or (ic.get("Labels") or {}).get(k) != v]
+    keep = [(k, v) for k, v in keep if k != "adminpanel.created-by"]
+    for k, v in keep:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", k) or len(str(v)) > 1000 or CTRL.search(str(v)):
+            probs.append(f"the label {cut(k, 60)}")
+    return spec, keep, probs
+
+
+def inspect_one(*args):
+    r = docker(*args, timeout=30)
+    try:
+        return json.loads(r.stdout)[0]
+    except (ValueError, IndexError, TypeError):
+        die("docker inspect returned something unexpected", 1)
+
+
+def cmd_recreate(cid, by):
+    if not PANEL_USER_RE.fullmatch(by or ""):
+        bad("Missing who asked for it.")
+    known(cid)
+    c = inspect_one("inspect", cid)
+    old_image = str(c.get("Image", ""))
+    img = inspect_one("image", "inspect", old_image)
+    spec, labels, probs = spec_from(c, img)
+    if probs:
+        bad("This container cannot be recreated from the panel, because it has " + "; ".join(dict.fromkeys(probs)) +
+            ". Recreate it on the command line (or with Compose) instead. Nothing was changed.")
+    made_by = ((c.get("Config") or {}).get("Labels") or {}).get("adminpanel.created-by") or ""
+    spec["by"] = made_by if PANEL_USER_RE.fullmatch(made_by) else by        # who made it stays; else who recreated it
+    args = build_run(spec, labels)                  # the same checks as a new container (folders, names...)
+    name, image = spec["name"], spec["image"]
+    print(f"Looking for a newer version of {image}...", flush=True)
+    if stream_pull(image) != 0:
+        die(f"Could not download {image}. Nothing was changed.", 1)
+    new_image = docker("image", "inspect", "--format", "{{.Id}}", image, timeout=30).stdout.strip()
+    if new_image == old_image:
+        print(f"{image} has no newer version. Nothing was changed.", flush=True)
+        print("RESULT " + json.dumps({"id": cid, "unchanged": True}), flush=True)
+        return
+    running = (c.get("State") or {}).get("Running") is True
+    old_name = f"{name}-old-{int(time.time())}"[:63]
+    print("Stopping the old container..." if running else "Setting the old container aside...", flush=True)
+    if running and docker("stop", cid, timeout=120).returncode != 0:
+        die("Could not stop the old container. Nothing was changed.", 1)
+    if docker("rename", cid, old_name, timeout=30).returncode != 0:
+        if running:
+            docker("start", cid, timeout=60)
+        die("Could not rename the old container. It was started again; nothing else was changed.", 1)
+
+    def put_back(why):
+        docker("rm", "-f", name, timeout=60)        # the new one, if it was made at all (by name: never the old one)
+        docker("rename", cid, name, timeout=30)
+        if running:
+            docker("start", cid, timeout=60)
+        die(why + " The old container is back as it was.", 1)
+
+    print("Starting the new container...", flush=True)
+    r = docker(*args, timeout=300)
+    new_id = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
+    if not ID_RE.fullmatch(new_id):
+        err = (r.stderr or r.stdout or "docker run failed").strip().splitlines()
+        put_back("The new container did not start: " + cut(ANSI.sub("", err[-1] if err else "docker run failed"), 240) + ".")
+    if not running:
+        docker("stop", new_id, timeout=120)
+    if docker("rm", cid, timeout=60).returncode != 0:
+        print(f"The old container is kept as {old_name}; remove it when you no longer need it.", flush=True)
+    else:
+        print("Removed the old container (its volumes are kept).", flush=True)
+    print("Done. The old image is still here; remove it on the Images page if nothing else needs it.", flush=True)
+    print("RESULT " + json.dumps({"id": new_id}), flush=True)
 
 
 def main():
@@ -520,11 +700,13 @@ def main():
         return cmd_remove(a[1])
     if len(a) == 3 and a[0] == "exec":
         return cmd_exec(a[1], a[2])
-    if len(a) == 2 and a[0] == "logs":
-        return cmd_logs(a[1])
+    if len(a) in (2, 3, 4) and a[0] == "logs":
+        return cmd_logs(*a[1:])
+    if len(a) == 3 and a[0] == "recreate":
+        return cmd_recreate(a[1], a[2])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | check")
 
 
 main()

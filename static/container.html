@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Container</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<link rel="stylesheet" href="/dockercards.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  /* 6.77.0: one container, in the style of Portainer's container page */
+  .back { display: inline-block; margin: 4px 0 10px; color: var(--muted); text-decoration: none; }
+  .back:hover { color: var(--text); }
+  .head { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; align-items: center; border: 1px solid var(--line);
+          border-radius: 10px; background: var(--panel); padding: 14px 16px; }
+  .head .cicon { width: 52px; height: 52px; } .head .cicon img { width: 38px; height: 38px; } .head .cicon svg { width: 30px; height: 30px; }
+  .head h1 { margin: 0; font-size: 22px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+  .head .sub { color: var(--muted); font-size: 13px; margin-top: 3px; overflow-wrap: anywhere; }
+  .hacts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin: 16px 0 14px; }
+  .tabs button { all: unset; cursor: pointer; padding: 8px 14px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 600; }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .tabs button:focus-visible { outline: 2px solid var(--accent); }
+  .tiles.wide { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); margin-bottom: 14px; }
+  dl.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 18px; margin: 0; }
+  dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+  code.c { font-size: 12px; overflow-wrap: anywhere; }
+  .tbl-wrap { overflow-x: auto; } h3 { margin: 20px 0 6px; font-size: 14px; }
+  .logbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .logbar label { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+  .logbar input[type=search] { min-width: 200px; flex: 1; }
+  #logbox { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; height: 60vh; min-height: 260px; overflow: auto;
+            white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 0; }
+  #logbox .t { color: var(--muted); } #logbox mark { background: color-mix(in srgb, var(--warn) 45%, transparent); color: inherit; }
+  .chart { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 10px 12px; margin-bottom: 12px; }
+  .chart svg { width: 100%; height: 160px; display: block; }
+  .chart .legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; flex-wrap: wrap; }
+  .chart .sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+  #consolebox { height: 60vh; min-height: 300px; background: #000; border: 1px solid var(--line); border-radius: 8px; padding: 6px; margin-top: 8px; }
+  .consolebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #jobbox { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+            padding: 8px 10px; max-height: 260px; overflow: auto; }
+  @media (max-width: 640px) {
+    .head { grid-template-columns: 44px minmax(0, 1fr); } .head .cicon { width: 44px; height: 44px; }
+    .hacts { grid-column: 1 / -1; justify-content: flex-start; }
+    dl.kv { grid-template-columns: 1fr; } dl.kv dt { margin-top: 6px; }
+  }
+</style>
+<p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html" class="on">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
+<a class="back" href="/containers.html">← All containers</a>
+<p id="err" class="crit"></p>
+<section id="head" class="head" hidden>
+  <div id="hicon"></div>
+  <div><h1 id="hname"></h1><div class="sub" id="hsub"></div></div>
+  <div class="hacts" id="hacts"></div>
+</section>
+<section id="jobsec" hidden>
+  <h3 id="jobtitle"></h3>
+  <p id="jobprog" class="muted"></p>
+  <pre id="jobbox"></pre>
+</section>
+<nav class="tabs" id="tabs" role="tablist" hidden></nav>
+<section id="tab-overview" hidden></section>
+<section id="tab-log" hidden>
+  <div class="logbar">
+    <label>Lines <select id="ltail"><option>100</option><option selected>300</option><option>1000</option><option>5000</option><option value="all">all</option></select></label>
+    <label><input type="checkbox" id="lfollow" checked> Follow</label>
+    <label><input type="checkbox" id="ltimes"> Times</label>
+    <label><input type="checkbox" id="lwrap" checked> Wrap</label>
+    <input type="search" id="lq" placeholder="Show only lines with…" aria-label="Show only log lines containing this text">
+    <button id="ldown" type="button">Download</button>
+  </div>
+  <p id="lnote" class="muted"></p>
+  <pre id="logbox" tabindex="0" aria-label="Container log"></pre>
+</section>
+<section id="tab-stats" hidden>
+  <div class="tiles wide" id="stiles"></div>
+  <div class="chart"><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>CPU (100% = one core)</span><span class="scale"></span></div><svg id="cpuchart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="CPU use over the last minutes"></svg></div>
+  <div class="chart"><div class="legend"><span><i class="sw" style="background:var(--ok)"></i>Memory (% of its limit, or of this machine)</span><span class="scale"></span></div><svg id="memchart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Memory use over the last minutes"></svg></div>
+  <p class="muted" id="snote">A sample every 5 seconds while this tab is open; the last 10 minutes are kept on this page.</p>
+</section>
+<section id="tab-console" hidden></section>
+<section id="tab-settings" hidden></section>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/dockercards.js"></script>
+<script src="/page/container.js"></script>

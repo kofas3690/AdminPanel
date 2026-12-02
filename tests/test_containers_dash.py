@@ -139,10 +139,12 @@ check("adminpanel-docker overview," in rule and "adminpanel-docker inspect *," i
 if os.path.exists("/usr/sbin/visudo"):
     check(subprocess.run(["/usr/sbin/visudo", "-cf", "packaging/files/usr/share/adminpanel/sudoers/adminpanel-docker"], capture_output=True).returncode == 0, "the rule parses")
 js = open("static/page/containers.js").read()
-check("innerHTML" not in js and "/api/containers/overview" in js and "/api/containers/inspect" in js and "/api/containers/stats" in js and "document.hidden" in js,
+dj = open("static/page/container.js").read()           # 6.77.0: one container's details have their own page
+check("innerHTML" not in js + dj and "/api/containers/overview" in js and "/api/containers/inspect" in dj and "/api/containers/stats" in js + dj
+      and "document.hidden" in js and "document.hidden" in dj and "/container.html?id=" in js,
       "the page: dashboard, details and use, text only, sampling only while visible")
 check("function containerCard(" in js and "function card(" in js and js.count("function card(") == 1, "6.72.0: the container cards do not replace the dashboard's cards")
-for e in ("dash", "q", "summary", "sorts", "rows", "detail", "statsline"):
+for e in ("dash", "q", "summary", "sorts", "rows", "statsline"):
     check(f'id="{e}"' in open("static/containers.html").read(), f"the page has #{e}")
 print("\n".join(fails) if fails else "containers dashboard ok")
 sys.exit(1 if fails else 0)

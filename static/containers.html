@@ -3,18 +3,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Containers</title>
 <link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="stylesheet" href="/dockercards.css">
 <script src="/theme.js"></script>
 <script src="/shell.js" defer></script>
 <style>
   .tbl-wrap { overflow-x: auto; }
-  #detail { border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin-top: 18px; background: var(--panel); }
-  #detail h2 { margin-top: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  #detail h3 { margin: 18px 0 6px; font-size: 14px; }
-  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
-  dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
-  code.c { font-size: 12px; overflow-wrap: anywhere; }
   #newform, #pullbox { border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 14px 0; background: var(--panel); }
   #newform h2, #pullbox h2 { margin-top: 0; }
   .frow { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; align-items: center; margin: 6px 0; }
@@ -26,10 +19,6 @@
   #jobbox { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
             padding: 8px 10px; max-height: 260px; overflow: auto; }
   @media (max-width: 640px) { .frow { grid-template-columns: 1fr; } }
-  #consolebox { height: 420px; background: #000; border: 1px solid var(--line); border-radius: 8px; padding: 6px; margin-top: 8px; }
-  .consolebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  #logbox { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto;
-            white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
   #logoslab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 6px; }   /* 6.76.0 */
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html" class="on">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
@@ -92,10 +81,7 @@ Compose projects have their own tab.</p>
   <div id="rows"></div>
 </div>
 <p class="muted" id="statsline"></p>
-<section id="detail" hidden></section>
 <h2 id="dashhead" hidden>Docker on this machine</h2>
 <div id="dash" class="cards" hidden></div>
-<script src="/vendor/xterm.js"></script>
-<script src="/vendor/addon-fit.js"></script>
 <script src="/dockercards.js"></script>
 <script src="/page/containers.js"></script>
