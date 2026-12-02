@@ -7,7 +7,10 @@ User=adminpanel
 Group=adminpanel
 WorkingDirectory=/opt/adminpanel
 Environment=COOKIE_SECURE=1
-ExecStart=/opt/adminpanel/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+ExecStart=/opt/adminpanel/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1 --timeout-graceful-shutdown 5
+# 6.68.1: an open page (a live view, the terminal) used to keep a restart waiting for 90 seconds, and with it automatic
+# updates and any apt install behind them. Now open connections get 5 seconds, and systemd stops it after 20 at most.
+TimeoutStopSec=20
 Restart=on-failure
 RestartSec=3
 LockPersonality=yes

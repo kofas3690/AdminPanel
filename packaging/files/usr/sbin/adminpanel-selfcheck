@@ -181,6 +181,14 @@ if [ -f /opt/adminpanel/clockhealth.py ]; then
         WARN\ *) note "${cl#WARN }" ;;
     esac
 fi
+# 6.68.1: a hand-made copy of the panel's unit in /etc overrides the package's own, so the package's changes to it
+# (hardening, the stop timeout) never apply. Drop-in files (adminpanel.service.d/) are fine and not reported.
+if [ -f /etc/systemd/system/adminpanel.service ]; then
+    note "/etc/systemd/system/adminpanel.service overrides the package's own unit, so its updates (hardening, the 20-second stop) do not apply. If you did not change it on purpose: sudo rm /etc/systemd/system/adminpanel.service && sudo systemctl daemon-reload && sudo systemctl restart adminpanel"
+else
+    ok "the panel runs from the package's own unit"
+fi
+
 # Another program using apt (6.56.0): which one, in which terminal, and what to do. Only reads /proc.
 if [ -f /opt/adminpanel/aptbusy.py ]; then
     aptlines=$(python3 -I /opt/adminpanel/aptbusy.py 2>/dev/null)

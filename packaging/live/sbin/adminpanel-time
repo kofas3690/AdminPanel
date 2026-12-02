@@ -10,6 +10,7 @@ HOSTNAMECTL = "/usr/bin/hostnamectl"
 SYSTEMCTL = "/usr/bin/systemctl"
 HWCLOCK = "/usr/sbin/hwclock"
 CHRONYC = "/usr/bin/chronyc"
+SYSTEMD_RUN = "/usr/bin/systemd-run"
 TIME_SERVICES = ("chrony", "systemd-timesyncd", "ntpsec", "ntp", "openntpd")
 HOSTS = "/etc/hosts"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
@@ -121,7 +122,14 @@ def cmd_from_rtc():
     m = re.search(r"(\d{4})-\d\d-\d\d", out)
     if not m or not (2024 <= int(m.group(1)) <= 2100):
         die("The hardware clock does not show a plausible date; the clock was not changed.")
-    run([HWCLOCK, "--hctosys"])
+    # 6.68.1: the panel's service runs with ProtectClock=yes, which takes the right to set the clock from it and from
+    # everything it starts, sudo and this helper included. So the one step that sets the clock runs as a short job of
+    # systemd's own, outside those limits (as the apt job does); --wait --pipe gives its result back here.
+    if os.path.exists(SYSTEMD_RUN) and os.path.isdir("/run/systemd/system"):
+        run([SYSTEMD_RUN, "--wait", "--pipe", "--quiet", "--collect", f"--unit=adminpanel-hctosys-{os.getpid()}",
+             "--description=AdminPanel: set the clock from the hardware clock", HWCLOCK, "--hctosys"])
+    else:
+        run([HWCLOCK, "--hctosys"])
     print(json.dumps({"ok": True, "hardware_clock": out.strip()[:60]}))
 
 
