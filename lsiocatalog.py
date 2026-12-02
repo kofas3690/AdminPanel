@@ -31,6 +31,9 @@ ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}$")
 SECRET = re.compile(r"PASS|PWD|SECRET|TOKEN|KEY", re.I)
 PLACEHOLDER = re.compile(r"^$|password|passwd|changeme|change_me|secret|^<.*>$|^your", re.I)
 WEB = re.compile(r"\b(web ?ui|webui|web interface|web gui|gui|http|https|web)\b", re.I)
+# capabilities the stacks helper refuses (adminpanel-stacks BAD_CAPS): they give a container powers over this machine
+BAD_CAPS = {"ALL", "SYS_ADMIN", "SYS_MODULE", "SYS_RAWIO", "SYS_PTRACE", "SYS_BOOT", "SYS_TIME", "DAC_READ_SEARCH", "BPF",
+            "PERFMON", "MAC_ADMIN", "MAC_OVERRIDE", "SYSLOG"}
 KEEP = ("name", "description", "category", "deprecated", "stable", "tags", "github_url", "project_url")
 _cache = {"key": None, "data": None}
 
@@ -116,6 +119,7 @@ def convert(i):
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", tag):
         tag = "latest"
     needs, extras, ports, vols, env = [], [], [], [], []
+    caps, blockers = [], 0          # 6.86.0: a capability is the one need a stack can meet (the stacks helper refuses the rest)
     if c.get("privileged"):
         needs.append("privileged mode")
     if c.get("networking"):
@@ -177,18 +181,22 @@ def convert(i):
             extras.append(f"Its instructions also set --{_txt(x.get('name'), 40)} {_txt(x.get('value'), 60)}, which this form does not offer: {_txt(x.get('desc'), 120)}")
     for x in c.get("caps") or []:
         (extras.append(f"Optional capability {_txt(x.get('cap_add'), 30)} (not offered here): {_txt(x.get('desc'), 120)}") if x.get("optional")
-         else needs.append(f"the capability {_txt(x.get('cap_add'), 30)}"))
+         else (needs.append(f"the capability {_txt(x.get('cap_add'), 30)}"), caps.append(str(x.get("cap_add", "")).upper())))
     for x in c.get("devices") or []:
         (extras.append(f"Optional device {_txt(x.get('host_path'), 60)} (not offered here): {_txt(x.get('desc'), 120)}") if x.get("optional")
          else needs.append(f"the device {_txt(x.get('host_path'), 60)}"))
     for x in c.get("security_opt") or []:
         if not x.get("optional"):
             needs.append(f"the security option {_txt(x.get('run_var'), 60)}")
+    blockers = len(set(needs)) - len(set(caps))
+    if any(not re.fullmatch(r"[A-Z_]{2,30}", c) or c.removeprefix("CAP_") in BAD_CAPS for c in caps):
+        blockers += 1
     cat = _txt(str(i.get("category") or "Other").split(",")[0], 40) or "Other"
     return {"id": "lsio-" + name, "title": name, "category": cat, "image": f"lscr.io/linuxserver/{name}:{tag}",
             "about": _txt(i.get("description"), 300), "docs": f"https://docs.linuxserver.io/images/docker-{name}/",
             "ports": ports, "volumes": vols, "env": env, "shm_mb": shm, "note": "", "source": "linuxserver.io",
-            "needs": sorted(set(needs)), "extras": extras[:20], "icon_name": name}
+            "needs": sorted(set(needs)), "extras": extras[:20], "icon_name": name,
+            "cap_add": sorted(set(caps)), "stack_ok": blockers == 0}
 
 
 def templates():

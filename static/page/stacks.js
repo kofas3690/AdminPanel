@@ -269,6 +269,18 @@
   });
   (async () => {
     try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; } } catch (e) {}
-    if (isAdmin) load();
+    if (isAdmin) { await load(); openDraft(); }
   })();
+  /* 6.86.0: a stack made from a template on the Containers page arrives here once, through this tab's sessionStorage */
+  function openDraft() {
+    let d = null;
+    try { d = JSON.parse(sessionStorage.getItem("ap-stack-draft") || "null"); sessionStorage.removeItem("ap-stack-draft"); } catch (e) { d = null; }
+    if (!d || typeof d.yaml !== "string" || typeof d.name !== "string" || $("stacksec").hidden) return;
+    openForm(null, d.yaml);
+    $("sname").value = d.name;
+    const note = ["Made from the template " + (d.title || d.name) + ". Read it, change what you like, then Check, and Save and deploy."];
+    if (Array.isArray(d.vpn_ports) && d.vpn_ports.length) note.push("After it is deployed, add port " + d.vpn_ports.join(" and ") + " under Containers → Ports on the VPN.");
+    $("ssvcs").replaceChildren(el("b", note.join(" ")));
+    $("stackform").scrollIntoView({ block: "start" });
+  }
 })();

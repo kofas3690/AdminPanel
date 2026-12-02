@@ -567,11 +567,12 @@ function drawTemplates() {
       const b = el("button", undefined, "tpl" + (t.needs.length ? " off" : "")), txt = el("div");
       b.type = "button"; b.title = t.image;
       txt.append(el("div", t.title, "t"), el("div", t.about, "a"));
-      if (t.needs.length) txt.append(el("div", "Needs " + t.needs.join(", ") + ": not from here", "u warn"));
+      if (t.kind === "stack") txt.append(el("div", "A stack: the app and its database, in the Stacks editor", "src"));
+      else if (t.needs.length) txt.append(el("div", "Needs " + t.needs.join(", ") + (t.stack_ok ? ": as a stack" : ": not from here"), "u warn"));
       if (t.in_use.length) txt.append(el("div", "Already here: " + t.in_use.join(", "), "u warn"));
       if (t.source !== "panel") txt.append(el("div", "linuxserver.io", "src"));
       b.append(DK.logoBox(t.icon, "box"), txt);
-      b.onclick = () => t.needs.length ? cannotUse(t) : useTemplate(t);
+      b.onclick = () => t.kind === "stack" ? makeStack(t) : t.needs.length ? cannotUse(t) : useTemplate(t);
       g.append(b);
     }
   }
@@ -581,8 +582,34 @@ function drawTemplates() {
 function cannotUse(t) {
   const e = $("tplerr"), a = el("a", "its instructions"); a.href = t.docs; a.target = "_blank"; a.rel = "noopener noreferrer";
   e.replaceChildren(document.createTextNode(`${t.title} needs ${t.needs.join(", ")}. The New container form does not offer that, because it gives a ` +
-    "container more of this machine. Read "), a, document.createTextNode(", then set it up as a stack (Compose tab) if you trust it."));
+    "container more of this machine. "));
+  if (t.stack_ok) {                                  // 6.86.0: a capability the stacks allow: the Stacks editor, after reading its instructions
+    const b = el("button", "Make it a stack"); b.type = "button"; b.onclick = () => makeStack(t);
+    e.append(document.createTextNode("A stack may ask for it: read "), a, document.createTextNode(" first, then "), b);
+  } else e.append(document.createTextNode("Stacks refuse it too. Read "), a, document.createTextNode(" if you want to set it up on the command line."));
   e.scrollIntoView({ block: "nearest" });
+}
+/* 6.86.0: a template as a stack. The server writes the Compose file (with any passwords it needs); this page hands it to
+   the Stacks editor on the Compose tab through this tab's sessionStorage, where it is read once and removed. Nothing is
+   saved or started until Save and deploy there. */
+function stackName(t) {
+  const base = (t.kind === "stack" ? t.id.replace(/^stack-/, "") : t.source === "panel" ? t.id : t.title).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+/, "").slice(0, 60) || "app";
+  return freeName(base);
+}
+async function makeStack(t) {
+  $("tplerr").replaceChildren();
+  const name = t === tplNow && $("nname").value.trim() && /^[a-z0-9][a-z0-9_-]{0,63}$/.test($("nname").value.trim()) ? $("nname").value.trim() : stackName(t);
+  const r = await api("/api/containers/templates/stack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id, name }) });
+  const err = t === tplNow ? $("nerr") : $("tplerr");
+  if (!r.ok) { err.textContent = await errText(r); return; }
+  const d = await r.json();
+  try { sessionStorage.setItem("ap-stack-draft", JSON.stringify({ name: d.name, yaml: d.yaml, vpn_ports: d.vpn_ports, title: t.title })); }
+  catch (e) {                                        // no storage here: show the file to copy instead
+    const ta = el("textarea"); ta.value = d.yaml; ta.rows = 16; ta.style.width = "100%"; ta.readOnly = true;
+    err.replaceChildren(document.createTextNode("This browser would not pass the file to the Compose tab. Copy it from here into New stack there:"), ta);
+    return;
+  }
+  location.href = "/compose.html#new-stack";
 }
 function secret() {
   const a = new Uint8Array(24); crypto.getRandomValues(a);
@@ -612,6 +639,9 @@ function tplNotice() {
   const what = [...t.ports.filter((p) => p.about).map((p) => `Port ${p.host} → ${p.container}/${p.proto}: ${p.about}`),
     ...t.volumes.filter((v) => v.about).map((v) => `${v.source.replaceAll("{name}", name)} → ${v.target}: ${v.about}`)];
   if (what.length) { const ul = el("ul"); for (const w of what) ul.append(el("li", w)); box.append(el("p", "Filled in:"), ul); }
+  const sb = el("button", "Make it a stack instead"); sb.type = "button"; sb.onclick = () => makeStack(t);    // 6.86.0
+  const sp = el("p"); sp.append(sb, document.createTextNode(" — the same app as a Compose file in the Stacks editor, to change before you deploy it."));
+  box.append(sp);
   if (t.extras.length) {                            // 6.85.0: what its instructions mention but the form leaves to you
     const ul = el("ul"); for (const w of t.extras) ul.append(el("li", w));
     box.append(el("p", "Also in its instructions, not filled in (add what you need):"), ul);

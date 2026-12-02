@@ -79,7 +79,9 @@ Compose projects have their own tab.</p>
   <h2>Start an app from a template</h2>
   <p class="help">Ready-made settings for well-known apps (most from linuxserver.io). Choosing one fills in the New container form: its image, ports,
   folders under <code>/srv/apps/<i>name</i></code>, variables (your account's PUID and PGID, this server's time zone, a new random password where
-  the app wants one) and shared memory. Read it, change what you like, then start it. Nothing is downloaded until you do.</p>
+  the app wants one) and shared memory. Read it, change what you like, then start it. Nothing is downloaded until you do.
+  Any app can also become a <b>stack</b> (a Compose file in the Stacks editor), which is how the apps paired with a database, and the
+  ones that need a capability such as NET_ADMIN, are set up.</p>
   <p><input id="tplq" type="search" placeholder="Search apps…" aria-label="Search the app templates" style="min-width:16em">
     <select id="tplcat" aria-label="Show one kind of app"><option value="">All kinds</option></select> <button id="tplcancel" type="button">Close</button></p>
   <p id="tplsrc" class="help"></p>
