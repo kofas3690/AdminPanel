@@ -82,6 +82,13 @@ with boss.websocket_connect(f"/api/containers/console?id={CID}&shell=sh&cols=100
         out += ws.receive_bytes()
         if b"GOT:" in out:
             break
+    # 6.73.0: wait until the panel closes the console by itself (the program ended), so leaving this block never has to
+    # cancel a console that is still closing (that raised CancelledError on a slow machine, with Python 3.14)
+    try:
+        for _ in range(200):
+            out += ws.receive_bytes()
+    except WebSocketDisconnect:
+        pass
 text = out.decode(errors="replace")
 check(f"ARGS: -n /usr/local/sbin/adminpanel-docker exec {CID} sh" in text, f"the helper is asked through sudo -n: {text[:200]}")
 check("GOT: ls /" in text, f"what is typed reaches the program: {text[-200:]}")

@@ -41,6 +41,25 @@ def listing(user: str = Depends(current_user)):
         raise HTTPException(500, "The networks helper returned something unexpected")
 
 
+class Create(BaseModel):
+    name: str = Field(pattern=NAME)
+    subnet: str = Field("", pattern=r"^([0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2})?$")
+    internal: bool = False
+
+
+@router.post("/create")
+def create(body: Create, request: Request, user: str = Depends(current_user)):
+    """6.73.0: a bridge network for containers to reach each other by name; optionally with its own address range, and
+    optionally internal (no way out to the internet)."""
+    try:
+        run("create", body.name, user, body.subnet or "-", "yes" if body.internal else "no", timeout=70)
+    except HTTPException as e:
+        audit(user, request.client.host, "dnetwork_create", target=body.name, ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "dnetwork_create", target=body.name, subnet=body.subnet or "auto", internal=body.internal, ok=True)
+    return {"ok": True}
+
+
 @router.post("/remove")
 def remove(body: Remove, request: Request, user: str = Depends(current_user)):
     try:

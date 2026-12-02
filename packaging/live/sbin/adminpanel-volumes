@@ -4,12 +4,17 @@ remove one that nothing uses.
 
 Access to Docker is the same as root, so this helper allows two things only. A volume is named by its Docker name,
 which must be one Docker itself lists. Removal is plain `docker volume rm`, never forced, so Docker refuses a volume a
-container still uses. It cannot prune, create, inspect contents or touch containers or images."""
+container still uses. It cannot prune, create, inspect contents or touch containers or images.
+
+6.73.0: the list also says which containers use each volume, when it was made, its Compose project and who made it in
+the panel; and `create NAME BY` makes an empty local volume (labelled adminpanel.created-by=BY). Still never a prune,
+never a forced removal."""
 import json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
 MAX = 500
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -71,6 +76,55 @@ def sizes(vols):
                 pass
 
 
+def details(vols):
+    """6.73.0: when each was made, its Compose project and who made it in the panel (one `docker volume inspect`)."""
+    if not vols:
+        return
+    r = docker("volume", "inspect", *sorted(vols), timeout=60)
+    try:
+        data = json.loads(r.stdout) if r.returncode == 0 else []
+    except ValueError:
+        data = []
+    for d in data if isinstance(data, list) else []:
+        n = str(d.get("Name", ""))
+        if n in vols:
+            labels = d.get("Labels") or {}
+            vols[n].update(created=cut(d.get("CreatedAt", ""), 40), project=cut(labels.get("com.docker.compose.project", ""), 100),
+                           by=cut(labels.get("adminpanel.created-by", ""), 64), anonymous="com.docker.volume.anonymous" in labels)
+
+
+def users(vols):
+    """6.73.0: {volume: [container names]} from `docker ps -a` (its Mounts column names the volumes)."""
+    for x in vols.values():
+        x["used_by"] = []
+    r = docker("ps", "-a", "--no-trunc", "--format", "{{json .}}", timeout=60)
+    if r.returncode != 0:
+        return
+    for line in r.stdout.splitlines()[:2000]:
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        name = cut(c.get("Names", ""), 100)
+        for m in str(c.get("Mounts", "")).split(","):
+            m = m.strip()
+            if m in vols and name not in vols[m]["used_by"] and len(vols[m]["used_by"]) < 30:
+                vols[m]["used_by"].append(name)
+
+
+def cmd_create(name, by):
+    if not NAME_RE.fullmatch(name or ""):
+        die("A volume name has letters, digits, _ . and - (up to 128), starting with a letter or digit.")
+    if not BY_RE.fullmatch(by or ""):
+        die("missing who asked for it")
+    if name in volumes():
+        die(f"There is already a volume called {name}.")
+    r = docker("volume", "create", "--driver", "local", "--label", "adminpanel.created-by=" + by, name, timeout=60)
+    if r.returncode != 0:
+        die(last_error(r), 1)
+    print("ok")
+
+
 def cmd_list():
     if not os.path.exists(DOCKER):
         print(json.dumps({"installed": False, "running": False, "volumes": []}))
@@ -81,6 +135,8 @@ def cmd_list():
         return
     vols = volumes()
     sizes(vols)
+    details(vols)
+    users(vols)
     out = sorted(vols.values(), key=lambda x: x["name"])
     print(json.dumps({"installed": True, "running": True, "volumes": out}))
 
@@ -104,7 +160,9 @@ def main():
         return print(json.dumps({"ok": True}))
     if len(a) == 2 and a[0] == "remove":
         return cmd_remove(a[1])
-    die("usage: list | remove NAME | check")
+    if len(a) == 3 and a[0] == "create":
+        return cmd_create(a[1], a[2])
+    die("usage: list | remove NAME | create NAME BY | check")
 
 
 main()

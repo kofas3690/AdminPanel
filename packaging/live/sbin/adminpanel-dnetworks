@@ -5,14 +5,20 @@ to them, and remove a network that nothing uses.
 Access to Docker is the same as root, so this helper allows two things only. A network is named by its Docker name, which
 must be one Docker itself lists exactly once. The built-in networks (bridge, host, none) and any network that still has a
 container attached are never removed, and removal is plain `docker network rm` by network ID. It cannot prune, create,
-connect or disconnect anything, or touch containers, images or volumes."""
-import json, os, re, subprocess, sys
+connect or disconnect anything, or touch containers, images or volumes.
+
+6.73.0: `create NAME BY SUBNET INTERNAL` makes a bridge network (labelled adminpanel.created-by=BY). SUBNET is - (Docker
+picks a free range) or a private IPv4 range from /16 to /29 that does not overlap one in use; INTERNAL is yes (the
+containers on it can reach each other but not the internet) or no. Nothing else: no other drivers, no host network,
+no options."""
+import ipaddress, json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 ID_RE = re.compile(r"[0-9a-f]{12,64}")
 BUILTIN = ("bridge", "host", "none")
+BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
 MAX = 200
 MAX_CONTAINERS = 30
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -80,7 +86,8 @@ def inspect(ids):
         conts = sorted(cut((v or {}).get("Name", ""), 100) for v in (d.get("Containers") or {}).values())
         labels = d.get("Labels") or {}
         out[nid] = {"subnets": subnets, "containers": conts[:MAX_CONTAINERS], "container_count": len(conts),
-                    "internal": bool(d.get("Internal")), "project": cut(labels.get("com.docker.compose.project", ""), 64)}
+                    "internal": bool(d.get("Internal")), "project": cut(labels.get("com.docker.compose.project", ""), 64),
+                    "by": cut(labels.get("adminpanel.created-by", ""), 64), "created": cut(d.get("Created", ""), 40)}
     return out
 
 
@@ -100,7 +107,8 @@ def cmd_list():
         out.append({"name": n["name"], "id": n["id"][:12], "driver": n["driver"], "scope": n["scope"],
                     "subnets": d.get("subnets", []), "containers": d.get("containers", []),
                     "container_count": d.get("container_count"), "internal": d.get("internal", False),
-                    "project": d.get("project", ""), "builtin": n["name"] in BUILTIN})
+                    "project": d.get("project", ""), "builtin": n["name"] in BUILTIN, "by": d.get("by", ""),
+                    "created": d.get("created", "")})
     print(json.dumps({"installed": True, "running": True, "networks": out}))
 
 
@@ -126,6 +134,41 @@ def cmd_remove(name):
     print("ok")
 
 
+def cmd_create(name, by, subnet, internal):
+    if not NAME_RE.fullmatch(name or "") or name in BUILTIN or name in ("default", "ingress"):
+        die("A network name has letters, digits, _ . and - (up to 128), starting with a letter or digit, and is not bridge, host or none.")
+    if not BY_RE.fullmatch(by or ""):
+        die("missing who asked for it")
+    if internal not in ("yes", "no"):
+        die("internal is yes or no")
+    nets = networks()
+    if name in nets:
+        die(f"There is already a network called {name}.")
+    args = ["network", "create", "--driver", "bridge", "--label", "adminpanel.created-by=" + by]
+    if subnet != "-":
+        try:
+            net = ipaddress.ip_network(subnet, strict=True)
+        except ValueError:
+            die("The address range is like 172.30.0.0/24 (the first address of the range, then /16 to /29).")
+        if net.version != 4 or not net.is_private or not 16 <= net.prefixlen <= 29:
+            die("The address range must be a private IPv4 range (10.x, 172.16-31.x or 192.168.x) from /16 to /29.")
+        info = inspect([x["id"] for lst in nets.values() for x in lst])
+        for d in info.values():
+            for s in d.get("subnets", []):
+                try:
+                    if ipaddress.ip_network(s.split()[0], strict=False).overlaps(net):
+                        die(f"{subnet} overlaps {s.split()[0]}, which another Docker network uses.")
+                except ValueError:
+                    pass
+        args += ["--subnet", str(net)]
+    if internal == "yes":
+        args.append("--internal")
+    r = docker(*args, name, timeout=60)
+    if r.returncode != 0:
+        die(last_error(r), 1)
+    print("ok")
+
+
 def main():
     a = sys.argv[1:]
     if a == ["list"]:
@@ -134,7 +177,9 @@ def main():
         return print(json.dumps({"ok": True}))
     if len(a) == 2 and a[0] == "remove":
         return cmd_remove(a[1])
-    die("usage: list | remove NAME | check")
+    if len(a) == 5 and a[0] == "create":
+        return cmd_create(*a[1:])
+    die("usage: list | remove NAME | create NAME BY SUBNET|- yes|no | check")
 
 
 main()

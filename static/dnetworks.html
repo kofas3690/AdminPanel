@@ -3,23 +3,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Docker networks</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/dockercards.css">
 <script src="/theme.js"></script>
 <script src="/shell.js" defer></script>
-<style>
-  .tbl-wrap { overflow-x: auto; }
-  .ok { color: var(--ok); }
-  td.m { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; white-space: pre-line; }
-</style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html" class="on">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
 <h1>Docker networks</h1>
-<p class="muted">The virtual networks Docker makes so that containers can reach each other. Each one has an address range, and the containers
-attached to it are listed. A network that no container uses can be removed. The built-in networks (<code>bridge</code>, <code>host</code>,
+<p class="muted">The virtual networks Docker makes so that containers can reach each other by name. Each card shows a network's address range and the
+containers attached to it. A network that no container uses can be removed. The built-in networks (<code>bridge</code>, <code>host</code>,
 <code>none</code>) and any network that still has a container attached are protected, and nothing is forced. A network made by Compose is
 recreated the next time you start that project.</p>
 <p id="err" class="crit"></p>
 <p id="banner" class="muted"></p>
-<div class="tbl-wrap"><table>
-  <thead><tr><th>Network</th><th>Driver</th><th>Address range</th><th>Containers</th><th></th></tr></thead>
-  <tbody id="rows"></tbody>
-</table></div>
+<div id="summary" role="group" aria-label="Show networks by use" hidden></div>
+<p id="bar" hidden><button id="newbtn" type="button">New network</button></p>
+<section id="newform" class="dkform" hidden>
+  <h2>New network</h2>
+  <div class="frow"><label for="nname">Name</label><input id="nname" placeholder="app_net" autocomplete="off" maxlength="128"></div>
+  <div class="frow"><label for="nsub">Address range</label><input id="nsub" placeholder="Docker picks a free one (or e.g. 172.30.0.0/24)" autocomplete="off"></div>
+  <div class="frow"><label for="nint">Internal</label><label><input id="nint" type="checkbox"> no way out to the internet (the containers on it reach only each other)</label></div>
+  <p class="help">A bridge network: containers attached to it reach each other by their names. Choose it under More, Network when you start a new
+  container. An address range must be private (10.x, 172.16–31.x or 192.168.x), from /16 to /29, and not overlap another network's.</p>
+  <p id="nerr" class="crit"></p>
+  <p><button id="ngo" type="button">Make the network</button> <button id="ncancel" type="button">Close</button></p>
+</section>
+<div id="listbox" hidden>
+  <div class="sortbar">
+    <span class="lab">SORT BY:</span>
+    <div class="chips" id="sorts" role="group" aria-label="Sort by"></div>
+    <span class="grow"></span>
+    <span id="count" class="muted"></span>
+    <span class="searchwrap"><input id="q" type="search" placeholder="Search networks…" aria-label="Search networks by name, range, container or project">
+      <button id="qclear" type="button" aria-label="Clear the search" hidden>✕</button></span>
+  </div>
+  <div id="rows"></div>
+</div>
+<script src="/dockercards.js"></script>
 <script src="/page/dnetworks.js"></script>

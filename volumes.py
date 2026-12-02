@@ -42,6 +42,22 @@ def listing(user: str = Depends(current_user)):
         raise HTTPException(500, "The volumes helper returned something unexpected")
 
 
+class Create(BaseModel):
+    name: str = Field(pattern=NAME)
+
+
+@router.post("/create")
+def create(body: Create, request: Request, user: str = Depends(current_user)):
+    """6.73.0: an empty local volume, for a container to keep its data in."""
+    try:
+        run("create", body.name, user, timeout=70)
+    except HTTPException as e:
+        audit(user, request.client.host, "volume_create", target=body.name, ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "volume_create", target=body.name, ok=True)
+    return {"ok": True}
+
+
 @router.post("/remove")
 def remove(body: Remove, request: Request, user: str = Depends(current_user)):
     if body.confirm != body.name:
