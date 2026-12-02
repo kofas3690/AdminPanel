@@ -17,6 +17,7 @@ class Refused(Exception):
 def die(msg, code=2):
     raise Refused(f"{code}:{msg}")
 H["die"] = die
+H["make_missing"] = lambda: None       # 6.81.0: a test never makes folders on the machine it runs on (and cannot, without root)
 NETS = "bridge\nhost\nnone\nshop_default\n"
 H["docker"] = lambda *a, timeout=30: types.SimpleNamespace(returncode=0, stdout=NETS if a[:2] == ("network", "ls") else "", stderr="")
 def build(**spec):

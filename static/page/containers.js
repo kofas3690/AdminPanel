@@ -1,7 +1,7 @@
 /* Containers (6.69.0): a dashboard, and the list with live CPU and memory (one container's details: container.js, 6.77.0). Text only: every
    value from Docker is put on the page with textContent, never as HTML. */
 const $ = (id) => document.getElementById(id);
-let data = null, stats = {}, openId = null, statsTimer = null, isAdmin = false, canAct = false;
+let data = null, stats = {}, openId = null, statsTimer = null, isAdmin = false, canAct = false, vpnInfo = null;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -269,12 +269,16 @@ function lineRow(box, fields) {
 }
 function inp(ph, type, cls) { const i = el("input"); i.placeholder = ph; if (type) i.type = type; if (cls) i.className = cls; i.autocomplete = "off"; return i; }
 function addPort() {
-  const h = inp("on this machine", "number"), c = inp("in the container", "number"), p = el("select"), lab = el("label"), lo = el("input");
+  const h = inp("on this machine", "number"), c = inp("in the container", "number"), p = el("select"), on = el("select");
   h.min = c.min = 1; h.max = c.max = 65535;
   for (const v of ["tcp", "udp"]) p.append(new Option(v, v));
-  lo.type = "checkbox"; lab.append(lo, document.createTextNode(" this machine only"));
-  const row = lineRow($("nports"), [h, el("span", "→"), c, p, lab]);
-  row.get = () => ({ host: +h.value, container: +c.value, proto: p.value, ip: lo.checked ? "127.0.0.1" : "" });
+  // 6.81.0: where it listens: everywhere, this machine only, or the Quick VPN only (TCP)
+  on.append(new Option("all addresses", ""), new Option("this machine only", "127.0.0.1"));
+  if (vpnInfo && vpnInfo.vpn) on.append(new Option("VPN only (" + vpnInfo.address + ")", "vpn"));
+  on.title = "Who can reach this port";
+  p.onchange = () => { if (p.value === "udp" && on.value === "vpn") on.value = ""; on.querySelector('option[value="vpn"]')?.toggleAttribute("disabled", p.value === "udp"); };
+  const row = lineRow($("nports"), [h, el("span", "→"), c, p, on]);
+  row.get = () => ({ host: +h.value, container: +c.value, proto: p.value, ip: on.value });
 }
 function addVol() {
   const s = inp("app_data or /srv/app", "", "wide"), t = inp("/data (in the container)", "", "wide"), lab = el("label"), ro = el("input");
@@ -363,12 +367,13 @@ async function startNew() {
     env: [...$("nenv").children].map((r) => r.get()).filter((e) => e[0]),
     network: $("nnet").value, user: $("nuser").value.trim(), command,
     memory_mb: $("nmem").value ? Math.round(+$("nmem").value) : null, cpus: $("ncpus").value ? +$("ncpus").value : null,
+    shm_mb: $("nshm").value ? Math.round(+$("nshm").value) : null,
   };
   if (!spec.image) { $("nerr").textContent = "Choose an image."; return; }
   for (const p of spec.ports) if (!(p.host >= 1 && p.host <= 65535 && p.container >= 1 && p.container <= 65535)) { $("nerr").textContent = "Each port needs both numbers, from 1 to 65535."; return; }
   for (const v of spec.volumes) if (!v.source || !v.target.startsWith("/")) { $("nerr").textContent = "Each volume needs a name or folder, and a place in the container starting with /."; return; }
   const lines = [`Start a container from ${spec.image}` + (spec.name ? ` called ${spec.name}` : "") + "?"];
-  for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
+  for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip === "vpn" ? "the VPN only (" + vpnInfo.address + ")" : p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
   for (const v of spec.volumes) lines.push(`  ${v.source} → ${v.target}${v.read_only ? " (read only)" : ""}`);
   const ro = spec.volumes.filter((v) => v.read_only && writable(v.target)).map((v) => v.target);
   if (ro.length) lines.push("", `Careful: ${ro.join(", ")} ${ro.length === 1 ? "is" : "are"} read only, but apps usually save their settings or data there. ` +
@@ -380,7 +385,11 @@ async function startNew() {
   const { job } = await r.json();
   follow(job, "Start " + (spec.name || spec.image), async (j) => {
     $("ngo").disabled = false;
-    if (j.status === "done") { $("newform").hidden = true; await load(); loadDash(); if (j.result && j.result.id) openDetail(j.result.id); }
+    if (j.status === "done") {
+      $("newform").hidden = true; await load(); loadDash();
+      if (spec.ports.some((p) => p.ip === "vpn")) loadVpn();          // 6.81.0: stay, so the VPN address in the job's lines can be read
+      else if (j.result && j.result.id) openDetail(j.result.id);
+    }
     else $("nerr").textContent = j.error || "It did not start.";
   });
 }
@@ -409,6 +418,7 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
   loadDash(); loadStats();
   if (isAdmin) resumeJobs();
   drawUpdateBar();
+  if (isAdmin) loadVpn();
   if (isAdmin) {                                    // 6.76.0: app logos on or off (for everyone; administrators choose)
     try { const r = await api("/api/containers/logos"); if (r.ok) $("logoson").checked = (await r.json()).enabled; } catch (e) {}
     $("logoson").onchange = async () => {
@@ -458,4 +468,41 @@ $("upddaily").onchange = async () => {
   const r = await api("/api/containers/updates/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: $("upddaily").checked }) });
   if (!r.ok) $("err").textContent = await errText(r);
   drawUpdateBar();
+};
+
+/* ---- 6.81.0: container ports on the Quick VPN only (administrators) */
+async function loadVpn() {
+  const r = await api("/api/containers/vpnports");
+  if (!r.ok) return;
+  vpnInfo = await r.json();
+  $("vpnsec").hidden = !vpnInfo.vpn;
+  if (!vpnInfo.vpn) return;
+  $("vpnaddr").textContent = vpnInfo.address;
+  const box = $("vpnlist"); box.replaceChildren();
+  if (!vpnInfo.ports.length) box.append(el("p", "None yet.", "muted"));
+  for (const p of vpnInfo.ports) {
+    const row = el("p"), url = `https://${vpnInfo.address}:${p.port}`;
+    row.append(el("b", String(p.port)), document.createTextNode(` → 127.0.0.1:${p.port} `),
+      el("span", p.active ? (p.target ? "on the VPN" : "on the VPN, but nothing answers on 127.0.0.1:" + p.port + " yet") : "not listening",
+         "state " + (p.active && p.target ? "up" : "amber")));
+    row.append(document.createTextNode(` ${vpnInfo.address}:${p.port} `));
+    const rm = el("button", "Remove"); rm.type = "button";
+    rm.onclick = async () => {
+      if (!confirm(`Stop passing port ${p.port} from the VPN? The container keeps running; it is then reachable from this server only.`)) return;
+      const x = await api("/api/containers/vpnports/remove", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ port: p.port }) });
+      if (!x.ok) $("err").textContent = await errText(x);
+      loadVpn();
+    };
+    row.append(rm);
+    row.title = "For a web app: " + url;
+    box.append(row);
+  }
+}
+$("vpnadd").onclick = async () => {
+  const port = +$("vpnport").value;
+  $("err").textContent = "";
+  if (!(port >= 1 && port <= 65535)) { $("err").textContent = "Type a port from 1 to 65535."; return; }
+  const r = await api("/api/containers/vpnports/add", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ port }) });
+  if (!r.ok) { $("err").textContent = await errText(r); return; }
+  $("vpnport").value = ""; loadVpn();
 };

@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-vpnports list, /usr/local/sbin/adminpanel-vpnports add *, /usr/local/sbin/adminpanel-vpnports remove *, /usr/local/sbin/adminpanel-vpnports check

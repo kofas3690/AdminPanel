@@ -1,0 +1,175 @@
+#!/usr/bin/python3 -I
+"""Root helper (6.81.0): a container's port on the Quick VPN only.
+
+Quick VPN keeps VPN devices to this server alone: what arrives on adminvpn may go to this server's own addresses and
+nowhere else. A port Docker publishes is not answered by this server: Docker forwards it into the container's own
+network (172.17.x.x), which that rule refuses, so a VPN device waits until it gives up. Opening that rule would also open
+every container's network to the VPN.
+
+Instead, the container publishes its port on 127.0.0.1 only ("this machine only"), and a small systemd socket listens
+on this server's VPN address with the same port and hands each connection to 127.0.0.1 (systemd-socket-proxyd, part of
+systemd). For the VPN this is traffic to this server itself, so the isolation stays as it is, and the port cannot be
+reached from the internet or the local network at all, whatever the cloud firewall or Docker's rules say.
+TCP only (a web page, an app, a database): systemd-socket-proxyd does not carry UDP.
+
+  list                    the ports on the VPN, whether each is listening, and whether something answers on 127.0.0.1
+  add PORT BY             listen on VPN-ADDRESS:PORT and pass to 127.0.0.1:PORT; opens PORT to the VPN in ufw
+  remove PORT             the reverse
+  check                   the helper answers (and systemd-socket-proxyd is there)"""
+import ipaddress, json, os, re, subprocess, sys
+
+IFACE = "adminvpn"
+UNIT_DIR = "/etc/systemd/system"
+PREFIX = "adminpanel-vpnport-"
+PROXYD = next((p for p in ("/usr/lib/systemd/systemd-socket-proxyd", "/lib/systemd/systemd-socket-proxyd") if os.path.exists(p)), "")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
+RESERVED = {22, 80, 443, 8443}                      # ssh, the web server, the panel (the VPN itself is UDP)
+COMMENT = "adminpanel-vpnport"
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def run(*a, timeout=30):
+    try:
+        return subprocess.run(list(a), capture_output=True, text=True, errors="replace", env=ENV, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(a, 1, "", str(e))
+
+
+def vpn():
+    """(address, network) of Quick VPN on this server, or (None, None) when it is not set up."""
+    r = run("ip", "-4", "-o", "addr", "show", "dev", IFACE)
+    m = re.search(r"\binet (\d+\.\d+\.\d+\.\d+/\d+)", r.stdout or "")
+    if r.returncode != 0 or not m:
+        return None, None
+    i = ipaddress.ip_interface(m.group(1))
+    return str(i.ip), str(i.network)
+
+
+def port_of(v):
+    if not re.fullmatch(r"\d{1,5}", v or "") or not 1 <= int(v) <= 65535:
+        die("A port is a number from 1 to 65535.")
+    return int(v)
+
+
+def listening(port):
+    """The local addresses something listens on with this TCP port."""
+    r = run("ss", "-Hltn", f"sport = :{port}")
+    return [ln.split()[3] for ln in (r.stdout or "").splitlines() if len(ln.split()) >= 4]
+
+
+def units(port):
+    return os.path.join(UNIT_DIR, f"{PREFIX}{port}.socket"), os.path.join(UNIT_DIR, f"{PREFIX}{port}.service")
+
+
+def ports():
+    try:
+        names = os.listdir(UNIT_DIR)
+    except OSError:
+        return []
+    return sorted(int(m.group(1)) for n in names if (m := re.fullmatch(re.escape(PREFIX) + r"(\d{1,5})\.socket", n)))
+
+
+def by_of(port):
+    try:
+        with open(units(port)[0]) as fh:
+            m = re.search(r"^# by (\S+)$", fh.read(), re.M)
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+def cmd_list():
+    addr, net = vpn()
+    out = []
+    for p in ports():
+        state = run("systemctl", "is-active", f"{PREFIX}{p}.socket").stdout.strip()
+        lst = listening(p)
+        out.append({"port": p, "active": state == "active", "by": by_of(p), "target": any(a.startswith("127.0.0.1:") for a in lst),
+                    "url_host": addr or ""})
+    print(json.dumps({"vpn": bool(addr), "address": addr or "", "network": net or "", "proxyd": bool(PROXYD), "ports": out}))
+
+
+def ufw(*args):
+    if os.path.exists("/usr/sbin/ufw") and "Status: active" in run("/usr/sbin/ufw", "status").stdout:
+        return run("/usr/sbin/ufw", *args)
+    return None
+
+
+def cmd_add(port, by):
+    if not BY_RE.fullmatch(by or ""):
+        die("missing who asked for it")
+    if not PROXYD:
+        die("systemd-socket-proxyd is missing (it is part of systemd).", 1)
+    if port in RESERVED:
+        die(f"Port {port} is used by the system itself (ssh, the web server, the panel or the VPN). Choose another.")
+    addr, net = vpn()
+    if not addr:
+        die("Quick VPN is not set up on this server, so there is no VPN address to listen on. Set it up on the VPN page first.")
+    if port in ports():
+        die(f"Port {port} is on the VPN already.")
+    lst = listening(port)
+    clash = [a for a in lst if not a.startswith(("127.", "[::1]"))]
+    if clash:
+        die(f"Something already listens on port {port} on other addresses ({', '.join(clash[:3])}). If it is a container, publish "
+            "its port on this machine only (127.0.0.1); a port on all addresses is reachable outside the VPN too.")
+    sock, svc = units(port)
+    with open(sock + ".new", "w") as fh:
+        fh.write(f"# Installed by the adminpanel package (VPN ports, 6.81.0).\n# by {by}\n[Unit]\n"
+                 f"Description=AdminPanel: port {port} on the VPN, passed to this machine's 127.0.0.1:{port}\n"
+                 f"[Socket]\nListenStream={addr}:{port}\nFreeBind=yes\n\n[Install]\nWantedBy=sockets.target\n")
+    with open(svc + ".new", "w") as fh:
+        fh.write(f"# Installed by the adminpanel package (VPN ports, 6.81.0).\n[Unit]\nDescription=AdminPanel: VPN port {port} to 127.0.0.1:{port}\n"
+                 f"Requires={PREFIX}{port}.socket\nAfter={PREFIX}{port}.socket\n\n[Service]\nExecStart={PROXYD} 127.0.0.1:{port}\n"
+                 "DynamicUser=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectSystem=strict\nProtectHome=yes\nNoNewPrivileges=yes\n"
+                 "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nProtectKernelTunables=yes\nProtectControlGroups=yes\n")
+    os.replace(sock + ".new", sock)
+    os.replace(svc + ".new", svc)
+    run("systemctl", "daemon-reload")
+    r = run("systemctl", "enable", "--now", f"{PREFIX}{port}.socket")
+    if r.returncode != 0:
+        cmd_remove(port, quiet=True)
+        why = (r.stderr or r.stdout or "").strip().splitlines()
+        die("Could not start listening: " + (why[-1][:300] if why else "systemctl failed"), 1)
+    ufw("allow", "from", net, "to", addr, "port", str(port), "proto", "tcp", "comment", COMMENT)
+    print(json.dumps({"ok": True, "port": port, "address": addr, "target": any(a.startswith("127.0.0.1:") for a in lst)}))
+
+
+def cmd_remove(port, quiet=False):
+    if port not in ports():
+        if quiet:
+            return
+        die(f"Port {port} is not on the VPN.")
+    for u in (f"{PREFIX}{port}.socket", f"{PREFIX}{port}.service"):
+        run("systemctl", "disable", "--now", u)
+    for f in units(port):
+        try:
+            os.unlink(f)
+        except FileNotFoundError:
+            pass
+    run("systemctl", "daemon-reload")
+    addr, net = vpn()
+    if addr:
+        ufw("delete", "allow", "from", net, "to", addr, "port", str(port), "proto", "tcp")
+    if not quiet:
+        print(json.dumps({"ok": True, "port": port}))
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["list"]:
+        return cmd_list()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True, "proxyd": bool(PROXYD)}))
+    if len(a) == 3 and a[0] == "add":
+        return cmd_add(port_of(a[1]), a[2])
+    if len(a) == 2 and a[0] == "remove":
+        return cmd_remove(port_of(a[1]))
+    die("usage: list | add PORT BY | remove PORT | check")
+
+
+main()

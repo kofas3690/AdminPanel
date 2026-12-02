@@ -215,7 +215,8 @@ class Port(BaseModel):
     host: int = Field(ge=1, le=65535)
     container: int = Field(ge=1, le=65535)
     proto: Literal["tcp", "udp"] = "tcp"
-    ip: Literal["", "0.0.0.0", "127.0.0.1", "::", "::1"] = ""     # nosec B104: the choices a person may pick for a published port, not a bind here
+    ip: Literal["", "0.0.0.0", "127.0.0.1", "::", "::1", "vpn"] = ""     # nosec B104: the choices a person may pick for a published port, not a bind here
+    # 6.81.0: "vpn" = published on 127.0.0.1, then passed on from the Quick VPN address (vpnports.py)
 
 
 class Vol(BaseModel):
@@ -237,9 +238,10 @@ class RunSpec(BaseModel):
     network: str = Field("", max_length=128)
     user: str = Field("", max_length=65)
     command: List[str] = Field(default_factory=list, max_length=50)
+    shm_mb: Optional[int] = Field(None, ge=0, le=65536)              # 6.81.0: shared memory (/dev/shm) in MB
 
 
-def _run_worker(j, spec, ip):
+def _run_worker(j, spec, ip, vpn_ports=()):
     # 6.71.1: the helper prints a download's progress line by line, then RESULT {"id": ...}
     cid, err = "", ""
     try:
@@ -264,6 +266,13 @@ def _run_worker(j, spec, ip):
         err = j["lines"][-1] if j["lines"] else "docker run failed"
     else:
         _feed(j, "Started " + (spec.get("name") or cid[:12]))
+        for port in vpn_ports:                       # 6.81.0: "VPN only": now pass the port on from the VPN address
+            try:
+                import vpnports
+                out = vpnports.add(port, j["by"], ip)
+                _feed(j, f"Port {port} is on the VPN: {out.get('address')}:{port}")
+            except HTTPException as e:
+                _feed(j, f"The container runs, but port {port} could not be put on the VPN: {str(e.detail)[:200]}")
     _finish(j, ok, err, {"id": cid} if ok else None)
     audit(j["by"], ip, "container_run", target=(spec.get("name") or cid[:12] or "-")[:100], image=spec["image"][:200], ok=ok,
           **({} if ok else {"error": err[-200:]}))
@@ -273,11 +282,25 @@ def _run_worker(j, spec, ip):
 def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
     spec = body.model_dump()
     spec["by"] = user
-    for k in ("memory_mb", "cpus"):
+    for k in ("memory_mb", "cpus", "shm_mb"):
         if not spec[k]:
             spec.pop(k)
+    vpn_ports = [p["host"] for p in spec["ports"] if p["ip"] == "vpn"]
+    if vpn_ports:                                    # 6.81.0: checked before anything starts
+        if any(p["proto"] != "tcp" for p in spec["ports"] if p["ip"] == "vpn"):
+            raise HTTPException(400, "Only TCP ports can be on the VPN only.")
+        import vpnports
+        v = vpnports.info()
+        if not v.get("vpn"):
+            raise HTTPException(400, "Quick VPN is not set up on this server, so a port cannot be on the VPN only. Set it up on the VPN page first.")
+        taken = sorted(set(vpn_ports) & {x["port"] for x in v.get("ports", [])})
+        if taken:
+            raise HTTPException(400, f"Port {taken[0]} is on the VPN already, for another container. Choose another port on this machine.")
+        for p in spec["ports"]:
+            if p["ip"] == "vpn":
+                p["ip"] = "127.0.0.1"
     j = _new_job("run", "Start " + (body.name or body.image), user)
-    threading.Thread(target=_run_worker, args=(j, spec, request.client.host), daemon=True).start()
+    threading.Thread(target=_run_worker, args=(j, spec, request.client.host, vpn_ports), daemon=True).start()
     return {"job": j["id"]}
 
 

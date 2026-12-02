@@ -2,10 +2,17 @@
 set -e
 case "$1" in
 remove|purge)
-    for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-remote-apt adminpanel-remote-clock; do
+    for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-vpnports adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-remote-apt adminpanel-remote-clock; do
         rm -f "/etc/sudoers.d/$n"
     done
     rm -f /etc/nginx/sites-enabled/adminpanel.conf
+    # 6.81.0: container ports on the VPN go with the panel that made them
+    for u in /etc/systemd/system/adminpanel-vpnport-*.socket; do
+        [ -e "$u" ] || continue
+        b=$(basename "$u" .socket)
+        if [ -d /run/systemd/system ]; then systemctl disable --now "$b.socket" "$b.service" >/dev/null 2>&1 || true; fi
+        rm -f "$u" "/etc/systemd/system/$b.service"
+    done
     rm -f /etc/systemd/system/multi-user.target.wants/adminpanel.service \
           /etc/systemd/system/multi-user.target.wants/adminpanel-net-recover.service \
           /etc/systemd/system/timers.target.wants/adminpanel-backup.timer

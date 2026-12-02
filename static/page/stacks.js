@@ -239,6 +239,7 @@
     if (!r.ok) { $("err").textContent = await errText(r); return; }
     data = await r.json();
     $("stacksec").hidden = !data.installed;
+    $("nocompose").hidden = data.compose !== false;            // 6.81.0
     if (data.base) $("sbase").textContent = data.base;
     const box = $("stacklist"); box.replaceChildren();
     if (!data.stacks.length) box.append(el("div", "No stacks yet. Make one with New stack.", "empty"));

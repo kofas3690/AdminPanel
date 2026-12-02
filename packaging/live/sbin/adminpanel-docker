@@ -256,6 +256,31 @@ def host_path_ok(p):
     return norm
 
 
+def docker_error(text, default="failed"):
+    """6.81.0: the line of Docker's answer that says what went wrong. Docker ends with "See 'docker run --help'." (or
+    "Run 'docker run --help' for more information"), which hides the real reason on the line before it."""
+    lines = [ANSI.sub("", x).strip() for x in str(text or "").splitlines()]
+    lines = [x for x in lines if x and not re.match(r"^(See|Run) 'docker( [a-z]+)* --help'", x)]
+    best = next((x for x in reversed(lines) if "Error response from daemon" in x), None) or (lines[-1] if lines else default)
+    best = re.sub(r"^docker: ", "", best)
+    return cut(re.sub(r"^Error response from daemon: ", "", best), 400)
+
+
+MISSING = []           # 6.81.0: folders build_run found missing; cmd_run makes them (as `docker run -v` would) before it starts
+
+
+def make_missing():
+    """Makes the folders build_run found missing (checked by host_path_ok already, as written and where they lead)."""
+    for d in MISSING:
+        try:
+            os.makedirs(d, mode=0o755)
+            print(f"Made the folder {d} (it did not exist).", flush=True)
+        except FileExistsError:
+            pass
+        except OSError as e:
+            die(f"Could not make the folder {d}: {cut(e.strerror or e, 120)}", 1)
+
+
 def port_ok(v, what):
     if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 65535:
         bad(f"{what} must be a number from 1 to 65535.")
@@ -267,7 +292,7 @@ def build_run(spec, labels=()):
     the container's own labels carried over by recreate; the page itself cannot send any."""
     if not isinstance(spec, dict):
         bad("The description is not an object.")
-    known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by"}
+    known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by", "shm_mb"}
     extra = sorted(set(spec) - known_keys)
     if extra:
         bad("Unknown settings: " + ", ".join(cut(x, 30) for x in extra[:5]))
@@ -315,6 +340,8 @@ def build_run(spec, labels=()):
         if isinstance(src, str) and src.startswith("/"):
             src = host_path_ok(src)
             kind = "bind"
+            if not os.path.lexists(src) and src not in MISSING:
+                MISSING.append(src)
         elif isinstance(src, str) and VOLNAME_RE.fullmatch(src):
             kind = "volume"
         else:
@@ -341,6 +368,11 @@ def build_run(spec, labels=()):
         if not isinstance(cpus, (int, float)) or isinstance(cpus, bool) or not 0.05 <= cpus <= 256:
             bad("The CPU limit is a number such as 0.5 or 2.")
         args += ["--cpus", f"{float(cpus):g}"]
+    shm = spec.get("shm_mb")                         # 6.81.0: shared memory (/dev/shm); desktops in a browser want 1024
+    if shm not in (None, 0, 64):
+        if not isinstance(shm, int) or isinstance(shm, bool) or not 1 <= shm <= 65536:
+            bad("Shared memory is a number of MB from 1 to 65536.")
+        args += ["--shm-size", f"{shm}m"]
     net = spec.get("network") or ""
     if net:
         if not isinstance(net, str) or not VOLNAME_RE.fullmatch(net):
@@ -405,11 +437,17 @@ def cmd_run():
         print(f"{image} is not here yet; downloading it first.", flush=True)
         if stream_pull(image) != 0:
             die(f"Could not download {image}.", 1)
+    make_missing()
     print("Starting the container...", flush=True)
     r = docker(*args, timeout=300)
     if r.returncode != 0:
-        err = (r.stderr or r.stdout or "docker run failed").strip().splitlines()
-        die(cut(ANSI.sub("", err[-1] if err else "docker run failed"), 300), 1)
+        name = spec.get("name") or ""
+        if name:                                     # a start that failed (a port in use...) leaves a created container behind
+            left = docker("ps", "-a", "-q", "--no-trunc", "--filter", f"name=^/{name}$", "--filter", "status=created", timeout=20).stdout.split()
+            for x in left[:1]:
+                if ID_RE.fullmatch(x):
+                    docker("rm", x, timeout=60)
+        die(docker_error((r.stderr or "") + "\n" + (r.stdout or ""), "docker run failed"), 1)
     cid = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
     print("RESULT " + json.dumps({"id": cid if ID_RE.fullmatch(cid) else ""}), flush=True)
 
@@ -421,8 +459,7 @@ def cmd_remove(cid):
         bad("Stop the container first; only a container that is not running can be removed.")
     r = docker("rm", cid, timeout=60)
     if r.returncode != 0:
-        err = (r.stderr or r.stdout or "failed").strip().splitlines()
-        die(cut(err[-1] if err else "failed", 240), 1)
+        die(docker_error((r.stderr or "") + "\n" + (r.stdout or "")), 1)
     print("ok")
 
 
@@ -542,8 +579,9 @@ def spec_from(c, img):
     for k, what in (("PidMode", "the host's processes"), ("IpcMode", "shared memory"), ("UsernsMode", "a user namespace")):
         if hc.get(k) not in (None, "", "private", "shareable"):
             probs.append(what)
-    if (hc.get("ShmSize") or 0) not in (0, 67108864):
-        probs.append("a /dev/shm size")
+    shm = hc.get("ShmSize") or 0
+    if shm not in (0, 67108864) and (shm % 1048576 or not 1 <= shm // 1048576 <= 65536):
+        probs.append("a /dev/shm size that is not whole MB")
     if (hc.get("LogConfig") or {}).get("Config"):
         probs.append("log options")
     if hc.get("Runtime") not in (None, "", "runc"):
@@ -608,6 +646,8 @@ def spec_from(c, img):
         spec["memory_mb"] = mem // 1048576
     if hc.get("NanoCpus"):
         spec["cpus"] = round(hc["NanoCpus"] / 1e9, 3)
+    if shm not in (0, 67108864) and not shm % 1048576:
+        spec["shm_mb"] = shm // 1048576                 # 6.81.0: carried over
     keep = [(k, v) for k, v in sorted(labels.items()) if k not in (ic.get("Labels") or {}) or (ic.get("Labels") or {}).get(k) != v]
     keep = [(k, v) for k, v in keep if k != "adminpanel.created-by"]
     for k, v in keep:
@@ -638,6 +678,7 @@ def cmd_recreate(cid, by):
     made_by = ((c.get("Config") or {}).get("Labels") or {}).get("adminpanel.created-by") or ""
     spec["by"] = made_by if PANEL_USER_RE.fullmatch(made_by) else by        # who made it stays; else who recreated it
     args = build_run(spec, labels)                  # the same checks as a new container (folders, names...)
+    make_missing()
     name, image = spec["name"], spec["image"]
     print(f"Looking for a newer version of {image}...", flush=True)
     if stream_pull(image) != 0:
@@ -668,8 +709,7 @@ def cmd_recreate(cid, by):
     r = docker(*args, timeout=300)
     new_id = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
     if not ID_RE.fullmatch(new_id):
-        err = (r.stderr or r.stdout or "docker run failed").strip().splitlines()
-        put_back("The new container did not start: " + cut(ANSI.sub("", err[-1] if err else "docker run failed"), 240) + ".")
+        put_back("The new container did not start: " + docker_error((r.stderr or "") + "\n" + (r.stdout or ""), "docker run failed") + ".")
     if not running:
         docker("stop", new_id, timeout=120)
     if docker("rm", cid, timeout=60).returncode != 0:

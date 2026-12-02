@@ -165,6 +165,16 @@ document.getElementById("add").addEventListener("submit", async (e) => {
 });
 
 load();
+// 6.81.0: say so when Docker publishes ports past these rules
+(async () => {
+  try {
+    const r = await api("/api/containers");
+    if (!r.ok) return;
+    const d = await r.json();
+    const open = (d.containers || []).filter((c) => /(^|, )(0\.0\.0\.0|\[?::\]?):\d+->/.test(c.ports || ""));
+    document.getElementById("dockernote").hidden = !(d.installed && d.running && open.length);
+  } catch (e) {}
+})();
 loadStale();
 
 document.getElementById("enable").addEventListener("click", () => enableFw());

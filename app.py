@@ -90,6 +90,7 @@ from databases import router as databases_router
 from images import router as images_router
 from containericons import router as containericons_router
 import imageupdates                    # 6.80.0: which containers have a newer image
+from vpnports import router as vpnports_router      # 6.81.0: container ports on the VPN only
 from volumes import router as volumes_router
 from dnetworks import router as dnetworks_router
 from schedule import router as schedule_router
@@ -176,6 +177,7 @@ app.include_router(databases_router)
 app.include_router(images_router)
 app.include_router(containericons_router)
 app.include_router(imageupdates.router)
+app.include_router(vpnports_router)
 app.include_router(volumes_router)
 app.include_router(dnetworks_router)
 app.include_router(schedule_router)

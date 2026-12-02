@@ -135,7 +135,7 @@ check("ALL)" not in rule.replace("(root)", "") and "adminpanel-stacks *" not in 
 b = open("packaging/build.sh").read()
 check(" stacks " in b[b.index("HELPERS=("):].split("\n")[0] and "python3-yaml" in b, "build.sh: the helper and python3-yaml")
 sc = open("packaging/files/usr/sbin/adminpanel-selfcheck").read()
-check("adminpanel-stacks adminpanel-schedule" in sc and " dnetworks stacks " in sc and "adminpanel-stacks check" in sc, "the self-check")
+check("adminpanel-stacks adminpanel-vpnports adminpanel-schedule" in sc and " dnetworks stacks vpnports " in sc and "adminpanel-stacks check" in sc, "the self-check")
 check("adminpanel-stacks" in open("packaging/debian/postrm").read(), "postrm removes the sudo rule")
 
 # ---- the routes, with a stand-in for sudo

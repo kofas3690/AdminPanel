@@ -32,6 +32,14 @@ Compose projects have their own tab.</p>
 <p id="updbar" class="muted" hidden><span id="updtext"></span> <button id="updnow" type="button">Check now</button>
   <label id="updlab" title="Once a day the panel asks each image's registry (Docker Hub, GitHub...) whether there is a newer version. Nothing is downloaded or changed: you choose when to Recreate. Containers with a newer image also show on the Alerts page and the phone."><input type="checkbox" id="upddaily"> Check every day</label></p>
 <div id="summary" role="group" aria-label="Show containers by state" hidden></div>
+<section id="vpnsec" class="dkform" hidden>
+  <h2>Ports on the VPN</h2>
+  <p class="help">Quick VPN lets its devices reach this server only, so a port Docker publishes on all addresses times out over the VPN. A port listed here
+  is passed on from this server's VPN address (<code id="vpnaddr"></code>) to the same port on 127.0.0.1: publish the container's port on
+  <b>this machine only</b>, then add the port here. New container does both when you choose <b>VPN only</b>. It cannot be reached from anywhere else.</p>
+  <div id="vpnlist"></div>
+  <p><input id="vpnport" type="number" min="1" max="65535" placeholder="port, e.g. 3001" style="width:12em"> <button id="vpnadd" type="button">Add to the VPN</button></p>
+</section>
 <p id="adminbar" hidden><button id="newbtn">New container</button> <button id="pullbtn">Download an image</button>
   <label id="logoslab" class="muted" title="Logos of known apps (Jellyfin, nginx, PostgreSQL...) from the open dashboard-icons catalog on GitHub, downloaded once and kept on this machine. Off: nothing is downloaded and the usual icon shows."><input type="checkbox" id="logoson"> Show app logos</label></p>
 <section id="pullbox" hidden>
@@ -52,8 +60,10 @@ Compose projects have their own tab.</p>
     <option value="on-failure">Only when it fails</option><option value="no">Never</option></select></div>
   <h3>Published ports</h3>
   <div class="lines" id="nports"></div><button type="button" id="addport">Add a port</button>
-  <p class="help">The port on this machine, then the port inside the container. "This machine only" listens on 127.0.0.1, so only this server (and its web server) can reach it.
-  The firewall may still need the port opened.</p>
+  <p class="help">The port on this machine, then the port inside the container, then who can reach it. <b>All addresses</b>: anyone who can reach this
+  server; ufw's rules do <i>not</i> apply to ports Docker publishes, so only a firewall in front of the server (a cloud firewall, your router) limits it.
+  <b>This machine only</b> (127.0.0.1): only this server and its web server. <b>VPN only</b>: only devices on Quick VPN, at this server's VPN address
+  (TCP; shown when Quick VPN is set up).</p>
   <h3>Volumes and folders</h3>
   <div class="lines" id="nvols"></div><button type="button" id="addvol">Add a volume or folder</button>
   <p class="help">A name (such as <code>app_data</code>) is a Docker volume, made if it does not exist. A path starting with / is a folder on this machine, such as /srv/app.
@@ -64,6 +74,7 @@ Compose projects have their own tab.</p>
   <div class="frow"><label for="nnet">Network</label><select id="nnet"><option value="">Docker's default (bridge)</option></select></div>
   <div class="frow"><label for="nmem">Memory limit (MB)</label><input id="nmem" type="number" min="0" placeholder="none"></div>
   <div class="frow"><label for="ncpus">CPU limit</label><input id="ncpus" type="number" min="0" step="0.1" placeholder="none (e.g. 0.5 or 2)"></div>
+  <div class="frow"><label for="nshm">Shared memory (MB)</label><input id="nshm" type="number" min="0" placeholder="Docker's 64 (desktops in a browser want 1024)"></div>
   <div class="frow"><label for="nuser">Run as user</label><input id="nuser" placeholder="the image's default (e.g. 1000 or 1000:1000)" autocomplete="off"></div>
   <div class="frow"><label for="ncmd">Command</label><input id="ncmd" placeholder="the image's default" autocomplete="off"></div>
   <p class="help">The command is split into words like a shell would ("quotes" keep spaces), but no shell runs it.</p>

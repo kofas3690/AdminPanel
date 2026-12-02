@@ -64,9 +64,22 @@ def docker(*args, timeout=60, stdin=None):
         die("Docker did not answer in time", 1)
 
 
+NO_COMPOSE = ("Docker Compose is not installed on this server. Install it, then try again: sudo apt install docker-compose-v2 "
+              "(Ubuntu), docker-compose (Debian 13) or docker-compose-plugin (Docker's own packages).")
+
+
 def last_error(r, default="failed"):
-    e = CTRL.sub("", ANSI.sub("", (r.stderr or r.stdout or default))).strip().splitlines()
-    return cut(e[-1] if e else default, 300)
+    """6.81.0: the line that says what went wrong, not Docker's closing "Run 'docker --help' for more information"."""
+    text = CTRL.sub("", ANSI.sub("", (r.stderr or "") + "\n" + (r.stdout or "")))
+    if re.search(r"'compose' is not a docker command|unknown shorthand flag: 'p' in -p|unknown command \"compose\"", text):
+        return NO_COMPOSE
+    e = [x.strip() for x in text.splitlines() if x.strip() and not re.match(r"^(See|Run) 'docker[ a-z]* --help'", x.strip())]
+    best = next((x for x in reversed(e) if "Error response from daemon" in x), None) or (e[-1] if e else default)
+    return cut(re.sub(r"^(docker: )?(Error response from daemon: )?", "", best), 300)
+
+
+def has_compose():
+    return docker("compose", "version", timeout=20).returncode == 0
 
 
 def folder(name):
@@ -216,7 +229,8 @@ def check_text(name, text):
             fh.write(text)
         r = docker("compose", "-p", name, "--project-directory", home, "-f", f, "config", "--format", "json", timeout=60)
     if r.returncode != 0:
-        return ["Docker Compose says: " + last_error(r)], None
+        why = last_error(r)
+        return [why if why == NO_COMPOSE else "Docker Compose says: " + why], None
     try:
         cfg = json.loads(r.stdout)
     except ValueError:
@@ -305,7 +319,7 @@ def cmd_list():
         out.append({"name": n, "status": ps.get(n, ""), "by": cut(m.get("by", ""), 64), "saved": m.get("saved") if isinstance(m.get("saved"), int) else None,
                     "services": [x for x in (m.get("services") or []) if isinstance(x, dict)][:50], "path": compose_file(n),
                     "containers": cs.get(n, [])[:50]})
-    print(json.dumps({"installed": True, "base": BASE, "stacks": out}))
+    print(json.dumps({"installed": True, "compose": has_compose(), "base": BASE, "stacks": out}))
 
 
 def cmd_read(name):

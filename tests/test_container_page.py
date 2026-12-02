@@ -15,6 +15,7 @@ exec(compile(src.rstrip()[: -len("main()")], "adminpanel-docker", "exec"), H)
 class Refused(Exception):
     pass
 H["die"] = lambda msg, code=2: (_ for _ in ()).throw(Refused(msg))
+H["make_missing"] = lambda: None       # 6.81.0: a test never makes folders on the machine it runs on (and cannot, without root)
 OLD, NEW, CID, NID = "sha256:" + "1" * 64, "sha256:" + "2" * 64, "a" * 64, "b" * 64
 IMG = {"Id": OLD, "Config": {"Env": ["PATH=/usr/bin", "LANG=C.UTF-8"], "Cmd": ["/jellyfin/jellyfin"], "User": "", "Labels": {"org.opencontainers.image.version": "10.10"},
                              "Entrypoint": None, "WorkingDir": ""}}
@@ -58,7 +59,7 @@ for change, why in (({("HostConfig", "Privileged"): True}, "privileged"), ({("Ho
                     ({("HostConfig", "NetworkMode"): "host"}, "network mode host"), ({("HostConfig", "PidMode"): "host"}, "processes"),
                     ({("HostConfig", "PortBindings"): {"80/tcp": [{"HostIp": "", "HostPort": ""}]}}, "random port"),
                     ({("HostConfig", "LogConfig"): {"Type": "json-file", "Config": {"max-size": "10m"}}}, "log options"),
-                    ({("HostConfig", "ShmSize"): 1 << 30}, "/dev/shm"), ({("Config", "Entrypoint"): ["/bin/sh"]}, "entry point"),
+                    ({("HostConfig", "ShmSize"): (1 << 30) + 5}, "/dev/shm size that is not whole MB"), ({("Config", "Entrypoint"): ["/bin/sh"]}, "entry point"),
                     ({("Config", "Tty"): True}, "terminal"), ({("Config", "Image"): "sha256:" + "1" * 64}, "image id"),
                     ({("Config", "Labels"): {"com.docker.compose.project": "media"}}, "Compose"),
                     ({("Mounts",): [{"Type": "tmpfs", "Destination": "/tmp"}]}, "tmpfs mount"),
