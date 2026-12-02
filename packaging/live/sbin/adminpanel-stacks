@@ -21,7 +21,14 @@ saved or started, and refused when it asks for more than a container needs:
   delete NAME              remove a stack whose containers are gone (its folder; volumes stay)
   logs NAME [LINES [SINCE]] the log of all its services (6.78.0; LINES 100, 300, 1000, 5000 or all; SINCE in seconds)
   update NAME              check the saved file again, `docker compose pull`, then `up -d` (6.78.0), printing progress
-  check                    (no name) the helper answers"""
+  check                    (no name) the helper answers
+
+6.87.0: a stack may ask for some of its ports to be on the Quick VPN, at the top of its file:
+    x-adminpanel:
+      vpn: [3001]
+Each such port must be published on 127.0.0.1 by one of its services (TCP); the list is kept with the stack (meta.json)
+and shown by `list`, and the panel passes those ports on from the VPN address after each deploy (vpnports.py). Nothing
+here touches the VPN itself."""
 import json, os, re, shutil, subprocess, sys, tempfile, time
 
 DOCKER = "/usr/bin/docker"
@@ -206,6 +213,26 @@ def check_config(cfg, home):
     return out
 
 
+def vpn_wish(doc, cfg):
+    """6.87.0: (ports, problems) for x-adminpanel: vpn: [PORT, ...]; each must be published on 127.0.0.1 over TCP."""
+    x = doc.get("x-adminpanel") if isinstance(doc, dict) else None
+    if x is None:
+        return [], []
+    if not isinstance(x, dict) or set(x) - {"vpn"}:
+        return [], ["x-adminpanel: only vpn: [ports] is known here (for example vpn: [3001])"]
+    want = x.get("vpn") or []
+    if not isinstance(want, list) or len(want) > 20 or any(isinstance(p, bool) or not isinstance(p, int) or not 1 <= p <= 65535 for p in want):
+        return [], ["x-adminpanel: vpn: must be a list of up to 20 port numbers, such as [3001]"]
+    local = set()
+    for sv in (cfg.get("services") or {}).values():
+        for p in sv.get("ports") or []:
+            if isinstance(p, dict) and p.get("host_ip") == "127.0.0.1" and p.get("protocol", "tcp") == "tcp" and str(p.get("published", "")).isdigit():
+                local.add(int(p["published"]))
+    out = [f"x-adminpanel: vpn: port {p} must be published on this machine only, such as \"127.0.0.1:{p}:80\", to go on the VPN"
+           for p in want if p not in local]
+    return sorted(set(want)), out
+
+
 def check_text(name, text):
     """(problems, config) for the compose text; config is Docker's reading of it when there are no problems so far."""
     import yaml
@@ -235,7 +262,10 @@ def check_text(name, text):
         cfg = json.loads(r.stdout)
     except ValueError:
         return ["Docker Compose answered something unexpected."], None
-    return check_config(cfg, home), cfg
+    problems = check_config(cfg, home)
+    vpn, why = vpn_wish(doc, cfg)
+    cfg["_vpn"] = vpn
+    return problems + why, cfg
 
 
 def summary(cfg):
@@ -318,7 +348,8 @@ def cmd_list():
         m = meta(n)
         out.append({"name": n, "status": ps.get(n, ""), "by": cut(m.get("by", ""), 64), "saved": m.get("saved") if isinstance(m.get("saved"), int) else None,
                     "services": [x for x in (m.get("services") or []) if isinstance(x, dict)][:50], "path": compose_file(n),
-                    "containers": cs.get(n, [])[:50]})
+                    "containers": cs.get(n, [])[:50],
+                    "vpn": [p for p in (m.get("vpn") or []) if isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535][:20]})
     print(json.dumps({"installed": True, "compose": has_compose(), "base": BASE, "stacks": out}))
 
 
@@ -332,7 +363,8 @@ def cmd_read(name):
 
 def cmd_check(name):
     problems, cfg = check_text(name, read_stdin())
-    print(json.dumps({"ok": not problems, "problems": [cut(p, 300) for p in problems[:50]], "services": summary(cfg) if cfg else []}))
+    print(json.dumps({"ok": not problems, "problems": [cut(p, 300) for p in problems[:50]], "services": summary(cfg) if cfg else [],
+                      "vpn": cfg.get("_vpn", []) if cfg else []}))
 
 
 def cmd_save(name, by):
@@ -348,7 +380,8 @@ def cmd_save(name, by):
     d = folder(name)
     os.makedirs(d, mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
-    for fname, body in (("compose.yaml", text), ("meta.json", json.dumps({"by": by, "saved": int(time.time()), "services": summary(cfg)}))):
+    for fname, body in (("compose.yaml", text), ("meta.json", json.dumps({"by": by, "saved": int(time.time()), "services": summary(cfg),
+                                                                          "vpn": cfg.get("_vpn", [])}))):
         tmp = os.path.join(d, "." + fname + ".new")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as fh:

@@ -45,7 +45,9 @@ about are listed. Administrators can also write new projects here as <b>stacks</
   <p class="muted">A stack is a Compose project written here: paste or write a <code>docker-compose.yml</code>, <b>check</b> it, save it and
   <b>deploy</b> it. The file is checked again before every deploy. Builds, <code>env_file</code>, privileged mode, devices, the host's network
   and folders of the system itself (such as <code>/etc</code> or Docker's socket) are refused, because Docker runs them as root. A path such
-  as <code>./data</code> is a folder of the stack, kept in <code id="sbase">/srv/adminpanel-stacks</code>.</p>
+  as <code>./data</code> is a folder of the stack, kept in <code id="sbase">/srv/adminpanel-stacks</code>. To open a port over the Quick VPN,
+  publish it on this machine only (<code>"127.0.0.1:3001:3001"</code>) and list it at the top of the file:
+  <code>x-adminpanel: {vpn: [3001]}</code>. It goes on the VPN after each deploy, and off when the stack is deleted.</p>
   <p id="nocompose" class="warn" hidden><b>Docker Compose is not installed on this server</b>, so stacks cannot be checked or deployed yet.
   Install it, then reload this page: <code>sudo apt install docker-compose-v2</code> (Ubuntu), <code>docker-compose</code> (Debian 13)
   or <code>docker-compose-plugin</code> (Docker's own packages).</p>

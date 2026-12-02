@@ -50,6 +50,7 @@
     busy(false); $("ssvcs").textContent = "";
     if (!r.ok) { $("serr").textContent = await errText(r); return; }
     const d = await r.json(); showProblems(d.problems, d.services);
+    if (!d.problems.length && (d.vpn || []).length) $("ssvcs").append(el("div", "On the Quick VPN after deploying: port " + d.vpn.join(", ")));   // 6.87.0
   }
   async function save(thenDeploy) {
     $("serr").textContent = ""; if (!nameOk()) return;
@@ -211,6 +212,7 @@
     const meta = el("div", undefined, "meta");
     for (const v of s.services || []) { const x = el("span"); x.append(el("b", v.service), document.createTextNode(" " + v.image + (v.ports.length ? "  " + v.ports.join(" ") : ""))); meta.append(x); }
     const who = el("div", [s.by ? "saved by " + s.by : "", when(s.saved)].filter(Boolean).join(", "), "meta");
+    if ((s.vpn || []).length) who.append(document.createTextNode(" · on the VPN: port " + s.vpn.join(", ")));   // 6.87.0
     mid.append(nm, meta, who);
     if ((s.containers || []).length) {             // 6.78.0: its containers, each opening its own page
       const ctrs = el("div", undefined, "ctrs");
@@ -279,7 +281,7 @@
     openForm(null, d.yaml);
     $("sname").value = d.name;
     const note = ["Made from the template " + (d.title || d.name) + ". Read it, change what you like, then Check, and Save and deploy."];
-    if (Array.isArray(d.vpn_ports) && d.vpn_ports.length) note.push("After it is deployed, add port " + d.vpn_ports.join(" and ") + " under Containers → Ports on the VPN.");
+    if (Array.isArray(d.vpn_ports) && d.vpn_ports.length) note.push("Port " + d.vpn_ports.join(" and ") + " goes on the Quick VPN when it is deployed (x-adminpanel: vpn).");
     $("ssvcs").replaceChildren(el("b", note.join(" ")));
     $("stackform").scrollIntoView({ block: "start" });
   }

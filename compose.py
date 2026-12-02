@@ -155,6 +155,53 @@ def stack_save(body: StackText, request: Request, user: str = Depends(current_us
     return out
 
 
+# 6.87.0: the ports each stack put on the Quick VPN ({name: [port, ...]}), so they go when the stack no longer asks for them
+from store import PersistentDict
+stack_vpn = PersistentDict("stack_vpn_ports")
+
+
+def vpn_after(j, name, ip):
+    """After a deploy or an update that worked: put the ports the stack asks for (x-adminpanel: vpn) on the VPN, and take
+    off the ones it put there before but no longer asks for. Never fails the job; says what it did in its lines."""
+    try:
+        s = next((x for x in _json(stacks_run("list", timeout=60)).get("stacks", []) if x.get("name") == name), None)
+    except HTTPException:
+        return
+    want = sorted(set(s.get("vpn") or [])) if s else []
+    owned = list(stack_vpn.get(name) or [])
+    if not want and not owned:
+        return
+    import vpnports
+    v = vpnports.info()
+    have = {p.get("port") for p in v.get("ports", [])}
+    for p in [p for p in owned if p not in want]:
+        try:
+            if p in have:
+                vpnports.remove(p, j["by"], ip)
+            containers._feed(j, f"Port {p} is no longer on the VPN (the stack does not ask for it any more).")
+        except HTTPException as e:
+            containers._feed(j, f"Port {p} could not be taken off the VPN: {str(e.detail)[:200]}")
+            continue
+        owned.remove(p)
+    if want and not v.get("vpn"):
+        containers._feed(j, f"Quick VPN is not set up, so port {', '.join(map(str, want))} stays on this machine only. Set it up on the VPN page, then deploy again.")
+    elif want:
+        for p in want:
+            if p in have:
+                containers._feed(j, f"Port {p} is on the VPN: {v.get('address')}:{p}")
+                continue
+            try:
+                vpnports.add(p, j["by"], ip)
+                owned.append(p)
+                containers._feed(j, f"Port {p} is now on the VPN: {v.get('address')}:{p}")
+            except HTTPException as e:
+                containers._feed(j, f"Port {p} could not be put on the VPN: {str(e.detail)[:200]}")
+    if owned:
+        stack_vpn[name] = sorted(set(owned))
+    else:
+        stack_vpn.pop(name, None)
+
+
 def _up_worker(j, name, ip):
     try:
         p = subprocess.Popen([SUDO, "-n", STACKS, "up", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -166,6 +213,8 @@ def _up_worker(j, name, ip):
         rc = 1
         j["lines"].append(str(e)[:300])
     last = j["lines"][-1] if j["lines"] else ""
+    if rc == 0:
+        vpn_after(j, name, ip)                      # 6.87.0
     containers._finish(j, rc == 0, "" if rc == 0 else (last or "Deploying the stack failed"))
     audit(j["by"], ip, "stack_deploy", target=name, ok=rc == 0, **({} if rc == 0 else {"error": last[:200]}))
 
@@ -200,6 +249,8 @@ def _update_worker(j, name, ip):
         rc = 1
         j["lines"].append(str(e)[:300])
     last = j["lines"][-1] if j["lines"] else ""
+    if rc == 0:
+        vpn_after(j, name, ip)                      # 6.87.0
     containers._finish(j, rc == 0, "" if rc == 0 else (last or "Updating the stack failed"))
     if rc == 0:
         try:
@@ -238,4 +289,13 @@ def stack_delete(body: StackName, request: Request, user: str = Depends(current_
         audit(user, request.client.host, "stack_delete", target=body.name, ok=False, error=str(e.detail)[:200])
         raise
     audit(user, request.client.host, "stack_delete", target=body.name, ok=True)
-    return {"ok": True}
+    gone = []
+    for p in stack_vpn.get(body.name) or []:         # 6.87.0: the ports it put on the VPN go with it
+        try:
+            import vpnports
+            vpnports.remove(p, user, request.client.host)
+            gone.append(p)
+        except HTTPException:
+            pass
+    stack_vpn.pop(body.name, None)
+    return {"ok": True, "vpn_removed": gone}

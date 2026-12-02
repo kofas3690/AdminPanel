@@ -344,8 +344,8 @@ def _secret():
 
 def build_stack(t, name, taken, vpn, vpn_address, puid, pgid, tz):
     """(compose text, VPN ports) for a template or a ready stack. Ports move off numbers in use as in resolve(); a web
-    page is published on 127.0.0.1 when Quick VPN is set up (to be added under Ports on the VPN after it is deployed),
-    a database never."""
+    page is published on 127.0.0.1 when Quick VPN is set up, and listed in x-adminpanel: vpn, so it goes on the VPN
+    when the stack is deployed (6.87.0); a database is never published."""
     import yaml
     marks, pw = {"@puid": str(puid), "@pgid": str(pgid), "@tz": tz}, {}
     def val(v):
@@ -378,8 +378,8 @@ def build_stack(t, name, taken, vpn, vpn_address, puid, pgid, tz):
             ports.append(f"{ip}{host}:{p['container']}" + ("/udp" if proto == "udp" else ""))
             if p.get("web") and vpn and not p.get("local") and proto == "tcp":
                 vpn_ports.append(host)
-                lines.append(f"# Port {host} ({p['web']}) is on this machine only: after deploying, add it under Containers -> Ports on the VPN "
-                             f"to open it at {p['web']}://{vpn_address}:{host}")
+                lines.append(f"# Port {host} ({p['web']}) is on this machine only, and goes on the Quick VPN when the stack is deployed "
+                             f"(x-adminpanel: vpn): open it at {p['web']}://{vpn_address}:{host}")
             elif p.get("web") and not p.get("local"):
                 lines.append(f"# Its page: {p['web']}://<this server>:{host} (on all addresses: anyone who can reach this server can open it)")
         if ports:
@@ -404,7 +404,7 @@ def build_stack(t, name, taken, vpn, vpn_address, puid, pgid, tz):
         if sv.get("depends_on"):
             d["depends_on"] = list(sv["depends_on"])
         out[sname] = d
-    doc = {"services": out}
+    doc = {"x-adminpanel": {"vpn": sorted(set(vpn_ports))}, "services": out} if vpn_ports else {"services": out}   # 6.87.0
     if named:
         doc["volumes"] = named
     head = [f"# {t['title']}, made from the template (AdminPanel 6.86.0). Read it, change what you like, then Save and deploy.",

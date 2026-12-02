@@ -69,7 +69,8 @@ check(gt["services"]["app"]["ports"] == ["3001:3000", "2222:22"] and gt["service
 text, vp = A.build_stack(A.CATALOG[0], "blender", {"tcp": {3000}, "udp": set()}, True, "10.77.0.130", 1000, 1000, "Etc/UTC")
 b = yaml.safe_load(text)["services"]["blender"]
 check(b["ports"] == ["127.0.0.1:3002:3000", "127.0.0.1:3001:3001"] and vp == [3001, 3002] and b["shm_size"] == "1024m", f"blender: {b}, {vp}")
-check("Ports on the VPN" in text and "https://10.77.0.130:3001" in text, "says how to put it on the VPN")
+check("goes on the Quick VPN when the stack is deployed" in text and "https://10.77.0.130:3001" in text and yaml.safe_load(text)["x-adminpanel"] == {"vpn": [3001, 3002]},
+      "6.87.0: says it goes on the VPN when deployed, and asks for it")
 wg = yaml.safe_load(A.build_stack(next(t for t in lt if t["title"] == "wireguard"), "wg", none, False, "", 1000, 1000, "Etc/UTC")[0])["services"]["wg"]
 check(wg["cap_add"] == ["NET_ADMIN"] and wg["ports"] == ["51820:51820/udp"], f"wireguard: {wg}")
 ng = yaml.safe_load(A.build_stack(next(t for t in A.CATALOG if t["id"] == "nginx"), "site", none, False, "", 1000, 1000, "Etc/UTC")[0])["services"]["site"]

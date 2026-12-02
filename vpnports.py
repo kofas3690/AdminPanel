@@ -64,12 +64,17 @@ def add_route(body: PortBody, request: Request, user: str = Depends(current_user
     return add(body.port, user, request.client.host)
 
 
+def remove(port, user, ip):
+    """Used by the route below and by stacks (6.87.0: a port a stack put on the VPN goes with it)."""
+    try:
+        out = run("remove", str(port), timeout=60)
+    except HTTPException as e:
+        audit(user, ip, "vpn_port_remove", target=str(port), ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, ip, "vpn_port_remove", target=str(port), ok=True)
+    return out
+
+
 @router.post("/remove")
 def remove_route(body: PortBody, request: Request, user: str = Depends(current_user)):
-    try:
-        out = run("remove", str(body.port), timeout=60)
-    except HTTPException as e:
-        audit(user, request.client.host, "vpn_port_remove", target=str(body.port), ok=False, error=str(e.detail)[:200])
-        raise
-    audit(user, request.client.host, "vpn_port_remove", target=str(body.port), ok=True)
-    return out
+    return remove(body.port, user, request.client.host)
