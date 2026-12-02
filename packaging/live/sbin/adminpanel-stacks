@@ -19,6 +19,8 @@ saved or started, and refused when it asks for more than a container needs:
   up NAME                  check the saved file again, then `docker compose up -d`, printing its progress
   down NAME                `docker compose down` (containers and the stack's networks go; volumes stay)
   delete NAME              remove a stack whose containers are gone (its folder; volumes stay)
+  logs NAME [LINES [SINCE]] the log of all its services (6.78.0; LINES 100, 300, 1000, 5000 or all; SINCE in seconds)
+  update NAME              check the saved file again, `docker compose pull`, then `up -d` (6.78.0), printing progress
   check                    (no name) the helper answers"""
 import json, os, re, shutil, subprocess, sys, tempfile, time
 
@@ -266,16 +268,43 @@ def meta(name):
         return {}
 
 
+ID_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def containers_by_project(names):
+    """6.78.0: {project: [its containers]} for the stacks, from one `docker ps -a`."""
+    if not names:
+        return {}
+    r = docker("ps", "-a", "--no-trunc", "--filter", "label=com.docker.compose.project", "--format", "{{json .}}", timeout=30)
+    out = {}
+    for line in (r.stdout.splitlines() if r.returncode == 0 else [])[:1000]:
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        labels = dict(kv.split("=", 1) for kv in str(c.get("Labels", "")).split(",") if "=" in kv)
+        proj = labels.get("com.docker.compose.project", "")
+        if proj in names and ID_RE.fullmatch(str(c.get("ID", ""))):
+            out.setdefault(proj, []).append({"id": c["ID"], "name": cut(c.get("Names", ""), 100), "service": cut(labels.get("com.docker.compose.service", ""), 80),
+                                             "state": cut(c.get("State", ""), 20), "status": cut(c.get("Status", ""), 80), "image": cut(c.get("Image", ""), 200)})
+    for v in out.values():
+        v.sort(key=lambda x: (x["service"], x["name"]))
+    return out
+
+
 def cmd_list():
     if not os.path.exists(DOCKER):
         print(json.dumps({"installed": False, "stacks": []}))
         return
     ps = projects()
+    names = stacks()
+    cs = containers_by_project(set(names))
     out = []
-    for n in stacks():
+    for n in names:
         m = meta(n)
         out.append({"name": n, "status": ps.get(n, ""), "by": cut(m.get("by", ""), 64), "saved": m.get("saved") if isinstance(m.get("saved"), int) else None,
-                    "services": [x for x in (m.get("services") or []) if isinstance(x, dict)][:50], "path": compose_file(n)})
+                    "services": [x for x in (m.get("services") or []) if isinstance(x, dict)][:50], "path": compose_file(n),
+                    "containers": cs.get(n, [])[:50]})
     print(json.dumps({"installed": True, "base": BASE, "stacks": out}))
 
 
@@ -314,7 +343,16 @@ def cmd_save(name, by):
     print(json.dumps({"ok": True, "services": summary(cfg)}))
 
 
-def cmd_up(name):
+def stream(args):
+    """Runs docker with args, printing each line as it comes; returns the exit code."""
+    p = subprocess.Popen([DOCKER, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV,
+                         stdin=subprocess.DEVNULL)
+    for line in p.stdout:
+        print(cut(ANSI.sub("", line.rstrip("\n")), 300), flush=True)
+    return p.wait()
+
+
+def cmd_up(name, pull=False):
     f = compose_file(name)
     if not os.path.isfile(f):
         die("There is no stack called " + name)
@@ -322,11 +360,34 @@ def cmd_up(name):
         problems, _ = check_text(name, fh.read(MAX_YAML + 1))
     if problems:
         die("The compose file has problems; fix them in the editor first:\n" + "\n".join(problems[:20]), 3)
-    p = subprocess.Popen([DOCKER, "compose", "-p", name, "--project-directory", folder(name), "-f", f, "up", "-d", "--remove-orphans"],
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL)
-    for line in p.stdout:
-        print(cut(ANSI.sub("", line.rstrip("\n")), 300), flush=True)
-    sys.exit(0 if p.wait() == 0 else 1)
+    base = ["compose", "-p", name, "--project-directory", folder(name), "-f", f]
+    if pull:                                        # 6.78.0: Update: the newest images first, then only what changed is made again
+        print("Looking for newer images...", flush=True)
+        if stream(base + ["pull"]) != 0:
+            print("Could not download every image. Nothing was changed.", flush=True)
+            sys.exit(1)
+        print("Starting what changed...", flush=True)
+    sys.exit(0 if stream(base + ["up", "-d", "--remove-orphans"]) == 0 else 1)
+
+
+TAILS = ("100", "300", "1000", "5000", "all")
+LOG_CAP = 1_000_000
+
+
+def cmd_logs(name, tail="300", since=""):
+    if tail not in TAILS:
+        die("lines: one of " + ", ".join(TAILS))
+    if since and not (since.isdigit() and len(since) <= 12):
+        die("since: whole seconds")
+    f = compose_file(name)
+    if not os.path.isfile(f):
+        die("There is no stack called " + name)
+    args = ["compose", "-p", name, "--project-directory", folder(name), "-f", f, "logs", "--no-color", "--timestamps", "--tail", tail]
+    if since:
+        args += ["--since", since]
+    r = docker(*args, timeout=60)
+    text = CTRL.sub("", ANSI.sub("", (r.stdout or "") + (r.stderr or "")))
+    print(text[-LOG_CAP:], end="")
 
 
 def cmd_down(name):
@@ -363,7 +424,13 @@ def main():
     if len(a) == 3 and a[0] == "save":
         folder(a[1])
         return cmd_save(a[1], a[2])
-    die("usage: list | read NAME | check NAME | save NAME BY | up NAME | down NAME | delete NAME | check")
+    if len(a) == 2 and a[0] == "update":
+        folder(a[1])
+        return cmd_up(a[1], pull=True)
+    if len(a) in (2, 3, 4) and a[0] == "logs":
+        folder(a[1])
+        return cmd_logs(*a[1:])
+    die("usage: list | read NAME | check NAME | save NAME BY | up NAME | update NAME | logs NAME [LINES [SINCE]] | down NAME | delete NAME | check")
 
 
 main()

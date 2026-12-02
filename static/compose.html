@@ -24,6 +24,15 @@
   .stackrows { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin: 10px 0 18px; }
   .stackrows .crow { grid-template-columns: 44px minmax(0, 1fr) auto; }
   .stackrows .acts { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
+  /* 6.78.0: a stack's containers, and its log */
+  .ctrs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .ctrs a { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px;
+            color: var(--text); text-decoration: none; max-width: 100%; overflow-wrap: anywhere; }
+  .ctrs a:hover { background: var(--hover); }
+  .slogbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 6px; }
+  .slogbar label { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; } .slogbar input[type=search] { min-width: 180px; flex: 1; }
+  #slogbox { max-height: 60vh; min-height: 200px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #slogbox .svc { color: var(--accent); } #slogbox .t { color: var(--muted); } #slogbox mark { background: color-mix(in srgb, var(--warn) 45%, transparent); color: inherit; }
   @media (max-width: 560px) { .stackrows .crow { grid-template-columns: 40px minmax(0, 1fr); } .stackrows .acts { grid-column: 1 / -1; justify-content: flex-start; } }
 </style>
 <p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html" class="on">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
@@ -59,6 +68,18 @@ about are listed. Administrators can also write new projects here as <b>stacks</
     <h3 id="sjobtitle"></h3>
     <p id="sjobprog" class="muted"></p>
     <pre id="sjobbox" class="box"></pre>
+  </section>
+  <section id="slog" hidden>
+    <h3 id="slogtitle"></h3>
+    <div class="slogbar">
+      <label>Lines <select id="sltail"><option>100</option><option selected>300</option><option>1000</option><option>5000</option><option value="all">all</option></select></label>
+      <label><input type="checkbox" id="slfollow" checked> Follow</label>
+      <label><input type="checkbox" id="sltimes"> Times</label>
+      <input type="search" id="slq" placeholder="Show only lines with…" aria-label="Show only log lines containing this text">
+      <button id="slclose" type="button">Close</button>
+    </div>
+    <p id="slnote" class="muted"></p>
+    <pre id="slogbox" class="box" tabindex="0" aria-label="Stack log"></pre>
   </section>
   <div id="stacklist" class="stackrows"></div>
   <h2>All Compose projects</h2>

@@ -172,6 +172,41 @@ def stack_deploy(body: StackName, request: Request, user: str = Depends(current_
     return {"job": j["id"]}
 
 
+@router.get("/stacks/logs")
+def stack_logs(name: str, tail: str = "300", since: int = 0, user: str = Depends(current_user)):
+    """6.78.0: the log of every service of a stack; since (seconds since 1970) for following it, "now" to ask from next."""
+    import time
+    checked(name)
+    if tail not in ("100", "300", "1000", "5000", "all") or not 0 <= since < 10 ** 11:
+        raise HTTPException(400, "Invalid lines or time")
+    now = int(time.time())
+    return {"log": stacks_run("logs", name, tail, *([str(since)] if since else []), timeout=70).stdout, "now": now}
+
+
+def _update_worker(j, name, ip):
+    try:
+        p = subprocess.Popen([SUDO, "-n", STACKS, "update", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             errors="replace", env=ENV, stdin=subprocess.DEVNULL)
+        for line in p.stdout:
+            containers._feed(j, line.rstrip("\n"))
+        rc = p.wait(timeout=60)
+    except Exception as e:
+        rc = 1
+        j["lines"].append(str(e)[:300])
+    last = j["lines"][-1] if j["lines"] else ""
+    containers._finish(j, rc == 0, "" if rc == 0 else (last or "Updating the stack failed"))
+    audit(j["by"], ip, "stack_update", target=name, ok=rc == 0, **({} if rc == 0 else {"error": last[:200]}))
+
+
+@router.post("/stacks/update")
+def stack_update(body: StackName, request: Request, user: str = Depends(current_user)):
+    """6.78.0: the newest images of every service (`docker compose pull`), then `up -d`, which makes again only the
+    containers whose image changed. A job, followed at /api/containers/jobs/ID."""
+    j = containers._new_job("stack", "Update stack " + body.name, user)
+    threading.Thread(target=_update_worker, args=(j, body.name, request.client.host), daemon=True).start()
+    return {"job": j["id"]}
+
+
 @router.post("/stacks/down")
 def stack_down(body: StackName, request: Request, user: str = Depends(current_user)):
     try:

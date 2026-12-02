@@ -82,6 +82,71 @@
     if (!r.ok) { $("err").textContent = name + ": " + await errText(r); return; }
     follow((await r.json()).job, "Deploy stack " + name);
   }
+  async function update(name) {                  // 6.78.0
+    if (!confirm("Update the stack \"" + name + "\"?\n\nThe newest version of each service's image is downloaded, then only the containers " +
+                 "whose image changed are made again. Volumes and the stack's folders stay. A service may be down for a moment while it restarts.")) return;
+    $("err").textContent = "";
+    const r = await api("/api/compose/stacks/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    if (!r.ok) { $("err").textContent = name + ": " + await errText(r); return; }
+    follow((await r.json()).job, "Update stack " + name);
+  }
+
+  /* ---- 6.78.0: a stack's log, every service together; followed every 2 seconds while Follow is on */
+  let logName = null, logLines = [], logSince = 0, logTimer = null, logGen = 0;
+  const LINE = /^(\S+)\s+\|\s(?:(\d{4}-\d\d-\d\dT[\d:.]+Z) )?(.*)$/;
+  function stamp(l) { const m = LINE.exec(l); return m && m[2] ? m[2] : null; }
+  function drawLog(stick) {
+    const box = $("slogbox"), q = $("slq").value.toLowerCase(), times = $("sltimes").checked;
+    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    const shown = q ? logLines.filter((l) => l.toLowerCase().includes(q)) : logLines;
+    const frag = document.createDocumentFragment();
+    for (const l of shown) {
+      const m = LINE.exec(l), line = el("div");
+      if (m) { line.append(el("span", m[1] + " ", "svc")); if (times && m[2]) line.append(el("span", new Date(m[2]).toLocaleString() + "  ", "t")); }
+      const text = m ? m[3] : l;
+      if (q) { let i = 0; const lo = text.toLowerCase(); for (let j = lo.indexOf(q); j >= 0; j = lo.indexOf(q, i)) { line.append(text.slice(i, j), el("mark", text.slice(j, j + q.length))); i = j + q.length; } line.append(text.slice(i)); }
+      else line.append(text);
+      frag.append(line);
+    }
+    box.replaceChildren(frag);
+    $("slnote").textContent = (q ? `${shown.length} of ${logLines.length} lines` : `${logLines.length} lines`) + ($("slfollow").checked ? ", following (new lines every 2 seconds)" : "") + ".";
+    if (stick || atEnd) box.scrollTop = box.scrollHeight;
+  }
+  async function fetchLog(first) {
+    const gen = logGen, name = logName;
+    if (!name) return;
+    const x = await api(`/api/compose/stacks/logs?name=${encodeURIComponent(name)}&tail=${first ? $("sltail").value : "all"}` + (first ? "" : "&since=" + logSince));
+    if (gen !== logGen) return;
+    if (!x.ok) { $("slnote").textContent = await errText(x); return; }
+    const d = await x.json();
+    let lines = (d.log || "").split("\n").filter((l) => l !== "");
+    if (first) lines.sort((a, b) => (stamp(a) || "").localeCompare(stamp(b) || ""));   // services' lines in time order
+    else {
+      const last = logLines.map(stamp).filter(Boolean).pop();
+      if (last) lines = lines.filter((l) => { const t = stamp(l); return !t || t > last; });
+      lines.sort((a, b) => (stamp(a) || "").localeCompare(stamp(b) || ""));
+    }
+    logLines = (first ? lines : logLines.concat(lines)).slice(-20000);
+    logSince = Math.max(0, (d.now || 0) - 1);
+    if (first || lines.length) drawLog(first);
+  }
+  function scheduleLog() {
+    clearTimeout(logTimer); logTimer = null;
+    if (logName && $("slfollow").checked && !document.hidden) logTimer = setTimeout(async () => { await fetchLog(false); scheduleLog(); }, 2000);
+  }
+  async function openLog(name) {
+    logName = name; logGen++; logLines = [];
+    $("slog").hidden = false; $("slogtitle").textContent = "Log of " + name; $("slogbox").textContent = "Loading…"; $("slnote").textContent = "";
+    $("slog").scrollIntoView({ block: "nearest" });
+    await fetchLog(true); scheduleLog();
+  }
+  $("sltail").onchange = () => logName && openLog(logName);
+  $("slfollow").onchange = () => { drawLog(false); if ($("slfollow").checked) fetchLog(false).then(scheduleLog); else scheduleLog(); };
+  $("sltimes").onchange = () => drawLog(false);
+  $("slq").addEventListener("input", () => drawLog(false));
+  $("slclose").onclick = () => { logName = null; logGen++; clearTimeout(logTimer); $("slog").hidden = true; };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleLog(); });
+
   async function follow(jid, title) {
     followJob = jid;
     $("sjob").hidden = false; $("sjobtitle").textContent = title; $("sjobprog").textContent = ""; $("sjobbox").textContent = "Starting…";
@@ -146,8 +211,19 @@
     for (const v of s.services || []) { const x = el("span"); x.append(el("b", v.service), document.createTextNode(" " + v.image + (v.ports.length ? "  " + v.ports.join(" ") : ""))); meta.append(x); }
     const who = el("div", [s.by ? "saved by " + s.by : "", when(s.saved)].filter(Boolean).join(", "), "meta");
     mid.append(nm, meta, who);
+    if ((s.containers || []).length) {             // 6.78.0: its containers, each opening its own page
+      const ctrs = el("div", undefined, "ctrs");
+      for (const x of s.containers) {
+        const a = el("a"); a.href = "/container.html?id=" + encodeURIComponent(x.id); a.title = x.status + " · " + x.image;
+        a.append(el("span", undefined, "dot " + (x.state === "running" ? "g" : x.state === "restarting" ? "a" : x.state === "exited" || x.state === "dead" ? "r" : "m")), document.createTextNode(x.name));
+        ctrs.append(a);
+      }
+      mid.append(ctrs);
+    }
     const acts = el("div", undefined, "acts");
     acts.append(ib("edit", "Edit " + s.name, () => edit(s)), ib("play", "Deploy " + s.name, () => deploy(s.name)),
+                ib("update", "Update " + s.name + ": download newer images and make again what changed", () => update(s.name)),
+                ib("log", "Log of " + s.name, () => openLog(s.name)),
                 ib("stop", "Take " + s.name + " down", (e) => down(s, e.currentTarget)));
     const t = ib("trash", "Delete " + s.name, () => del(s));
     if (s.status) { t.disabled = true; t.title = "Take the stack down first"; }

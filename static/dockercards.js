@@ -13,6 +13,8 @@ const DK = (() => {
     play: "M7 4.5v15l12-7.5-12-7.5Z",
     stop: "M6 6h12v12H6z",
     info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5M12 8v.01",
+    update: "M12 4v11M7 10l5 5 5-5M5 20h14",
+    log: "M6 3h9l4 4v14H6zM9 9h6M9 13h7M9 17h5",
   };
   function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; }
   function icon(name, size) {
