@@ -4,8 +4,10 @@ A risky action is *requested* by one account and *approved* by a different admin
 under the approver's name. Nobody can approve their own request, a request expires after 10 minutes, and every step is
 written to the audit log with the phone and request ID.
 
-  * Actions that can be approved are a fixed list: reboot, updates_install, backup_run. There is no free text and no command.
-  * `reboot` from a phone is possible only through an approval. `updates_install` and `backup_run` can be made
+  * Actions that can be approved are a fixed list: reboot, poweroff (6.93.0), updates_install, backup_run. There is no free text
+    and no command.
+  * `reboot` and `poweroff` from a phone need an approval, unless an administrator switched on phone power (phonepower, 6.93.0)
+    and the phone is an administrator's full phone. `updates_install` and `backup_run` can be made
     approval-only for phones by an administrator (the policy); the web panel is not affected by the policy.
   * Requesting needs the `approval_request` capability (operators and admins on a full phone), approving or rejecting
     needs `approval_decide` (admins on a full phone). The requester can cancel their own pending request.
@@ -22,8 +24,8 @@ from mobileapi import router, reply, require, idempotent
 TTL = 600
 MAX_PENDING = 10
 KEEP_RECENT = 10
-ACTIONS = {"reboot": "Reboot", "updates_install": "Install updates", "backup_run": "Run a backup"}
-POLICY_ACTIONS = ("updates_install", "backup_run")      # reboot always needs approval from a phone
+ACTIONS = {"reboot": "Reboot", "poweroff": "Shut down", "updates_install": "Install updates", "backup_run": "Run a backup"}
+POLICY_ACTIONS = ("updates_install", "backup_run")      # reboot and poweroff always go through an approval here
 # The direct panel paths a phone could otherwise use for these actions (roles.decide asks required() about them).
 GATED_PATHS = {"/api/updates/run/upgrade": "updates_install", "/api/backup/start": "backup_run"}
 
@@ -47,7 +49,7 @@ def q(sql, args=()):
 def required(action):
     """Does a phone need an approval for this action? Reboot always; the others only when an administrator turned the policy on.
     If the policy cannot be read the answer is yes: an unreadable rule must never loosen a gate."""
-    if action == "reboot":
+    if action in ("reboot", "poweroff"):
         return True
     if action not in POLICY_ACTIONS:
         return False
@@ -94,6 +96,8 @@ def view(a, user, role, ro, now):
     label = ACTIONS.get(a["action"], a["action"])
     if a["action"] == "reboot":
         label = f"Reboot {host}"
+    elif a["action"] == "poweroff":
+        label = f"Shut down {host}"
     return {"id": a["id"], "action": a["action"], "label": label, "note": a["note"], "state": a["state"], "requester": a["requester"],
             "created": a["created"], "expires": a["expires"], "seconds_left": max(0, a["expires"] - now) if pending else None,
             "decider": a["decider"], "decided": a["decided"], "result": a["result"],
@@ -121,7 +125,7 @@ def overview(request: Request, user: str = Depends(current_user)):
 
 
 class NewRequest(BaseModel):
-    action: Literal["reboot", "updates_install", "backup_run"]
+    action: Literal["reboot", "poweroff", "updates_install", "backup_run"]
     note: str = Field("", max_length=120)
 
 
@@ -151,20 +155,20 @@ def _finish(aid, state, decider, result):
 
 def _run(action, request, user):
     """Does the approved thing. Returns a short sentence; raises HTTPException with the reason when it cannot."""
-    if action == "reboot":
+    if action in ("reboot", "poweroff"):
         import actions
         busy = actions.update_running()
         if busy:
             raise HTTPException(409, f"A software update is running ({busy}). Wait until it has finished.")
-        audit(user, request.client.host, "power_action", action="reboot", host=socket.gethostname(), **_who(request))
+        audit(user, request.client.host, "power_action", action=action, host=socket.gethostname(), **_who(request))
 
         def go():
             try:
-                actions.run_power("reboot")
+                actions.run_power(action)
             except Exception as e:
-                audit(user, "-", "power_failed", action="reboot", error=str(getattr(e, "message", e))[:200])
+                audit(user, "-", "power_failed", action=action, error=str(getattr(e, "message", e))[:200])
         threading.Timer(3.0, go).start()               # after the answer has been sent: the panel stops with the machine
-        return "The machine is rebooting now."
+        return "The machine is rebooting now." if action == "reboot" else "The machine is shutting down now."
     if action == "updates_install":
         import updates
         updates.start("upgrade", request, user)

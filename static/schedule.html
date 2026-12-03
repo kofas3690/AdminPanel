@@ -29,4 +29,9 @@
   </div>
   <p class="muted">Software updates are not checked when the time comes. If an update is running then, the reboot still happens, so avoid booking it at the time your automatic updates run.</p>
 </div>
+<div id="phonebox" hidden>
+  <h2>Phone</h2>
+  <p><label><input type="checkbox" id="phonepower"> Let administrators restart and shut down this server from the phone app</label><br>
+  <span class="muted">Off by default. When it is on, an administrator's phone (not a read-only one) restarts or shuts down the server at once, after typing its name. When it is off, the phone can only ask for it, and a different administrator approves. A server that is shut down does not come back by itself: start it again from your provider's console or its power button. Nothing starts while a software update is running. Every restart and shut down from a phone is written to the audit log with the phone.</span></p>
+</div>
 <script src="/page/schedule.js"></script>

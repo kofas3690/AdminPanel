@@ -70,5 +70,24 @@ async function cancel() {
 }
 $("q1").onclick = () => { $("when").value = local(new Date(Date.now() + 3600e3)); };
 $("q3").onclick = () => { const x = new Date(); x.setHours(3, 0, 0, 0); if (x.getTime() < Date.now() + 600e3) x.setDate(x.getDate() + 1); $("when").value = local(x); };
+async function loadPhoneSwitch() {
+  try {
+    const r = await api("/api/power/phones");
+    if (!r.ok) return;                                    // administrators only: the box stays hidden for others
+    $("phonepower").checked = !!(await r.json()).enabled;
+    $("phonebox").hidden = false;
+  } catch (e) { /* the box stays hidden */ }
+}
+$("phonepower").onchange = async () => {
+  const box = $("phonepower"), want = box.checked;
+  if (want && !confirm("Let administrators' phones restart and shut down this server at once?\n\nA lost phone that is still unlocked could then turn the server off.")) { box.checked = false; return; }
+  box.disabled = true;
+  try {
+    const r = await api("/api/power/phones", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: want }) });
+    if (!r.ok) { box.checked = !want; $("err").textContent = await errText(r); }
+  } catch (e) { box.checked = !want; $("err").textContent = "Could not reach the panel."; }
+  box.disabled = false;
+};
 setInterval(() => { if (!document.hidden) load(); }, 30000);
 load();
+loadPhoneSwitch();

@@ -208,12 +208,12 @@ Exports are built on the phone from these answers, so they carry no more than th
 ## 15. Two-person approval (since 6.10.0)
 Capabilities: `features.approvals` is true. `capabilities.approval_request` is true for operators and admins on a full phone, `approval_decide` for admins on a full phone (a read-only phone is a viewer and gets neither). `approval_needed_updates` and `approval_needed_backup` say whether the policy makes that action approval-only for phones; when true, `updates_run` / `backup_run` are false and the app offers "Request approval" instead of the button.
 
-**Model.** One account *requests* a risky action; a *different* administrator *approves* it; only then does the panel run it, under the approver's name. Nobody approves their own request (403, audited as `approval_refused`), a request expires after 10 minutes, there is at most one pending request per action (409) and at most 10 pending in all. The action is one of a fixed list, never free text: `reboot`, `updates_install` (apt upgrade), `backup_run`. A phone can reboot **only** through an approval. The policy (`updates_install`, `backup_run`, default off) makes those two approval-only for phones; the web panel is not affected, and an unreadable policy counts as "approval needed".
+**Model.** One account *requests* a risky action; a *different* administrator *approves* it; only then does the panel run it, under the approver's name. Nobody approves their own request (403, audited as `approval_refused`), a request expires after 10 minutes, there is at most one pending request per action (409) and at most 10 pending in all. The action is one of a fixed list, never free text: `reboot`, `poweroff` (since 6.93.0), `updates_install` (apt upgrade), `backup_run`. A phone can reboot or shut down **only** through an approval, unless an administrator switched on phone power in the web panel (section 38); then an administrator's full phone may also do it directly. The policy (`updates_install`, `backup_run`, default off) makes those two approval-only for phones; the web panel is not affected, and an unreadable policy counts as "approval needed".
 
 | Call | Meaning |
 |---|---|
 | `GET /approvals` | `{pending[], recent[] (last 10), policy, ttl_seconds}`. Each item: `id`, `action`, `label`, `note`, `state` (`pending`, `done`, `failed`, `rejected`, `cancelled`, `expired`), `requester`, `created`, `expires`, `seconds_left`, `decider`, `decided`, `result`, `mine`, `can_approve`, `can_cancel`. |
-| `POST /approvals` | Body `{action, note?: <=120 chars}`. 201 with the request. |
+| `POST /approvals` | Body `{action, note?: <=120 chars}`. 201 with the request. `label` is `Reboot HOST` or `Shut down HOST` for the power actions. |
 | `POST /approvals/{id}/approve` | Runs the action now. 200 with state `done`; 409 with the reason when it cannot run (the request is then `failed`, for example while apt is running) or is no longer pending; 403 for your own request. Each request runs at most once. |
 | `POST /approvals/{id}/reject` | Any approving admin; 409 when no longer pending. |
 | `POST /approvals/{id}/cancel` | Only the requester. |
@@ -503,3 +503,19 @@ The web panel's "From a template" (Containers page) on the phone: the panel's ow
 - `stack`: the stack file is written as the web's "Make it a stack" writes it (passwords made on the server, kept in the file, seen on the web panel), checked and saved, then deployed. A name that is already a stack is refused (409); a phone never replaces a stack.
 - In the audit log with the phone: `phone_template_run`, `phone_template_stack`, besides the web's own entries.
 
+## 38. Restart and shut down (since 6.93.0, `features.power`)
+
+The server's own restart and shut down, as on the web's Overview page. A phone does it **directly** only when an administrator switched on "Let administrators restart and shut down this server from the phone app" in the web panel (Scheduled reboot page; off by default; the phone cannot change it). Then `capabilities.power_now` is true for an administrator on a full phone, and never for operators, viewers or read-only phones. Otherwise the phone asks for it through a two-person approval (section 15, actions `reboot` and `poweroff`).
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /power` | `view` | `{host, allowed, can_now, can_request, update_running, reboot_required, pending}` |
+| `POST /power/reboot`, `/power/poweroff` `{confirm}` | `power_now`; Idempotency-Key | 202 `{action, host, message}` |
+
+- `host` is the server's name; `confirm` must be exactly that name (spaces around it are ignored), or 400.
+- `allowed` is the web switch; `can_now` whether this phone may do it directly; `can_request` whether it may ask for an approval.
+- `update_running` is the name of a running apt or dpkg process, or `""`. While it is not empty the call is refused with 409, and nothing starts.
+- `pending`: the power requests waiting for approval, `{id, action}`.
+- 500 when the server's sudo rule for it is missing; nothing starts.
+- The command runs about 3 seconds after the 202, because the panel stops with the server. The phone then loses the connection: a restart comes back by itself after a few minutes, **a shut down does not** (start it from the provider's console or its power button). The phone should say so before asking for the name.
+- In the audit log with the phone: `power_action`, `power_refused`, `power_failed`. Switching it on or off is `phone_power_setting`.
