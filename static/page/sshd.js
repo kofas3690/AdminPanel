@@ -47,8 +47,34 @@ function control(s) {
   return td;
 }
 
+// 6.91.0: old SHA-1 RSA signatures ("ssh-rsa"), which some guides turn back on for web terminals that do not need it
+function drawSha1(x) {
+  const box = $("sha1"); box.replaceChildren();
+  if (!x) { box.hidden = true; return; }
+  box.hidden = false;
+  box.append(el("h2", "Old SHA-1 RSA signatures"));
+  if (x.accepted) {
+    box.append(el("p", "The SSH server accepts old SHA-1 RSA signatures (ssh-rsa)" + (x.files.length ? ", turned on in " + x.files.join(", ") : "") +
+      ". SHA-1 is weak, and OpenSSH turned it off by default in version 8.8. Your RSA keys keep working when it is off: every current SSH program, " +
+      "and the panel's own Terminal, signs with SHA-2 (rsa-sha2-256 or rsa-sha2-512). Only a very old client or library that knows nothing newer is refused.", "warn"));
+    const b = el("button", "Turn SHA-1 off");
+    b.onclick = () => { b.disabled = true; post("/api/sshd/sha1", { action: "off" }, "SHA-1 RSA signatures are refused now. The SSH service was reloaded.").finally(() => { b.disabled = false; }); };
+    box.append(b);
+  } else {
+    box.append(el("p", "The SSH server refuses old SHA-1 RSA signatures. RSA keys work with SHA-2." +
+      (x.managed && x.files.length ? " (" + x.files.join(", ") + " would turn them on; this page's own file overrides it.)" : ""), "ok"));
+    if (x.managed) {
+      const f = el("button", "Forget");
+      f.title = "Stop overriding: the other files decide again";
+      f.onclick = () => post("/api/sshd/sha1", { action: "forget" }, "This page no longer refuses SHA-1 RSA. The SSH service was reloaded.");
+      box.append(f);
+    }
+  }
+}
+
 function draw(d) {
   $("file").textContent = d.file;
+  drawSha1(d.rsa_sha1);
   $("keys").textContent = d.key_users.length
     ? "Accounts with an SSH key: " + d.key_users.join(", ") + "."
     : "No account has an SSH key yet, so passwords cannot be turned off. Add one on the SSH keys page.";

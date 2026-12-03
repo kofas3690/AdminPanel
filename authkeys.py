@@ -2,6 +2,10 @@
 
 Everything goes through a root helper that works on ~/.ssh/authorized_keys as that user (so a link in their home folder
 cannot reach anything else), accepts only plain one-line public keys and removes a key by its SHA256 fingerprint.
+
+6.91.0: keys with options are listed too; a new key may carry options that only take power away (from=, no-...);
+/restrict limits a key to this server itself (the panel's Terminal and Files); /health reports the permissions SSH
+relies on, weak keys and login keys' private halves kept on the server; /fixperms and /delete-private fix those.
 """
 import json, re, subprocess
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -77,3 +81,44 @@ def remove(body: Remove, request: Request, user: str = Depends(current_user)):
         raise
     audit(user, request.client.host, "sshkey_remove", target=body.user, fingerprint=body.fingerprint, ok=True)
     return {"ok": True}
+
+
+class Name(BaseModel):
+    user: str = Field(pattern=NAME)
+
+
+class PrivateFile(BaseModel):
+    user: str = Field(pattern=NAME)
+    file: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+@router.get("/health")
+def health(name: str, user: str = Depends(current_user)):
+    if not re.fullmatch(NAME, name):
+        raise HTTPException(422, "Invalid user name")
+    return parse(run("health", name))
+
+
+def _change(event, args, body, request, user, **extra):
+    try:
+        run(*args)
+    except HTTPException:
+        audit(user, request.client.host, event, target=body.user, ok=False, **extra)
+        raise
+    audit(user, request.client.host, event, target=body.user, ok=True, **extra)
+    return {"ok": True}
+
+
+@router.post("/restrict")
+def restrict(body: Remove, request: Request, user: str = Depends(current_user)):
+    return _change("sshkey_restrict", ("restrict", body.user, body.fingerprint), body, request, user, fingerprint=body.fingerprint)
+
+
+@router.post("/fixperms")
+def fixperms(body: Name, request: Request, user: str = Depends(current_user)):
+    return _change("sshkey_fixperms", ("fixperms", body.user), body, request, user)
+
+
+@router.post("/delete-private")
+def delete_private(body: PrivateFile, request: Request, user: str = Depends(current_user)):
+    return _change("sshkey_delete_private", ("delete-private", body.user, body.file), body, request, user, file=body.file)

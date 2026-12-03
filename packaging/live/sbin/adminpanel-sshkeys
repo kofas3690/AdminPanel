@@ -3,7 +3,14 @@
 
 The file is only ever touched AFTER dropping to that user's own id, so the kernel itself stops a symlink or a strange
 home folder from reaching anything the user could not already reach. A new key must be one plain line (no options such
-as command=), of a known type, with a valid key body."""
+as command=), of a known type, with a valid key body.
+
+6.91.0: lines with options in front are listed too (with where they work from: from="..."), and a new key may carry the
+few options that only take power away (from=, no-...-forwarding, no-pty, no-user-rc, restrict; never command= or
+environment=). `restrict` limits an existing key to this server itself (the panel's Terminal and Files); `health` reports
+the permissions of the home folder, ~/.ssh and authorized_keys, and private keys kept in ~/.ssh: whether each has a
+passphrase and whether it is the private half of a key that signs in to this same account (never their contents);
+`fixperms` sets them as SSH wants; `delete-private` removes such a login key's private half."""
 import base64, binascii, hashlib, json, os, pwd, re, stat, sys
 
 MIN_UID = 1000
@@ -57,6 +64,83 @@ def parse(line):
         return None
     fp = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
     return parts[0], fp, CTRL.sub("", parts[2] if len(parts) > 2 else "")[:120]
+
+
+WEAK_TYPES = ("ssh-dss",)
+SAFE_OPTS = re.compile(r'^(from="[0-9A-Za-z.:,/*?!_-]{1,500}"|no-agent-forwarding|no-X11-forwarding|no-port-forwarding|no-pty|no-user-rc|restrict)$')
+LOCAL_OPTS = ['from="127.0.0.1,::1"', "no-agent-forwarding", "no-X11-forwarding", "no-port-forwarding"]
+KEEP_FILES = {"authorized_keys", "authorized_keys2", "known_hosts", "known_hosts.old", "config", "environment", "rc"}
+FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+def split_options(line):
+    """(options, rest) for an authorized_keys line: the options run to the first space outside quotes."""
+    t = line.strip()
+    if t.split(None, 1)[0] in TYPES + WEAK_TYPES:
+        return "", t
+    q = False
+    for i, ch in enumerate(t):
+        if ch == '"':
+            q = not q
+        elif ch in " \t" and not q:
+            return t[:i], t[i:].strip()
+    return t, ""
+
+
+def option_list(opts):
+    out, cur, q = [], "", False
+    for ch in opts:
+        if ch == '"':
+            q = not q
+        if ch == "," and not q:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur:
+        out.append(cur)
+    return out
+
+
+def rsa_bits(blob):
+    """The size of an ssh-rsa key from its blob (string type, mpint e, mpint n), or 0."""
+    try:
+        i = 4 + int.from_bytes(blob[:4], "big")
+        el = int.from_bytes(blob[i:i + 4], "big")
+        i += 4 + el
+        nl = int.from_bytes(blob[i:i + 4], "big")
+        n = blob[i + 4:i + 4 + nl].lstrip(b"\0")
+        return len(n) * 8 - (8 - n[0].bit_length()) if n else 0
+    except IndexError:
+        return 0
+
+
+def parse_full(line):
+    """A key line, with or without options: {type, fingerprint, comment, options, from, bits, weak}, or None."""
+    if not line.strip() or line.lstrip().startswith("#"):
+        return None
+    opts, rest = split_options(line)
+    parts = rest.split(None, 2)
+    if len(parts) < 2 or parts[0] not in TYPES + WEAK_TYPES:
+        return None
+    try:
+        blob = base64.b64decode(parts[1], validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if len(blob) < 8 or len(blob) > 4096:
+        return None
+    n = int.from_bytes(blob[:4], "big")
+    if blob[4:4 + n].decode("latin-1") != parts[0]:
+        return None
+    fp = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+    ol = option_list(opts)
+    frm = next((o[6:-1] for o in ol if o.startswith('from="') and o.endswith('"')), "")
+    bits = rsa_bits(blob) if parts[0] == "ssh-rsa" else 0
+    weak = ("DSA keys are no longer accepted by OpenSSH" if parts[0] == "ssh-dss" else
+            f"an RSA key of {bits} bits is too short (use 3072 or more, or Ed25519)" if parts[0] == "ssh-rsa" and 0 < bits < 2048 else "")
+    return {"type": parts[0], "fingerprint": fp, "comment": CTRL.sub("", parts[2] if len(parts) > 2 else "")[:120],
+            "options": CTRL.sub("", opts)[:300], "from": [x for x in frm.split(",") if x][:20], "bits": bits, "weak": weak,
+            "restricted": "restrict" in ol or any(o.startswith("no-") for o in ol)}
 
 
 def open_dir(path_parent_fd, name, create):
@@ -120,30 +204,35 @@ def cmd_list(name):
     drop(p)
     h = home_fd(p)
     s = open_dir(h, ".ssh", False)
-    keys = []
-    for line in read_lines(s):
-        k = parse(line)
-        if k:
-            keys.append({"type": k[0], "fingerprint": k[1], "comment": k[2]})
-    other = sum(1 for l in read_lines(s) if l.strip() and not l.lstrip().startswith("#") and not parse(l))
+    lines = read_lines(s)
+    keys = [k for k in (parse_full(l) for l in lines) if k]
+    other = sum(1 for l in lines if l.strip() and not l.lstrip().startswith("#") and not parse_full(l))
     print(json.dumps({"user": name, "keys": keys[:MAX_KEYS], "other_lines": other}))
 
 
 def cmd_add(name):
     p = account(name)
-    line = " ".join(sys.stdin.read(MAX_LINE + 1).split())
-    if len(line) > MAX_LINE or "\n" in line:
-        die("The key is too long")
-    k = parse(line)
+    raw = sys.stdin.read(MAX_LINE + 1).strip()
+    if len(raw) > MAX_LINE or "\n" in raw:
+        die("The key is too long, or more than one line")
+    opts, rest = split_options(raw)
+    line = ((opts + " ") if opts else "") + " ".join(rest.split())
+    k = parse(rest)
     if not k:
-        die("This is not a plain public key. Paste one line that starts with ssh-ed25519, ecdsa-sha2-… or ssh-rsa (no options in front of it).", 1)
+        die("This is not a public key. Paste one line that starts with ssh-ed25519, ecdsa-sha2-… or ssh-rsa.", 1)
+    if opts and not all(SAFE_OPTS.match(o) for o in option_list(opts)):
+        die("Only options that take power away are accepted in front of a key here (from=\"...\", no-agent-forwarding, no-X11-forwarding, "
+            "no-port-forwarding, no-pty, no-user-rc, restrict). Add others in the file yourself.", 1)
+    full = parse_full(line)
+    if full and full["weak"]:
+        die("This key is weak: " + full["weak"] + ".", 1)
     drop(p)
     h = home_fd(p)
     s = open_dir(h, ".ssh", True)
     lines = read_lines(s)
-    if any((parse(l) or (0, 0))[1] == k[1] for l in lines):
+    if any((parse_full(l) or {}).get("fingerprint") == k[1] for l in lines):
         die("This key is already there", 1)
-    if sum(1 for l in lines if parse(l)) >= MAX_KEYS:
+    if sum(1 for l in lines if parse_full(l)) >= MAX_KEYS:
         die("Too many keys", 1)
     write_lines(s, lines + [line])
     print(json.dumps({"fingerprint": k[1]}))
@@ -157,10 +246,193 @@ def cmd_remove(name, fp):
     h = home_fd(p)
     s = open_dir(h, ".ssh", False)
     lines = read_lines(s)
-    keep = [l for l in lines if (parse(l) or (0, None))[1] != fp]
+    keep = [l for l in lines if (parse_full(l) or {}).get("fingerprint") != fp]
     if len(keep) == len(lines):
         die("That key is not in the file", 1)
     write_lines(s, keep)
+    print("ok")
+
+
+def cmd_restrict(name, fp):
+    """Limit a key to this server itself: it then works only from 127.0.0.1 and ::1 (the panel's Terminal and Files),
+    with no forwarding. Its other options stay."""
+    p = account(name)
+    if not FP_RE.fullmatch(fp or ""):
+        die("invalid fingerprint")
+    drop(p)
+    h = home_fd(p)
+    s = open_dir(h, ".ssh", False)
+    lines, done = read_lines(s), False
+    for i, l in enumerate(lines):
+        k = parse_full(l)
+        if not k or k["fingerprint"] != fp:
+            continue
+        if k["from"]:
+            die("This key already works only from " + ", ".join(k["from"]), 1)
+        opts, rest = split_options(l)
+        ol = LOCAL_OPTS + [o for o in option_list(opts) if o not in LOCAL_OPTS]
+        lines[i] = ",".join(ol) + " " + rest
+        done = True
+    if not done:
+        die("That key is not in the file", 1)
+    write_lines(s, lines)
+    print("ok")
+
+
+def private_info(data):
+    """(passphrase: True/False/None, fingerprint or None) of a private key file's text."""
+    t = data.decode("ascii", "replace")
+    first = t.split("\n", 1)[0].strip()
+    body = "".join(l.strip() for l in t.split("\n")[1:] if l.strip() and not l.startswith("-----") and ":" not in l)
+    def s_at(b, i):
+        n = int.from_bytes(b[i:i + 4], "big")
+        return b[i + 4:i + 4 + n], i + 4 + n
+    try:
+        raw = base64.b64decode(body)
+    except (binascii.Error, ValueError):
+        raw = b""
+    if first == "-----BEGIN OPENSSH PRIVATE KEY-----" and raw.startswith(b"openssh-key-v1\0"):
+        try:
+            i = 15
+            cipher, i = s_at(raw, i)
+            _, i = s_at(raw, i)
+            _, i = s_at(raw, i)
+            i += 4
+            pub, i = s_at(raw, i)
+            fp = "SHA256:" + base64.b64encode(hashlib.sha256(pub).digest()).decode().rstrip("=") if pub else None
+            return cipher != b"none", fp
+        except (IndexError, ValueError):
+            return None, None
+    if first == "-----BEGIN RSA PRIVATE KEY-----":
+        if "ENCRYPTED" in t.split("\n\n", 1)[0]:
+            return True, None
+        try:                                          # RSAPrivateKey ::= SEQUENCE { version, n, e, ... }: the public half
+            def der(b, i):
+                tag, ln = b[i], b[i + 1]
+                i += 2
+                if ln & 0x80:
+                    k = ln & 0x7f
+                    ln, i = int.from_bytes(b[i:i + k], "big"), i + k
+                return tag, b[i:i + ln], i + ln
+            _, seq, _ = der(raw, 0)
+            _, _, j = der(seq, 0)
+            _, n, j = der(seq, j)
+            _, e, j = der(seq, j)
+            mp = lambda x: len(x).to_bytes(4, "big") + x
+            blob = mp(b"ssh-rsa") + mp(e) + mp(n)
+            return False, "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+        except (IndexError, ValueError):
+            return False, None
+    if first == "-----BEGIN ENCRYPTED PRIVATE KEY-----":
+        return True, None
+    return False, None
+
+
+def private_files(s):
+    """[(file name, passphrase, fingerprint)] of private keys in ~/.ssh (as the user; links and odd files are skipped)."""
+    out = []
+    if s is None:
+        return out
+    for n in sorted(os.listdir(s))[:200]:
+        if n in KEEP_FILES or n.endswith(".pub") or not FILE_RE.fullmatch(n):
+            continue
+        try:
+            fd = os.open(n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=s)
+        except OSError:
+            continue
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 40000:
+                continue
+            data = f.read(40000)
+        if not (data.startswith(b"-----BEGIN ") and b"PRIVATE KEY-----" in data[:80]):
+            continue
+        pw, fp = private_info(data)
+        out.append((n, pw, fp))
+    return out
+
+
+def cmd_health(name):
+    p = account(name)
+    drop(p)
+    h = home_fd(p)
+    hs = os.fstat(h)
+    s = open_dir(h, ".ssh", False)
+    ss = os.fstat(s) if s is not None else None
+    ak = None
+    if s is not None:
+        try:
+            fd = os.open("authorized_keys", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=s)
+            ak = os.fstat(fd)
+            os.close(fd)
+        except OSError:
+            ak = None
+    probs = []
+    if hs.st_mode & 0o022:
+        probs.append({"level": "fail", "what": "home", "text": f"The home folder can be changed by others ({oct(hs.st_mode & 0o777)[2:]}): SSH refuses this account's keys."})
+    elif hs.st_mode & 0o004:
+        probs.append({"level": "warn", "what": "home", "text": f"Every account on this server can read the home folder ({oct(hs.st_mode & 0o777)[2:]})."})
+    if hs.st_uid != p.pw_uid:
+        probs.append({"level": "warn", "what": "home", "text": "The home folder belongs to another account."})
+    if ss is not None and ss.st_mode & 0o077:
+        probs.append({"level": "fail" if ss.st_mode & 0o022 else "warn", "what": "ssh",
+                      "text": f"The .ssh folder is open to others ({oct(ss.st_mode & 0o777)[2:]}); it should be 700."})
+    if ak is not None and ak.st_mode & 0o077:
+        probs.append({"level": "fail" if ak.st_mode & 0o022 else "warn", "what": "authorized_keys",
+                      "text": f"authorized_keys is open to others ({oct(ak.st_mode & 0o777)[2:]}); it should be 600."})
+    logins = {k["fingerprint"] for k in (parse_full(l) for l in read_lines(s)) if k}
+    priv = [{"file": n, "passphrase": pw, "fingerprint": fp, "signs_in": fp in logins} for n, pw, fp in private_files(s)]
+    for x in priv:
+        if x["signs_in"] and x["passphrase"] is False:
+            probs.append({"level": "warn", "what": "private", "file": x["file"],
+                          "text": f"~/.ssh/{x['file']} is the private half of a key that signs in to this account, with no passphrase, kept on this "
+                                  "server: anyone who can read it signs in. Keep it on your own computer only."})
+    weak = [k for k in (parse_full(l) for l in read_lines(s)) if k and k["weak"]]
+    for k in weak:
+        probs.append({"level": "fail", "what": "weak", "fingerprint": k["fingerprint"], "text": f"A key ({k['comment'] or k['fingerprint']}) is weak: {k['weak']}."})
+    print(json.dumps({"user": name, "home_mode": oct(hs.st_mode & 0o777)[2:], "ssh_mode": oct(ss.st_mode & 0o777)[2:] if ss else "",
+                      "authorized_keys_mode": oct(ak.st_mode & 0o777)[2:] if ak else "", "problems": probs, "private": priv}))
+
+
+def cmd_fixperms(name):
+    """As SSH wants it: the home folder not open to others (and not writable by its group), ~/.ssh 700, authorized_keys 600."""
+    p = account(name)
+    drop(p)
+    h = home_fd(p)
+    try:
+        os.fchmod(h, os.fstat(h).st_mode & 0o750)
+    except OSError:
+        die("The home folder's permissions could not be changed (does it belong to this account?)", 1)
+    s = open_dir(h, ".ssh", False)
+    if s is not None:
+        os.fchmod(s, 0o700)
+        try:
+            fd = os.open("authorized_keys", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=s)
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                os.fchmod(fd, 0o600)
+            os.close(fd)
+        except OSError:
+            pass
+    print("ok")
+
+
+def cmd_delete_private(name, fname):
+    """Remove ~/.ssh/FILE (and FILE.pub), only when it is the private half of a key that signs in to this same account."""
+    p = account(name)
+    if not FILE_RE.fullmatch(fname or "") or fname in KEEP_FILES or fname.endswith(".pub"):
+        die("invalid file name")
+    drop(p)
+    h = home_fd(p)
+    s = open_dir(h, ".ssh", False)
+    logins = {k["fingerprint"] for k in (parse_full(l) for l in read_lines(s)) if k}
+    hit = [x for x in private_files(s) if x[0] == fname]
+    if not hit or hit[0][2] not in logins:
+        die("Only the private half of a key that signs in to this account is removed here; that file is not one.", 1)
+    os.unlink(fname, dir_fd=s)
+    try:
+        os.unlink(fname + ".pub", dir_fd=s)
+    except OSError:
+        pass
     print("ok")
 
 
@@ -176,7 +448,16 @@ def main():
         return cmd_add(a[1])
     if len(a) == 3 and a[0] == "remove":
         return cmd_remove(a[1], a[2])
-    die("usage: users | list USER | add USER (key on stdin) | remove USER FINGERPRINT | check")
+    if len(a) == 3 and a[0] == "restrict":
+        return cmd_restrict(a[1], a[2])
+    if len(a) == 2 and a[0] == "health":
+        return cmd_health(a[1])
+    if len(a) == 2 and a[0] == "fixperms":
+        return cmd_fixperms(a[1])
+    if len(a) == 3 and a[0] == "delete-private":
+        return cmd_delete_private(a[1], a[2])
+    die("usage: users | list USER | add USER (key on stdin) | remove USER FINGERPRINT | restrict USER FINGERPRINT | health USER | "
+        "fixperms USER | delete-private USER FILE | check")
 
 
 main()

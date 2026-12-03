@@ -66,3 +66,19 @@ def forget(body: Forget, request: Request, user: str = Depends(current_user)):
         raise
     audit(user, request.client.host, "sshd_forget", target=body.key, ok=True)
     return {"ok": True}
+
+
+class Sha1(BaseModel):
+    action: str = Field(pattern=r"^(off|forget)$")
+
+
+@router.post("/sha1")
+def sha1(body: Sha1, request: Request, user: str = Depends(current_user)):
+    """6.91.0: refuse old SHA-1 RSA signatures (off), or stop managing that (forget). RSA keys keep working with SHA-2."""
+    try:
+        run("sha1", body.action)
+    except HTTPException:
+        audit(user, request.client.host, "sshd_sha1", target=body.action, ok=False)
+        raise
+    audit(user, request.client.host, "sshd_sha1", target=body.action, ok=True)
+    return {"ok": True}

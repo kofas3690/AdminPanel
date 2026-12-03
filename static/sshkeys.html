@@ -7,6 +7,7 @@
 <script src="/shell.js" defer></script>
 <style>
   .tbl-wrap { overflow-x: auto; }
+  #health ul { margin: 6px 0; padding-left: 18px; } #health li { margin: 4px 0; }
   td.fp { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; }
   textarea { width: 100%; max-width: 760px; min-height: 90px; font-family: monospace; font-size: 12px; }
   form.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
@@ -19,12 +20,16 @@ makes a key pair on their own computer (<code>ssh-keygen -t ed25519</code>) and 
 <p id="err" class="crit"></p>
 <p id="msg" class="muted"></p>
 <form class="row" id="pick"><label>Account <select id="user"></select></label></form>
+<div id="health" class="card" hidden></div>
 <p id="other" class="muted"></p>
 <div class="tbl-wrap"><table>
-  <thead><tr><th>Type</th><th>Fingerprint</th><th>Comment</th><th></th></tr></thead>
+  <thead><tr><th>Type</th><th>Fingerprint</th><th>Comment</th><th>Works from</th><th></th></tr></thead>
   <tbody id="rows"></tbody>
 </table></div>
 <h2>Add a key</h2>
+<p class="muted">One line, as in the <code>.pub</code> file. It may start with options that only take power away, such as
+<code>from="127.0.0.1,::1",no-agent-forwarding,no-X11-forwarding,no-port-forwarding</code> (the line the Terminal's
+<b>Generate a key pair for the panel</b> gives), so the key works only from this server itself. Weak keys (RSA under 2048 bits, DSA) are refused.</p>
 <form id="addform">
   <p><textarea id="key" placeholder="ssh-ed25519 AAAAC3Nza... name@computer" spellcheck="false" required></textarea></p>
   <p><button class="primary">Add key</button></p>

@@ -1,2 +1,2 @@
 # Installed by the adminpanel package.
-adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-sshd list, /usr/local/sbin/adminpanel-sshd set *, /usr/local/sbin/adminpanel-sshd forget *, /usr/local/sbin/adminpanel-sshd check
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-sshd list, /usr/local/sbin/adminpanel-sshd set *, /usr/local/sbin/adminpanel-sshd forget *, /usr/local/sbin/adminpanel-sshd sha1 off, /usr/local/sbin/adminpanel-sshd sha1 forget, /usr/local/sbin/adminpanel-sshd check

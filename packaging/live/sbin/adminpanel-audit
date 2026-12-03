@@ -1,8 +1,12 @@
 #!/usr/bin/python3 -I
 """Root helper for the Security check page: run a short fixed list of read-only hardening checks and report each as
 ok, warn or fail. It takes no input, changes nothing, and never prints a password hash or any file contents beyond a
-yes or no."""
-import json, os, re, subprocess, sys
+yes or no.
+
+6.91.0 adds two SSH checks: whether the SSH server still accepts old SHA-1 RSA signatures (and which file turns them on),
+and, for each account that can sign in, what the SSH keys helper's `health` finds: home folder and ~/.ssh permissions,
+weak keys, and the private half of a login key kept on the server without a passphrase (never any key itself)."""
+import glob, json, os, re, subprocess, sys
 
 SSHD = "/usr/sbin/sshd"
 UFW = "/usr/sbin/ufw"
@@ -15,6 +19,7 @@ REBOOT_FLAG = "/var/run/reboot-required"
 UPG_PROGRAM = "/usr/bin/unattended-upgrade"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
+SSHKEYS = "/usr/local/sbin/adminpanel-sshkeys"
 LIGHTSAIL_CA = "/etc/ssh/lightsail_instance_ca.pub"     # put there by Lightsail; its browser SSH signs in with a certificate from it
 
 
@@ -153,8 +158,49 @@ def check_time():
     return item("time", "Clock in sync", "warn", "The clock is not synchronised. Wrong time breaks certificates and sign-in codes.", "/clock.html")
 
 
+def check_ssh_sha1():
+    """6.91.0: SHA-1 RSA signatures ("ssh-rsa") are weak; OpenSSH turned them off by default in 8.8."""
+    title = "Old SHA-1 RSA signatures"
+    v = sshd_setting("pubkeyacceptedalgorithms") or sshd_setting("pubkeyacceptedkeytypes")
+    if v is None:
+        return item("ssh_sha1", title, "warn", "Could not read the SSH server settings.", "/sshd.html")
+    if "ssh-rsa" not in v.split(","):
+        return item("ssh_sha1", title, "ok", "The SSH server refuses old SHA-1 RSA signatures; RSA keys still work with SHA-2.", "/sshd.html")
+    files = []
+    for f in ["/etc/ssh/sshd_config"] + sorted(glob.glob("/etc/ssh/sshd_config.d/*.conf")):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                if any(l.strip().lower().startswith(("pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes")) and "ssh-rsa" in l and "-ssh-rsa" not in l for l in fh):
+                    files.append(f)
+        except OSError:
+            pass
+    where = (" It is turned on in " + ", ".join(files[:3]) + ".") if files else ""
+    return item("ssh_sha1", title, "warn", "The SSH server accepts old SHA-1 RSA signatures (ssh-rsa)." + where +
+                " Current SSH programs, and the panel's Terminal, sign with SHA-2 and do not need it: turn it off on the SSH server page.", "/sshd.html")
+
+
+def check_ssh_keys():
+    """6.91.0: per account that can sign in: permissions SSH relies on, weak keys, login keys' private halves left here."""
+    title = "SSH keys and home folders"
+    r = run(SSHKEYS, "users", timeout=30)
+    if not r or r.returncode != 0:
+        return item("ssh_keys", title, "warn", "Could not list the accounts.", "/sshkeys.html")
+    fails, warns = [], []
+    for name in json.loads(r.stdout).get("users", [])[:100]:
+        h = run(SSHKEYS, "health", name, timeout=30)
+        if not h or h.returncode != 0:
+            continue
+        for p in json.loads(h.stdout).get("problems", []):
+            (fails if p.get("level") == "fail" else warns).append(name + ": " + CTRL.sub("", str(p.get("text", "")))[:200])
+    if fails:
+        return item("ssh_keys", title, "fail", " ".join(fails[:4]) + (" (and more)" if len(fails) + len(warns) > 4 else ""), "/sshkeys.html")
+    if warns:
+        return item("ssh_keys", title, "warn", " ".join(warns[:4]) + (" (and more)" if len(warns) > 4 else ""), "/sshkeys.html")
+    return item("ssh_keys", title, "ok", "Home folders and keys are as SSH wants them, no key is weak, and no login key's private half is kept here without a passphrase.", "/sshkeys.html")
+
+
 CHECKS = (check_ssh_root, check_ssh_password, check_firewall, check_autoupdates, check_reboot, check_fail2ban,
-          check_empty_passwords, check_uid0, check_time, check_cloud_ssh)
+          check_empty_passwords, check_uid0, check_time, check_cloud_ssh, check_ssh_sha1, check_ssh_keys)
 
 
 def cmd_run():
