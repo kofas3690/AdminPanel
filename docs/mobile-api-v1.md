@@ -519,3 +519,22 @@ The server's own restart and shut down, as on the web's Overview page. A phone d
 - 500 when the server's sudo rule for it is missing; nothing starts.
 - The command runs about 3 seconds after the 202, because the panel stops with the server. The phone then loses the connection: a restart comes back by itself after a few minutes, **a shut down does not** (start it from the provider's console or its power button). The phone should say so before asking for the name.
 - In the audit log with the phone: `power_action`, `power_refused`, `power_failed`. Switching it on or off is `phone_power_setting`.
+
+## 39. Container and stack backups (since 6.95.0, `features.container_backups`)
+
+The backups of a container's Backups tab and a stack's Backups button in the web panel (6.92.0), and the state of their schedule on the Backups page (6.94.0). Backups are for administrators on the web, since a container's data can hold passwords and putting one back writes as root, so `capabilities.container_backups` is true only for an administrator on a full phone. Deleting a backup and changing the schedule stay in the web panel.
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /container-backups` (`?kind=container&name=NAME` or `?kind=stack&name=NAME` for one) | `container_backups` | `{connected, dest, backups, schedule, last, failed, running}` |
+| `POST /container-backups/run` `{kind, name, stop}` | `container_backups`; Idempotency-Key | 202 `{job}` |
+| `POST /container-backups/restore` `{file, confirm}` | `container_backups`; Idempotency-Key | 202 `{job, kind, name}` |
+| `GET /container-backups/jobs/{id}` | `container_backups` | `{id, title, status, lines, error, started, ended, result}` |
+
+- `backups`: `{file, kind, name, when, size}`, newest first (at most 100). `connected` is false when the backup place (a share or a disk) cannot be reached; the list is then empty.
+- `schedule`: `{enabled, time, days, keep, stop, containers, stacks}`, `days` 0 (Monday) to 6; with `kind` and `name`, also `chosen` (whether that one is in the schedule).
+- `last`: the schedule's results, newest first (at most 20): `{t, kind, name, ok, why, file, size}`. `failed`: `{kind, name, t, why}` for each chosen one whose last scheduled backup failed (also the alert `container_backup_failed`). `running`: the schedule runs now.
+- `run`: `stop` (default true) stops what runs while it is copied and starts it again after. The newest `keep` backups of that container or stack are kept.
+- `restore`: `file` is one of `backups`; `confirm` must be the container's or stack's name (spaces around it are ignored), or 400. What is there now is moved aside (`FOLDER.before-restore-DATE`), not deleted; the containers are stopped meanwhile and started again. If it fails, everything is put back as it was.
+- A job: `status` is `running`, `done` or `failed` (`error` says why); `result` is `{file, size}` for a backup that worked, else null. Ask every 2 seconds or so. One container backup or restore runs at a time; another one fails with "Another container backup or restore is running".
+- In the audit log with the phone: `phone_container_backup`, `phone_container_restore`, besides the web's own `container_backup` and `container_restore`.
