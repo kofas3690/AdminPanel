@@ -53,7 +53,7 @@ open(A, "a").write("\n".join(json.dumps(x) for x in extra) + "\nnot json\n")
 P = "/api/mobile/v1/audit"
 r = a.get(P + "?limit=100"); assert r.status_code == 200, r.text; D = r.json()["data"]
 txt = r.text
-for secret in ("hunter2", "/etc/shadow", "rm -rf", "root:x", "abc\"", "nested"): assert secret not in txt, secret
+for secret in ("hunter2", "/etc/shadow", "rm -rf", "root:x", "\"abc\"", "nested"): assert secret not in txt, secret   # "abc" whole: a random request ID can end in abc
 by = {i["action"]: i for i in D["items"]}
 assert by["unit_action"]["target"] == "nginx.service" and by["unit_action"]["via"] == "phone" and by["unit_action"]["phone"] == "ph_1" and by["unit_action"]["result"] == "ok" and by["unit_action"]["label"] == "Service action"
 assert by["fs_write"]["detail"] == {"ok": True} and by["fs_write"]["label"] == "Fs write"

@@ -62,6 +62,31 @@ It can take a minute on a big folder.</p>
   <tbody id="sizes"></tbody>
 </table></div>
 
+<section id="cbsched" class="schedbox" hidden>
+<h2>Containers and stacks</h2>
+<p class="muted">Back up chosen containers and stacks by themselves: their folders and volumes (their data, not the images), into the place set under <b>Store copies on</b> below. Each one is backed up in turn, the same way as <b>Back up now</b> on a container's Backups tab or a stack's Backups button. A backup that fails is an alert until its next one works. To put one back, use those same places.</p>
+<p><label><input type="checkbox" id="cbon"> Back up the chosen ones by themselves</label></p>
+<div class="row">
+  <label>At <input id="cbtime" type="time" required></label>
+  <span id="cbdays" aria-label="On these days"></span>
+</div>
+<div class="row">
+  <label><input type="checkbox" id="cbstop"> Stop each one while it is copied</label>
+  <label>Keep the newest <input id="cbkeep" type="number" min="1" max="60" style="width:70px"> backups of each</label>
+</div>
+<p class="muted">Stopping gives a clean copy of a database; it starts again right after, even when the copy fails. The number kept also applies to <b>Back up now</b>.</p>
+<h3>Containers</h3>
+<div id="cbctrs" class="row"></div>
+<h3>Stacks</h3>
+<div id="cbstacks" class="row"></div>
+<p><button id="cbsave" class="primary" type="button">Save</button> <button id="cbrun" type="button">Back them up now</button> <span id="cbmsg" class="muted"></span></p>
+<div id="cbfail"></div>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>When</th><th>Container or stack</th><th>Result</th></tr></thead>
+  <tbody id="cbhist"></tbody>
+</table></div>
+</section>
+
 <h2>Phone</h2>
 <p><label><input type="checkbox" id="phonerestore"> Let administrators browse and restore copies from the phone app</label><br>
 <span class="muted">Off by default. A restore only copies files into a protected restored folder on this server, never over live files, and the phone cannot download them. It still reads what is inside your backups, so turn it on only if you trust the phones paired as administrators. Phones on read-only access never get it. Every restore from a phone is written to the audit log with the phone.</span></p>

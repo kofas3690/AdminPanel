@@ -103,6 +103,14 @@ out, code = run(H["cmd_cbackup"], "container", "wiki", "1", "boss")
 mine = [n for n in os.listdir(dest) if n.startswith("adminpanel-ctr--container--wiki--")]
 check(len(mine) == 10 and os.path.exists(os.path.join(dest, "adminpanel-backup-20261201-030000.tar.gz")), f"the newest 10 kept, the server backup untouched: {len(mine)}")
 newest = sorted(mine)[-1]
+# 6.94.0: how many are kept can be chosen (1 to 60)
+time.sleep(1)
+out, code = run(H["cmd_cbackup"], "container", "wiki", "1", "boss", "3")
+mine = sorted(n for n in os.listdir(dest) if n.startswith("adminpanel-ctr--container--wiki--"))
+check(code == 0 and len(mine) == 3 and newest in mine, f"keep 3: {len(mine)} {out[-200:]}")
+newest = mine[-1]
+for bad in ("0", "61", "x", "1;"):
+    check(run(H["cmd_cbackup"], "container", "wiki", "1", "boss", bad)[1] == 2, f"keep {bad} refused")
 # a stack: its own folder too
 os.makedirs(os.path.join(stacks, "blog")); open(os.path.join(stacks, "blog", "compose.yaml"), "w").write("services: {}\n")
 out, code = run(H["cmd_cbackup"], "stack", "blog", "1", "boss")
@@ -189,7 +197,7 @@ check([b["name"] for b in web.get("/api/containers/backups?kind=stack&name=blog"
 check(op.get("/api/containers/backups").status_code == 403 and op.post("/api/containers/backups/run", json={"kind": "container", "name": "wiki"}).status_code == 403,
       "administrators only")
 r = web.post("/api/containers/backups/run", json={"kind": "container", "name": "wiki", "stop": False})
-check(r.status_code == 200 and started[-1] == ("cbackup", "container", "wiki", "0", "boss"), f"run: {started}")
+check(r.status_code == 200 and started[-1] == ("cbackup", "container", "wiki", "0", "boss", "10"), f"run: {started}")
 check(web.post("/api/containers/backups/run", json={"kind": "stack", "name": "Bad Name"}).status_code == 400, "odd names")
 r = web.post("/api/containers/backups/restore", json={"file": "adminpanel-ctr--stack--blog--20261203-210000.tar.gz"})
 check(r.status_code == 200 and started[-1] == ("crestore", "adminpanel-ctr--stack--blog--20261203-210000.tar.gz", "boss"), "restore")

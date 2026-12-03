@@ -209,9 +209,18 @@ def auto_update_alerts(cfg):
         return []
 
 
+def container_backup_alerts(cfg):
+    """6.94.0: a chosen container or stack whose scheduled backup failed (cbackups.py), until its next backup works."""
+    try:
+        import cbackups
+        return cbackups.alerts()
+    except Exception:
+        return []
+
+
 def scan():
     cfg = settings()
-    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg)
+    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg) + container_backup_alerts(cfg)
     active = [a for a in found if not a.get("muted")]
     active.sort(key=lambda a: (ORDER[a["severity"]], a["title"]))
     return cfg, active, [a for a in found if a.get("muted")]

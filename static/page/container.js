@@ -156,7 +156,7 @@ async function drawBackups() {
   const box = $("tab-backups"); box.replaceChildren();
   box.append(el("p", "A backup saves this container's folders and volumes (its data, not the image) into the server's backup place, set on the Backups page: " +
     "on this server, a backup share or a disk. Put back returns that data to where it was: what is there then is moved aside, not deleted. " +
-    "The newest 10 are kept.", "muted"));
+    "The newest ones are kept (10 unless changed on the Backups page, where they can also be made by themselves on a schedule).", "muted"));
   if (c.compose_project) box.append(el("p", `It belongs to the stack "${c.compose_project}". Back up the whole stack on the Compose page to keep its containers together.`, "warn"));
   const row = el("p"), stopLab = el("label"), stop = el("input"); stop.type = "checkbox"; stop.checked = true;
   stopLab.append(stop, document.createTextNode(" Stop it while it is copied (a database is then copied in one piece; it starts again right after)"));

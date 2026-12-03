@@ -246,3 +246,73 @@ $("phonedelete").onchange = async () => {
 };
 loadPhoneSwitch();
 loadDeleteSwitch();
+
+/* ---- 6.94.0: scheduled container and stack backups (administrators; the section stays hidden for others) */
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+let cbData = null, cbPoll = null;
+function cbBox(holder, value, label, checked, title) {
+  const l = el("label"); const b = el("input"); b.type = "checkbox"; b.value = value; b.checked = checked;
+  l.append(b, " " + label); if (title) l.title = title; holder.append(l); return b;
+}
+async function cbLoad() {
+  let r;
+  try { r = await api("/api/containers/backups/schedule"); } catch (e) { return; }
+  if (!r.ok) return;                                          // not an administrator, or Docker backups not offered
+  cbData = await r.json();
+  const s = cbData.settings;
+  $("cbsched").hidden = false;
+  $("cbon").checked = s.enabled; $("cbtime").value = s.time; $("cbstop").checked = s.stop; $("cbkeep").value = s.keep;
+  const days = $("cbdays"); days.replaceChildren(el("span", "on ", "muted"));
+  DAYS.forEach((d, i) => cbBox(days, String(i), d, s.days.includes(i)));
+  let ctrs = [], stacks = [];
+  try { const x = await api("/api/containers"); if (x.ok) ctrs = (await x.json()).containers || []; } catch (e) {}
+  try { const x = await api("/api/compose/stacks"); if (x.ok) stacks = ((await x.json()).stacks || []).map((y) => y.name); } catch (e) {}
+  const names = [...new Set([...ctrs.map((c) => c.name), ...s.containers])].sort();
+  const cb = $("cbctrs"); cb.replaceChildren();
+  if (!names.length) cb.append(el("span", "No containers.", "muted"));
+  for (const n of names) {
+    const c = ctrs.find((x) => x.name === n);
+    cbBox(cb, n, n + (c ? (c.project ? " (Compose project " + c.project + ")" : "") : " (gone)"), s.containers.includes(n),
+      c && c.project ? "Part of a Compose project: if it is a stack written in the panel, choosing the stack also saves its file and folder" : "");
+  }
+  const allStacks = [...new Set([...stacks, ...s.stacks])].sort();
+  const sb = $("cbstacks"); sb.replaceChildren();
+  if (!allStacks.length) sb.append(el("span", "No stacks written in the panel.", "muted"));
+  for (const n of allStacks) cbBox(sb, n, n + (stacks.includes(n) ? "" : " (gone)"), s.stacks.includes(n));
+  cbDrawState();
+}
+function cbDrawState() {
+  const d = cbData;
+  const f = $("cbfail"); f.replaceChildren();
+  for (const [k, v] of Object.entries(d.failed || {})) f.append(el("p", "Failed: " + k.slice(2) + " on " + when(v.t) + ": " + v.why, "bad"));
+  const tb = $("cbhist"); tb.replaceChildren();
+  if (!d.history.length) { const tr = el("tr"); const td = el("td", "No scheduled backup has run yet.", "muted"); td.colSpan = 3; tr.append(td); tb.append(tr); }
+  for (const h of d.history.slice(0, 20)) {
+    const tr = el("tr");
+    tr.append(el("td", when(h.t)), el("td", (h.kind === "stack" ? "Stack " : "") + h.name),
+      el("td", h.ok ? "Saved, " + fmtBytes(h.size || 0) : "Failed: " + h.why, h.ok ? "ok" : "bad"));
+    tb.append(tr);
+  }
+  $("cbrun").disabled = d.running;
+  $("cbmsg").textContent = d.running ? "Backing up now…" : "";
+  clearTimeout(cbPoll);
+  if (d.running) cbPoll = setTimeout(async () => {
+    try { const r = await api("/api/containers/backups/schedule"); if (r.ok) { cbData = await r.json(); cbDrawState(); } } catch (e) {}
+  }, 5000);
+}
+function cbChecked(id) { return [...$(id).querySelectorAll("input:checked")].map((b) => b.value); }
+$("cbsave").onclick = async () => {
+  const days = cbChecked("cbdays").map(Number);
+  if (!days.length) { $("cbmsg").textContent = "Choose at least one day."; return; }
+  const body = { enabled: $("cbon").checked, time: $("cbtime").value, days, stop: $("cbstop").checked, keep: Number($("cbkeep").value) || 10,
+    containers: cbChecked("cbctrs"), stacks: cbChecked("cbstacks") };
+  const r = await send("PUT", "/api/containers/backups/schedule", body);
+  $("cbmsg").textContent = r.ok ? "Saved." : await errText(r);
+  if (r.ok) cbLoad();
+};
+$("cbrun").onclick = async () => {
+  const r = await send("POST", "/api/containers/backups/schedule/run");
+  if (!r.ok) { $("cbmsg").textContent = await errText(r); return; }
+  setTimeout(cbLoad, 800);
+};
+cbLoad();

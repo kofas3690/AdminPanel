@@ -933,19 +933,20 @@ def say_step(text):
     print(text, flush=True)
 
 
-def cmd_cbackup(kind, name, stop, by):
+def cmd_cbackup(kind, name, stop, by, keep=str(CKEEP)):
     lock = [None]
     try:
-        return _cbackup(kind, name, stop, by, lock)
+        return _cbackup(kind, name, stop, by, lock, keep)
     finally:
         if lock[0] is not None:
             os.close(lock[0])
 
 
-def _cbackup(kind, name, stop, by, lockbox):
+def _cbackup(kind, name, stop, by, lockbox, keep=str(CKEEP)):
     check_kind_name(kind, name)
-    if stop not in ("0", "1") or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", by or ""):
+    if stop not in ("0", "1") or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", by or "") or not re.fullmatch(r"[1-9][0-9]?", keep or "") or int(keep) > 60:
         die("invalid arguments")
+    keep = int(keep)                                          # 6.94.0: how many of this container's or stack's backups are kept (1 to 60)
     if not use_dest(load(), connect=True):
         die("The backup destination is not connected" + ((" (" + LASTMSG[0] + ")") if LASTMSG[0] else "") + ". Check it on the Backups page.", 1)
     lockbox[0] = clock()
@@ -993,7 +994,7 @@ def _cbackup(kind, name, stop, by, lockbox):
     except OSError:
         pass
     mine = sorted(n for n in os.listdir(DEST) if (lambda m: m and m.group(1) == kind and m.group(2) == name)(CFILE_RE.fullmatch(n)))
-    for old in mine[:-CKEEP]:
+    for old in mine[:-keep]:
         try:
             os.unlink(os.path.join(DEST, old))
         except OSError:
@@ -1002,7 +1003,7 @@ def _cbackup(kind, name, stop, by, lockbox):
         say_step("Left out: " + x)
     size = os.stat(final).st_size
     say_step(f"Saved as {file} ({size} bytes) in {int(time.time() - t0)} s.")
-    print("RESULT " + json.dumps({"file": file, "size": size, "skipped": skipped, "pruned": len(mine[:-CKEEP])}), flush=True)
+    print("RESULT " + json.dumps({"file": file, "size": size, "skipped": skipped, "pruned": len(mine[:-keep])}), flush=True)
 
 
 def cmd_clist():
@@ -1153,8 +1154,8 @@ def main():
         return one[a[0]]()
     if len(a) == 2 and a[0] in two:
         return two[a[0]](a[1])
-    if len(a) == 5 and a[0] == "cbackup":            # 6.92.0
-        return cmd_cbackup(a[1], a[2], a[3], a[4])
+    if len(a) in (5, 6) and a[0] == "cbackup":       # 6.92.0; KEEP since 6.94.0
+        return cmd_cbackup(*a[1:])
     if a == ["clist"]:
         return cmd_clist()
     if len(a) == 2 and a[0] == "cdelete":
@@ -1162,7 +1163,7 @@ def main():
     if len(a) == 3 and a[0] == "crestore":
         return cmd_crestore(a[1], a[2])
     die("usage: status | brief | history | cancel | sizes | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME | "
-        "cbackup container|stack NAME 0|1 BY | clist | cdelete FILE | crestore FILE BY")
+        "cbackup container|stack NAME 0|1 BY [KEEP] | clist | cdelete FILE | crestore FILE BY")
 
 
 main()

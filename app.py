@@ -216,6 +216,7 @@ def _start_alert_mail():
     imageupdates.start_watcher()      # 6.80.0: the daily check for newer container images
     containerhealth.start_watcher()   # 6.84.0: a look at the containers once a minute, for their alerts
     autoupdate.start_watcher()        # 6.88.0: the daily automatic updates, when they are on
+    cbackups.start_watcher()          # 6.94.0: the scheduled container and stack backups, when they are on
     import remote as _remote
     _remote.start_schedule()          # 6.63.0: scheduled updates of the servers behind
 
