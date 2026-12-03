@@ -478,3 +478,28 @@ Stacks are Compose projects written in the web panel's Stacks editor (Compose ta
 - `action`: `deploy` (`docker compose up -d`: makes again what changed), `update` (download the newest images, then `up -d`), or `down` (its containers and networks go; its volumes and folders stay). Each runs as a job: ask `GET /stacks/jobs/{id}` every few seconds until `status` is `done` or `failed` (`error` says why). A download can take minutes. A phone should ask before `down`. Every action is in the audit log with the phone (`phone_stack_deploy`, `phone_stack_update`, `phone_stack_down`) and as the web panel's own (`stack_deploy`, `stack_update`, `stack_down`).
 - A job is kept by the panel while it runs and for a while after (the last 20 jobs); after the panel restarts it is gone (404).
 
+## 37. App templates (since 6.90.0, `features.templates`)
+
+The web panel's "From a template" (Containers page) on the phone: the panel's own templates, the ready app + database stacks, and the LinuxServer.io catalog. Starting containers and writing stacks are for administrators on the web, so `templates` is true only for an administrator on a full phone.
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /templates` | `templates` | `{vpn, vpn_address, lsio, templates}` |
+| `GET /templates/{id}` | `templates` | one template with its settings, filled in for this server |
+| `POST /templates/{id}/run` `{name, ports, env}` | `templates`; Idempotency-Key | 202 `{job, name}` |
+| `POST /templates/{id}/stack` `{name}` | `templates`; Idempotency-Key | 202 `{job, name, vpn_ports}` |
+| `GET /templates/jobs/{id}` | `templates` | `{id, title, status, lines, error, container}` |
+
+- `templates`: rows `{id, title, category, about, icon, source, kind, needs, stack_ok, in_use}`.
+  - `source` is `panel` or `linuxserver.io`. `kind` is `container`, or `stack` for an app with its database (it can only be made a stack).
+  - `needs`: what it cannot do without and a container from the form does not get (privileged mode, the host's network, a capability, a device...). With `needs`, it cannot be started; with `stack_ok` too, it can be made a stack.
+  - `in_use`: names of containers that run its image already. `lsio`: `{count, updated, source}` of the LinuxServer.io list.
+- `GET /templates/{id}` adds `image, docs, note, shm_mb, ports, volumes, env, extras` and `name` (a free name to suggest), `base`, `vpn`, `vpn_address`.
+  - `ports`: `{host, container, proto, ip, web, moved, about}`. `host` is already moved off numbers in use (`moved`). `ip` is `""` (all addresses), `127.0.0.1` (this machine only) or `vpn` (only when Quick VPN is set up).
+  - `volumes`: `{source, target, read_only, about}`; `{name}` in `source` is the container's name.
+  - `env`: `{name, value, secret}`. PUID, PGID and TZ come filled in. A `secret` has an empty value: the phone makes a random password and shows it to copy (only its name is shown later).
+  - `extras`: what its instructions mention but the template leaves out, in words.
+- `run`: `ports` is one `{host, ip}` per template port, in order. `env` is `{NAME: value}` for any of its variables (every `secret` must have one). The rest is the template's. It goes through the same checks as the web's New container. The job ends with `container` (the new container's id, for section 35).
+- `stack`: the stack file is written as the web's "Make it a stack" writes it (passwords made on the server, kept in the file, seen on the web panel), checked and saved, then deployed. A name that is already a stack is refused (409); a phone never replaces a stack.
+- In the audit log with the phone: `phone_template_run`, `phone_template_stack`, besides the web's own entries.
+

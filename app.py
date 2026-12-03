@@ -21,6 +21,7 @@ import mobilemaint                      # maintenance windows (v1 router; must c
 import mobileunits                      # service dependents (v1 router)
 import mobilecontainers                 # 6.79.0: Docker containers on the phone (v1 router)
 import mobilestacks                     # 6.89.0: stacks on the phone (v1 router)
+import mobiletemplates                  # 6.90.0: app templates on the phone (v1 router)
 import mobilerestore                   # phone restore routes (6.31.0)
 import mobilebackups                    # backup management routes on the v1 router (must come before include_router)
 import mobilefreespace                   # free-space overview for the phone (v1 router; must come before include_router)
