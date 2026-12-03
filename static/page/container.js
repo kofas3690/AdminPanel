@@ -107,11 +107,12 @@ async function recreate(b) {
 }
 
 /* ---- tabs */
-const TABS = [["overview", "Overview"], ["log", "Log"], ["stats", "Live use"], ["console", "Console"], ["settings", "Settings"]];
+const TABS = [["overview", "Overview"], ["log", "Log"], ["stats", "Live use"], ["console", "Console"], ["settings", "Settings"], ["backups", "Backups"]];
+const ADMIN_TABS = ["console", "backups"];
 function drawTabs() {
   const nav = $("tabs"); nav.hidden = false; nav.replaceChildren();
   for (const [k, label] of TABS) {
-    if (k === "console" && !isAdmin) continue;
+    if (ADMIN_TABS.includes(k) && !isAdmin) continue;
     const b = el("button", label); b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(tab === k));
     if (tab === k) b.classList.add("on");
     b.onclick = () => { show(k); history.replaceState(null, "", "#" + k); };
@@ -119,7 +120,7 @@ function drawTabs() {
   }
 }
 function show(k) {
-  if (k === "console" && !isAdmin) k = "overview";
+  if (ADMIN_TABS.includes(k) && !isAdmin) k = "overview";
   if (!TABS.some(([x]) => x === k)) k = "overview";
   tab = k; drawTabs();
   for (const [x] of TABS) $("tab-" + x).hidden = x !== k;
@@ -129,6 +130,72 @@ function show(k) {
   if (k === "stats") startStats();
   if (k === "console") drawConsole();
   if (k === "settings") drawSettings();
+  if (k === "backups") drawBackups();
+}
+
+/* ---- 6.92.0: backups of this container's folders and volumes, in the server's backup place */
+async function followJob(jid, title, onDone) {
+  $("jobsec").hidden = false; $("jobtitle").textContent = title; $("jobbox").textContent = "Starting…";
+  for (;;) {
+    const x = await api("/api/containers/jobs/" + jid);
+    if (!x.ok) { $("jobbox").textContent = await errText(x); return; }
+    const j = await x.json(), p = j.progress || {};
+    $("jobprog").textContent = j.status === "running" ? "Working… " + dur(p.seconds || 0) : (j.status === "done" ? "Done" : "Failed") + " after " + dur(p.seconds || 0) + ".";
+    $("jobbox").textContent = j.lines.join("\n") || "Working…"; $("jobbox").scrollTop = $("jobbox").scrollHeight;
+    if (j.status !== "running") {
+      if (j.status === "failed" && j.error && !j.lines.includes(j.error)) $("jobbox").textContent += "\n\n" + j.error;
+      $("jobtitle").textContent = title + (j.status === "done" ? ": done" : ": failed");
+      if (onDone) onDone(j);
+      return;
+    }
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+}
+function size(n) { return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+async function drawBackups() {
+  const box = $("tab-backups"); box.replaceChildren();
+  box.append(el("p", "A backup saves this container's folders and volumes (its data, not the image) into the server's backup place, set on the Backups page: " +
+    "on this server, a backup share or a disk. Put back returns that data to where it was: what is there then is moved aside, not deleted. " +
+    "The newest 10 are kept.", "muted"));
+  if (c.compose_project) box.append(el("p", `It belongs to the stack "${c.compose_project}". Back up the whole stack on the Compose page to keep its containers together.`, "warn"));
+  const row = el("p"), stopLab = el("label"), stop = el("input"); stop.type = "checkbox"; stop.checked = true;
+  stopLab.append(stop, document.createTextNode(" Stop it while it is copied (a database is then copied in one piece; it starts again right after)"));
+  const go = button("Back up now", async () => {
+    $("err").textContent = ""; go.disabled = true;
+    const r = await post("/api/containers/backups/run", { kind: "container", name: c.name, stop: stop.checked });
+    if (!r.ok) { go.disabled = false; $("err").textContent = await errText(r); return; }
+    followJob((await r.json()).job, "Back up " + c.name, () => { go.disabled = false; drawBackups(); });
+  });
+  row.append(go, " ", stopLab);
+  box.append(row);
+  const r = await api("/api/containers/backups?kind=container&name=" + encodeURIComponent(c.name));
+  if (!r.ok) { box.append(el("p", "Could not list the backups: " + (await errText(r)), "crit")); return; }
+  const d = await r.json();
+  if (!d.connected) { box.append(el("p", "The backup place is not connected (a share or a disk). Check it on the Backups page.", "warn")); return; }
+  if (!d.backups.length) { box.append(el("p", "No backups of it yet.", "muted")); return; }
+  const t = el("table"), tb = el("tbody");
+  t.append(el("thead")); t.tHead.append(el("tr")); for (const h of ["Made", "Size", ""]) t.tHead.rows[0].append(el("th", h));
+  for (const b of d.backups) {
+    const tr = el("tr"), td = el("td");
+    const back = button("Put back", async () => {
+      if (!confirm(`Put the data of ${new Date(b.when * 1000).toLocaleString()} back into ${c.name}?\n\nIt is stopped meanwhile and started again. ` +
+                   "What its folders and volumes hold now is moved aside (named ...before-restore-DATE), not deleted, so you can go back.")) return;
+      back.disabled = true;
+      const x = await post("/api/containers/backups/restore", { file: b.file });
+      if (!x.ok) { back.disabled = false; $("err").textContent = await errText(x); return; }
+      followJob((await x.json()).job, "Put back " + c.name, () => { back.disabled = false; });
+    });
+    const del = button("Delete", async () => {
+      if (!confirm("Delete the backup of " + new Date(b.when * 1000).toLocaleString() + "?")) return;
+      const x = await post("/api/containers/backups/delete", { file: b.file });
+      if (!x.ok) { $("err").textContent = await errText(x); return; }
+      drawBackups();
+    });
+    td.append(back, " ", del);
+    tr.append(el("td", new Date(b.when * 1000).toLocaleString()), el("td", size(b.size)), td);
+    tb.append(tr);
+  }
+  t.append(tb); box.append(t);
 }
 
 /* ---- overview */

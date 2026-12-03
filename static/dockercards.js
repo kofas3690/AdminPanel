@@ -15,6 +15,7 @@ const DK = (() => {
     info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5M12 8v.01",
     update: "M12 4v11M7 10l5 5 5-5M5 20h14",
     log: "M6 3h9l4 4v14H6zM9 9h6M9 13h7M9 17h5",
+    backup: "M4 5h16v4H4zM5 9v10h14V9M10 13h4",       // 6.92.0
   };
   function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; }
   function icon(name, size) {

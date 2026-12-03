@@ -202,6 +202,59 @@
     $("stackform").scrollIntoView({ block: "start" });
   }
 
+  /* ---- 6.92.0: backups of a stack's folders and volumes */
+  let bakName = null;
+  function size(n) { return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+  function post(path, body) { return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+  async function openBackups(name) {
+    bakName = name;
+    $("sbak").hidden = false; $("sbaktitle").textContent = "Backups of " + name;
+    $("sbak").scrollIntoView({ block: "nearest" });
+    const box = $("sbaklist"); box.replaceChildren(el("p", "Loading…", "muted"));
+    const r = await api("/api/containers/backups?kind=stack&name=" + encodeURIComponent(name));
+    if (bakName !== name) return;
+    box.replaceChildren();
+    if (!r.ok) { box.append(el("p", "Could not list the backups: " + await errText(r), "crit")); return; }
+    const d = await r.json();
+    if (!d.connected) { box.append(el("p", "The backup place is not connected (a share or a disk). Check it on the Backups page.", "warn")); return; }
+    if (!d.backups.length) { box.append(el("p", "No backups of it yet.", "muted")); return; }
+    const t = el("table"), head = el("tr"), tb = el("tbody");
+    for (const h of ["Made", "Size", ""]) head.append(el("th", h));
+    const th = el("thead"); th.append(head); t.append(th, tb);
+    for (const b of d.backups) {
+      const tr = el("tr"), td = el("td"), back = el("button", "Put back"), del = el("button", "Delete");
+      back.type = del.type = "button";
+      back.onclick = async () => {
+        if (!confirm(`Put the data of ${new Date(b.when * 1000).toLocaleString()} back into the stack ${name}?\n\nIts containers are stopped meanwhile and started ` +
+                     "again. What its folders and volumes hold now is moved aside (named ...before-restore-DATE), not deleted, so you can go back. " +
+                     "If its file changed since, deploy it again afterwards.")) return;
+        const x = await post("/api/containers/backups/restore", { file: b.file });
+        if (!x.ok) { $("err").textContent = await errText(x); return; }
+        follow((await x.json()).job, "Put back stack " + name);
+      };
+      del.onclick = async () => {
+        if (!confirm("Delete the backup of " + new Date(b.when * 1000).toLocaleString() + "?")) return;
+        const x = await post("/api/containers/backups/delete", { file: b.file });
+        if (!x.ok) { $("err").textContent = await errText(x); return; }
+        openBackups(name);
+      };
+      td.append(back, " ", del);
+      tr.append(el("td", new Date(b.when * 1000).toLocaleString()), el("td", size(b.size)), td);
+      tb.append(tr);
+    }
+    box.append(t);
+  }
+  $("sbakgo").onclick = async () => {
+    if (!bakName) return;
+    const name = bakName;
+    $("err").textContent = "";
+    const r = await post("/api/containers/backups/run", { kind: "stack", name, stop: $("sbakstop").checked });
+    if (!r.ok) { $("err").textContent = await errText(r); return; }
+    await follow((await r.json()).job, "Back up stack " + name);
+    if (bakName === name) openBackups(name);
+  };
+  $("sbakclose").onclick = () => { $("sbak").hidden = true; bakName = null; };
+
   let data = null;
   function card(s) {
     const row = el("div", undefined, "crow");
@@ -228,6 +281,7 @@
     acts.append(ib("edit", "Edit " + s.name, () => edit(s)), ib("play", "Deploy " + s.name, () => deploy(s.name)),
                 ib("update", "Update " + s.name + ": download newer images and make again what changed", () => update(s.name)),
                 ib("log", "Log of " + s.name, () => openLog(s.name)),
+                ib("backup", "Backups of " + s.name + ": its folders and volumes", () => openBackups(s.name)),
                 ib("stop", "Take " + s.name + " down", (e) => down(s, e.currentTarget)));
     const t = ib("trash", "Delete " + s.name, () => del(s));
     if (s.status) { t.disabled = true; t.title = "Take the stack down first"; }

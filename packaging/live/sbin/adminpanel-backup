@@ -3,8 +3,18 @@
 
 Archives are written to one fixed folder that only root can read, so the panel can list and delete
 them but never read their contents. Which folders are saved, how often, and how many are kept is a small
-settings file written only by this helper after checking every value."""
-import fcntl, json, os, re, shutil, subprocess, sys, tarfile, time
+settings file written only by this helper after checking every value.
+
+6.92.0: container and stack backups, in the same place (local, a backup share or a disk), as
+adminpanel-ctr--container--NAME--DATE.tar.gz or adminpanel-ctr--stack--NAME--DATE.tar.gz (the server backup leaves them
+alone). `cbackup KIND NAME STOP BY` saves the container's (or every container of the stack's) bind folders and named
+volumes, and a stack's own folder, with a small manifest; with STOP=1 what runs is stopped while it is copied (a
+database is then copied in one piece) and started again afterwards, even when the copy fails. Docker's socket, single
+files and system folders are never saved (the result says what was left out). `crestore FILE BY` puts the data back
+where it was: what is there now is moved aside to PATH.before-restore-DATE (nothing is deleted), the containers are
+stopped meanwhile and started again; every member of the archive must lie inside the folders its manifest names, so a
+changed archive on a share cannot write anywhere else. The newest 10 per container or stack are kept."""
+import fcntl, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time
 
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 LOCAL_DEST = "/var/backups/adminpanel"
@@ -823,6 +833,317 @@ def cmd_restore_delete(name):
     print("deleted")
 
 
+# ---- 6.92.0: container and stack backups
+DOCKER = "/usr/bin/docker"
+CNAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}")
+SNAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+CFILE_RE = re.compile(r"adminpanel-ctr--(container|stack)--([A-Za-z0-9][A-Za-z0-9_.-]{0,63})--(\d{8}-\d{6})\.tar\.gz")
+CLOCK = STATE + "/cbackup.lock"
+STACKS_DIR = "/srv/adminpanel-stacks"
+VOL_ROOT = "/var/lib/docker/volumes"
+MANIFEST = "adminpanel-manifest.json"
+CKEEP = 10
+NO_DATA = ("/", "/etc", "/bin", "/sbin", "/usr", "/lib", "/lib32", "/lib64", "/boot", "/root", "/var", "/var/lib", "/var/lib/docker",
+           "/var/lib/docker/volumes", "/home", "/srv", "/opt", "/tmp", "/mnt", "/media", STACKS_DIR)
+SYSTEM_TREES = ("/etc", "/boot", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/var/lib/adminpanel", "/var/log", "/root")
+
+
+def docker(*args, timeout=180):
+    try:
+        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(args, 1, "", str(e))
+
+
+def data_path_ok(p):
+    """A folder of a container's data that may be saved and put back: a full, clean path that is not a system folder
+    (nor inside one), not one of the big shared folders themselves, and not under /proc, /sys, /dev, /run or the backups."""
+    if not isinstance(p, str) or not p.startswith("/") or len(p) > 1024 or os.path.normpath(p) != p or any(ch in p for ch in "\0\n"):
+        return False
+    if p in NO_DATA:
+        return False
+    return not any(p == d or p.startswith(d + "/") for d in DENY + SYSTEM_TREES)
+
+
+def vol_ok(vol, src):
+    return bool(CNAME_RE.fullmatch(vol or "")) and src == VOL_ROOT + "/" + vol + "/_data"
+
+
+def ctr_targets(kind, name):
+    """(containers [{id, name, image, running}], mounts [{type, source, target, volume}], skipped [words])."""
+    if kind == "container":
+        ids = [name]
+    else:
+        r = docker("ps", "-aq", "--no-trunc", "--filter", "label=com.docker.compose.project=" + name, timeout=60)
+        ids = r.stdout.split()[:100] if r.returncode == 0 else []
+    items = []
+    if ids:
+        r = docker("inspect", "--type", "container", *ids, timeout=60)
+        if r.returncode != 0 and kind == "container":
+            die("Docker has no container called " + name, 1)
+        try:
+            items = json.loads(r.stdout or "[]")
+        except ValueError:
+            die("docker inspect answered something unexpected", 1)
+    conts, mounts, skipped, seen = [], [], [], set()
+    for c in items if isinstance(items, list) else []:
+        st, cfg = c.get("State") or {}, c.get("Config") or {}
+        conts.append({"id": str(c.get("Id", ""))[:64], "name": str(c.get("Name", "")).lstrip("/")[:80], "image": str(cfg.get("Image", ""))[:200],
+                      "running": st.get("Running") is True})
+        for m in c.get("Mounts") or []:
+            t, src, dst = m.get("Type"), str(m.get("Source", "")), str(m.get("Destination", ""))[:300]
+            if t not in ("bind", "volume") or src in seen:
+                continue
+            seen.add(src)
+            if t == "volume" and not vol_ok(m.get("Name"), src):
+                skipped.append(f"{dst}: a volume Docker keeps elsewhere ({src[:120]})")
+                continue
+            if os.path.islink(src) or not os.path.isdir(src):
+                skipped.append(f"{src[:200]} (not a folder, such as Docker's socket or one file)")
+                continue
+            if t == "bind" and not data_path_ok(src):
+                skipped.append(f"{src[:200]} (a system folder)")
+                continue
+            mounts.append({"type": t, "source": src, "target": dst, "volume": m.get("Name") if t == "volume" else ""})
+    if kind == "stack" and os.path.isdir(STACKS_DIR + "/" + name) and not os.path.islink(STACKS_DIR + "/" + name):
+        mounts.append({"type": "stack", "source": STACKS_DIR + "/" + name, "target": "", "volume": ""})
+    if kind == "stack" and not conts and not mounts:
+        die("There is no stack called " + name, 1)
+    # a folder inside another one that is saved anyway is not listed twice
+    mounts = [m for m in mounts if not any(o is not m and m["source"].startswith(o["source"] + "/") for o in mounts)]
+    return conts, mounts, skipped
+
+
+def clock():
+    os.makedirs(STATE, exist_ok=True)
+    fd = os.open(CLOCK, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        die("Another container backup or restore is running. Try again when it has finished.", 3)
+    return fd
+
+
+def check_kind_name(kind, name):
+    if kind not in ("container", "stack") or not (CNAME_RE if kind == "container" else SNAME_RE).fullmatch(name or ""):
+        die("invalid container or stack name")
+
+
+def say_step(text):
+    print(text, flush=True)
+
+
+def cmd_cbackup(kind, name, stop, by):
+    lock = [None]
+    try:
+        return _cbackup(kind, name, stop, by, lock)
+    finally:
+        if lock[0] is not None:
+            os.close(lock[0])
+
+
+def _cbackup(kind, name, stop, by, lockbox):
+    check_kind_name(kind, name)
+    if stop not in ("0", "1") or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", by or ""):
+        die("invalid arguments")
+    if not use_dest(load(), connect=True):
+        die("The backup destination is not connected" + ((" (" + LASTMSG[0] + ")") if LASTMSG[0] else "") + ". Check it on the Backups page.", 1)
+    lockbox[0] = clock()
+    conts, mounts, skipped = ctr_targets(kind, name)
+    if not mounts:
+        die("It keeps no data in folders or volumes, so there is nothing to back up" + (": " + "; ".join(skipped[:3]) if skipped else "."), 1)
+    os.makedirs(DEST, mode=0o700, exist_ok=True)
+    if shutil.disk_usage(DEST).free < MIN_FREE:
+        die("less than 500 MB free in " + DEST, 1)
+    t0 = time.time()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    file = f"adminpanel-ctr--{kind}--{name}--{stamp}.tar.gz"
+    tmpdir = tempfile.mkdtemp(prefix="cbackup-", dir=STATE)
+    manifest = {"version": 1, "kind": kind, "name": name, "made": int(t0), "by": by, "stopped": stop == "1",
+                "containers": [{"name": c["name"], "image": c["image"]} for c in conts], "mounts": mounts, "skipped": skipped}
+    with open(os.path.join(tmpdir, MANIFEST), "w") as f:
+        json.dump(manifest, f)
+    was = [c for c in conts if c["running"]] if stop == "1" else []
+    tmp = os.path.join(DEST, file + ".partial")
+    r = None
+    try:
+        for c in was:
+            say_step(f"Stopping {c['name']} so that its data is copied in one piece...")
+            docker("stop", "-t", "60", c["id"], timeout=120)
+        for m in mounts:
+            say_step(f"Saving {m['source']}" + (f" ({m['target']} in the container)" if m["target"] else ""))
+        r = subprocess.run([TAR, "--warning=no-file-changed", "-czf", tmp, "-C", tmpdir, MANIFEST, "-C", "/", "--",
+                            *[m["source"].lstrip("/") for m in mounts]], capture_output=True, text=True, errors="replace", env=ENV,
+                           stdin=subprocess.DEVNULL, timeout=6 * 3600)
+    finally:
+        for c in was:
+            s2 = docker("start", c["id"], timeout=120)
+            say_step(f"Started {c['name']} again." if s2.returncode == 0 else f"{c['name']} could not be started again: {(s2.stderr or '').strip()[:200]}")
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    if r is None or r.returncode not in (0, 1) or not os.path.isfile(tmp):     # 1 = a file changed while it was read: still usable
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        die("The backup failed: " + (((r.stderr if r else "") or "tar failed").strip().splitlines() or ["tar failed"])[-1][:200], 1)
+    final = os.path.join(DEST, file)
+    os.replace(tmp, final)
+    try:
+        os.chmod(final, 0o600)
+    except OSError:
+        pass
+    mine = sorted(n for n in os.listdir(DEST) if (lambda m: m and m.group(1) == kind and m.group(2) == name)(CFILE_RE.fullmatch(n)))
+    for old in mine[:-CKEEP]:
+        try:
+            os.unlink(os.path.join(DEST, old))
+        except OSError:
+            pass
+    for x in skipped:
+        say_step("Left out: " + x)
+    size = os.stat(final).st_size
+    say_step(f"Saved as {file} ({size} bytes) in {int(time.time() - t0)} s.")
+    print("RESULT " + json.dumps({"file": file, "size": size, "skipped": skipped, "pruned": len(mine[:-CKEEP])}), flush=True)
+
+
+def cmd_clist():
+    """Every container and stack backup in the backup place: {file, kind, name, when, size}."""
+    if not use_dest(load()):
+        return print(json.dumps({"connected": False, "backups": []}))
+    out = []
+    try:
+        names = sorted((n for n in os.listdir(DEST) if CFILE_RE.fullmatch(n)), reverse=True)
+    except OSError:
+        names = []
+    for n in names[:2000]:
+        m = CFILE_RE.fullmatch(n)
+        try:
+            st = os.stat(os.path.join(DEST, n))
+        except OSError:
+            continue
+        out.append({"file": n, "kind": m.group(1), "name": m.group(2), "when": int(time.mktime(time.strptime(m.group(3), "%Y%m%d-%H%M%S"))), "size": st.st_size})
+    print(json.dumps({"connected": True, "dest": load()["dest"], "backups": out}))
+
+
+def cknown(file):
+    if not CFILE_RE.fullmatch(file or ""):
+        die("no such container backup")
+    if not use_dest(load(), connect=True):
+        die("the backup destination is not connected", 1)
+    p = os.path.join(DEST, file)
+    if not os.path.isfile(p) or os.path.islink(p):
+        die("no such container backup", 1)
+    return p
+
+
+def cmd_cdelete(file):
+    os.unlink(cknown(file))
+    print("deleted")
+
+
+def read_manifest(p, file):
+    r = subprocess.run([TAR, "-xzOf", p, MANIFEST], capture_output=True, env=ENV, stdin=subprocess.DEVNULL, timeout=3600)
+    try:
+        man = json.loads(r.stdout[:1_000_000].decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        die("This archive has no readable manifest, so it is not put back.", 1)
+    m = CFILE_RE.fullmatch(file)
+    if not isinstance(man, dict) or man.get("kind") != m.group(1) or man.get("name") != m.group(2) or not isinstance(man.get("mounts"), list):
+        die("This archive's manifest does not match its name, so it is not put back.", 1)
+    for x in man["mounts"]:
+        src = x.get("source") if isinstance(x, dict) else None
+        ok = (x.get("type") in ("bind", "stack") and data_path_ok(src) and (x["type"] != "stack" or src == STACKS_DIR + "/" + m.group(2))) or \
+             (x.get("type") == "volume" and vol_ok(x.get("volume"), src))
+        if not ok:
+            die("This archive names a place it may not write to (" + str(src)[:120] + "), so it is not put back.", 1)
+    return man
+
+
+def cmd_crestore(file, by):
+    lock = [None]
+    try:
+        return _crestore(file, by, lock)
+    finally:
+        if lock[0] is not None:
+            os.close(lock[0])
+
+
+def _crestore(file, by, lockbox):
+    if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", by or ""):
+        die("invalid arguments")
+    p = cknown(file)
+    lockbox[0] = clock()
+    man = read_manifest(p, file)
+    kind, name = man["kind"], man["name"]
+    srcs = [x["source"] for x in man["mounts"]]
+    rels = [s.lstrip("/") for s in srcs]
+    r = subprocess.run([TAR, "-tvzf", p], capture_output=True, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=3600)
+    if r.returncode != 0:
+        die("This archive is damaged: " + (r.stderr or "").strip()[:150], 1)
+    total = 0
+    for line in r.stdout.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            continue
+        member = clean(parts[5].split(" -> ")[0].split(" link to ")[0])
+        if member.rstrip("/") == MANIFEST:
+            continue
+        if ".." in member.split("/") or not any(member.rstrip("/") == x or member.startswith(x + "/") for x in rels):
+            die("This archive holds something outside the folders it names (" + member[:120] + "), so it is not put back.", 1)
+        try:
+            total += int(parts[2])
+        except ValueError:
+            pass
+    for x in man["mounts"]:                          # a named volume that is gone is made again, under the same name
+        if x["type"] == "volume":
+            if docker("volume", "inspect", x["volume"], timeout=30).returncode != 0:
+                docker("volume", "create", x["volume"], timeout=60)
+                say_step(f"Made the volume {x['volume']} again.")
+            mp = docker("volume", "inspect", "--format", "{{.Mountpoint}}", x["volume"], timeout=30).stdout.strip()
+            if mp != x["source"]:
+                die(f"The volume {x['volume']} is not where it was ({mp[:120]}), so nothing was put back.", 1)
+    for s in srcs:
+        base = s if os.path.exists(s) else os.path.dirname(s)
+        while not os.path.exists(base):
+            base = os.path.dirname(base)
+        if shutil.disk_usage(base).free < total + RESTORE_MARGIN:
+            die(f"Not enough free space to put it back: it needs about {total // (1024 * 1024)} MB more than is free.", 1)
+    try:
+        conts, _, _ = ctr_targets(kind, name)
+    except SystemExit:
+        conts = []
+    was = [c for c in conts if c["running"]]
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    moved = []
+    try:
+        for c in was:
+            say_step(f"Stopping {c['name']} while its data is put back...")
+            docker("stop", "-t", "60", c["id"], timeout=120)
+        for s in srcs:
+            if os.path.lexists(s):
+                aside, n = s + ".before-restore-" + stamp, 2
+                while os.path.lexists(aside):          # two restores in the same second: never on top of the first one's copy
+                    aside, n = s + ".before-restore-" + stamp + "-" + str(n), n + 1
+                os.rename(s, aside)
+                moved.append((s, aside))
+        r = subprocess.run([TAR, "-xzpf", p, "--same-owner", "--numeric-owner", "-C", "/", "--", *rels], capture_output=True, text=True,
+                           errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=6 * 3600)
+        if r.returncode != 0:
+            for s, aside in moved:                   # put what was there back as it was
+                shutil.rmtree(s, ignore_errors=True)
+                os.rename(aside, s)
+            die("Putting it back failed, so what was there is back as it was: " + (r.stderr or "tar failed").strip().splitlines()[-1][:200], 1)
+    finally:
+        for c in was:
+            s2 = docker("start", c["id"], timeout=120)
+            say_step(f"Started {c['name']} again." if s2.returncode == 0 else f"{c['name']} could not be started again: {(s2.stderr or '').strip()[:200]}")
+    for s, aside in moved:
+        say_step(f"Put back {s}. What was there is kept in {aside}; delete it when all is well.")
+    for s in srcs:
+        if not any(m[0] == s for m in moved):
+            say_step(f"Put back {s}.")
+    print("RESULT " + json.dumps({"restored": srcs, "kept": [a for _, a in moved], "kind": kind, "name": name}), flush=True)
+
+
 def main():
     a = sys.argv[1:]
     one = {"status": cmd_status, "set": cmd_set, "run": cmd_run, "run-scheduled": cmd_run_scheduled, "start": cmd_start, "brief": cmd_brief, "history": cmd_history, "cancel": cmd_cancel, "sizes": cmd_sizes}
@@ -832,7 +1153,16 @@ def main():
         return one[a[0]]()
     if len(a) == 2 and a[0] in two:
         return two[a[0]](a[1])
-    die("usage: status | brief | history | cancel | sizes | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME")
+    if len(a) == 5 and a[0] == "cbackup":            # 6.92.0
+        return cmd_cbackup(a[1], a[2], a[3], a[4])
+    if a == ["clist"]:
+        return cmd_clist()
+    if len(a) == 2 and a[0] == "cdelete":
+        return cmd_cdelete(a[1])
+    if len(a) == 3 and a[0] == "crestore":
+        return cmd_crestore(a[1], a[2])
+    die("usage: status | brief | history | cancel | sizes | set | start | run | run-scheduled | verify NAME | delete NAME | contents NAME | restore NAME | restores | restore-delete NAME | "
+        "cbackup container|stack NAME 0|1 BY | clist | cdelete FILE | crestore FILE BY")
 
 
 main()

@@ -180,6 +180,31 @@ The panel never installs keys for you: authorizing the key is done by you, as th
 
 **Quick test from your PC** that the restriction works: `ssh -i panel_key YOURUSER@SERVER` must fail with `Permission denied (publickey)`.
 
+### If a key is refused: `Permission denied (publickey,password)`
+
+That line comes from the server's SSH, not from the panel: the account (`NAME@127.0.0.1`) did not accept what was offered. With no `Password:` prompt before it, a **key** was tried and not accepted. Find out why on the server:
+
+```
+sudo journalctl -u ssh -n 30 --no-pager
+```
+
+| Its last lines say | Meaning and fix |
+|---|---|
+| `Failed password for NAME` | Password sign-in, wrong password. It is the account's **Linux** password, not the panel's. An account made with a key only has none: `sudo passwd NAME` |
+| `Connection closed by authenticating user NAME ... [preauth]` | The key is not one that account accepts. Its public half must be in `/home/NAME/.ssh/authorized_keys` (the SSH keys page adds it; a key for another account, such as Lightsail's `admin`, does not work for `NAME`) |
+| `Authentication refused: bad ownership or modes` | The key is right, but the home folder, `~/.ssh` or `authorized_keys` is open to others. SSH keys page, **Fix permissions** (6.91.0), or: `chmod 750 ~ ; chmod 700 ~/.ssh ; chmod 600 ~/.ssh/authorized_keys ; chown -R NAME:NAME ~/.ssh` |
+
+### Guides that tell you to change SSH: what to keep and what to undo
+
+Guides for "web SSH terminals" often tell you to make an RSA key on the server, loosen folders and turn old signatures back on. With this panel:
+
+- **Do not turn SHA-1 back on.** A line such as `PubkeyAcceptedAlgorithms +ssh-rsa` (often in `/etc/ssh/sshd_config.d/99-allow-rsa.conf`) lets every SSH sign-in to the server use old SHA-1 RSA signatures, from anywhere. The panel does not need it: its Terminal uses the server's own `ssh` program, which signs RSA keys with SHA-2 (tested with a 4096-bit PEM key on OpenSSH 9.6). Remove it: `sudo rm /etc/ssh/sshd_config.d/99-allow-rsa.conf ; sudo systemctl reload ssh`, then `sudo sshd -T | grep -i pubkeyacceptedalgorithms` must not list `ssh-rsa`. Or, since 6.91.0, **SSH server page, Turn SHA-1 off**, which overrides such a file without editing it. Open the Terminal with your key again afterwards: it still connects.
+- **Do not make your home folder readable by everyone** (`chmod 755 ~`). SSH only needs it not to be *writable* by others; `750` (Ubuntu's own default) is enough: `chmod 750 ~`.
+- **Fine to keep:** a 4096-bit RSA key in PEM format (the panel reads PEM and OpenSSH keys: Ed25519, RSA, ECDSA); `chmod 700 ~/.ssh` and `chmod 600 ~/.ssh/authorized_keys`.
+- **Do not leave the private key on the server.** A key made on the server and copied to your PC must then be deleted from the server (`rm ~/.ssh/id_rsa.pem ~/.ssh/id_rsa.pem.pub`, keeping `authorized_keys`). Without a passphrase, anyone who gets that file signs in as you from anywhere. Since 6.91.0 the SSH keys page finds such a file and deletes it with **Delete it from this server**.
+- **Better, for a key used only by the panel:** **Generate a key pair for the panel** on the Terminal or File manager page (above). It makes an Ed25519 key with an optional passphrase (recommended), shows the private half once and keeps nothing, and its `authorized_keys` line carries `from="127.0.0.1,::1"`, so a leaked copy does not work from the internet. A key you also use from your own PC can stay as it is; since 6.91.0 the SSH keys page shows where each key works from, and **Only from this server** limits one that only the panel uses.
+- **Check it all at once:** Users, **Security check** (6.91.0): *Old SHA-1 RSA signatures* and *SSH keys and home folders* say what is still open, with a link to the fix.
+
 ## 6. Optional components
 
 | Want | Install |
@@ -255,6 +280,8 @@ Purging leaves settings the panel made for the machine: network files `/etc/syst
 | Terminal/File manager: wrong user or password | Account needs a password (`sudo passwd NAME`) and `sudo adminpanel-setup ssh-local` on cloud images, or use an SSH key |
 | File manager download: "File wasn't available on site" or a download manager says "SSL HandShake Error" | Update to 6.47.1 or newer. On a server running an older version, turn off the download manager's browser extension for the panel's address |
 | SSH key: "did not accept that key" | The key is not authorized for that account. Add the public key line to that account's `~/.ssh/authorized_keys` |
+| Terminal: `Permission denied (publickey,password)` and `[connection closed]` | The server's SSH refused the key or password: see *If a key is refused* in section 5 (`sudo journalctl -u ssh -n 30 --no-pager` says which) |
+| Terminal works only after a guide's `+ssh-rsa` change | It does not need it: remove that file and check again (section 5, *Guides that tell you to change SSH*). Security check flags it |
 | SSH key: "does not look like a private key" | Use the private file (not `.pub`), whole file from `-----BEGIN` to `-----END`. Convert `.ppk` files |
 | Services / Logs pages empty | `sudo adminpanel-selfcheck`; the panel account must read the journal (group `systemd-journal`) |
 | Network change cut me off | It rolls back by itself after the timeout if not confirmed. Wait, or use the provider's console |
