@@ -101,20 +101,29 @@ Recommendations: keep port 8443 closed to the public internet where possible (us
 
 ## 🖼️ Screenshots
 
+<!-- screenshots: made by tools/screenshots.py; keep the names in step with its list -->
 | | |
 |---|---|
-| ![Systemd units](screenshots/systemd-units.png) | ![Storage](screenshots/storage-overview.png) |
-| ![Network](screenshots/network-management.png) | ![File manager](screenshots/file-manager.png) |
-| ![Updates](screenshots/system-updates.png) | ![Terminal](screenshots/terminal.png) |
-| ![Overview with Power section and Reboot required chip (1.4)](screenshots/overview-power.png) | ![Remote services with Reboot and Shut down (1.5)](screenshots/remote-services.png) |
-| ![Networking, Configuration: interfaces (1.6)](screenshots/network-configuration.png) | ![VPN tab (1.6)](screenshots/vpn.png) |
-| ![Proxy tab (1.6)](screenshots/proxy.png) | ![Servers (1.6)](screenshots/servers.png) |
-| ![Logs page (1.7)](screenshots/logs.png) | ![Alerts (1.8)](screenshots/alerts.png) |
-| ![Alerts, email settings (1.8.1)](screenshots/alerts-email.png) | ![History graphs (1.9)](screenshots/history.png) |
-| ![Hardware (2.0)](screenshots/hardware.png) | ![Login history (2.1)](screenshots/logins.png) |
-| ![Failed login attempts (2.1)](screenshots/logins-failed.png) | ![Groups (2.2)](screenshots/groups.png) |
-| ![Backups (2.3)](screenshots/backups.png) | ![Processes (2.4)](screenshots/processes.png) |
-| ![Disk health (2.5)](screenshots/health.png) | |
+| ![Overview](screenshots/dashboard.png) | ![History graphs on the Overview](screenshots/history.png) |
+| ![Services](screenshots/systemd-units.png) | ![Containers](screenshots/containers.png) |
+| ![A container's own page](screenshots/container.png) | ![Stacks (Compose)](screenshots/stacks.png) |
+| ![Images](screenshots/images.png) | ![Docker disk and container logs](screenshots/docker-disk.png) |
+| ![Storage](screenshots/storage-overview.png) | ![Disk health](screenshots/health.png) |
+| ![Networking, activity](screenshots/network-management.png) | ![Networking, configuration](screenshots/network-configuration.png) |
+| ![Quick VPN](screenshots/vpn.png) | ![Proxy](screenshots/proxy.png) |
+| ![Firewall](screenshots/firewall.png) | ![Servers](screenshots/servers.png) |
+| ![Another server's services](screenshots/remote-services.png) | ![Software updates](screenshots/system-updates.png) |
+| ![Backups](screenshots/backups.png) | ![Copy to another server, and getting a backup back](screenshots/offsite.png) |
+| ![Hardware](screenshots/hardware.png) | ![Processes](screenshots/processes.png) |
+| ![Logs](screenshots/logs.png) | ![Alerts](screenshots/alerts.png) |
+| ![Accounts](screenshots/users.png) | ![Security check](screenshots/security-check.png) |
+| ![SSH keys](screenshots/ssh-keys.png) | ![Login history](screenshots/logins.png) |
+| ![Failed login attempts](screenshots/logins-failed.png) | ![Groups](screenshots/groups.png) |
+| ![File manager](screenshots/file-manager.png) | ![Terminal](screenshots/terminal.png) |
+
+To take them again from your own test server (it asks for the password and code, and signs out at the end):
+`python3 tools/screenshots.py https://SERVER:PORT --user NAME --hide-ips` (needs `pip install playwright` and `python3 -m playwright install chromium`). Look at each picture before committing it.
+<!-- /screenshots -->
 
 ---
 

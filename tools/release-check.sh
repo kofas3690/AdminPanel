@@ -58,6 +58,9 @@ if [ "$top" = "$V" ]; then ok "RELEASE_NOTES.md starts with v$V"; else bad "RELE
 if [ -f "docs/release-v$V.md" ]; then ok "docs/release-v$V.md exists"; else bad "docs/release-v$V.md is missing"; fi
 if grep -q "adminpanel_${V}_all" "docs/release-v$V.md" 2>/dev/null; then ok "release notes name adminpanel_${V}_all.deb"; else bad "docs/release-v$V.md does not mention adminpanel_${V}_all.deb"; fi
 if grep -q "adminpanel_${V}_all" docs/INSTALL.md; then ok "docs/INSTALL.md names adminpanel_${V}_all.deb"; else bad "docs/INSTALL.md still names another version"; fi
+missing=""
+for f in $(grep -oE 'screenshots/[A-Za-z0-9_.-]+\.png' README.md | sort -u); do [ -f "$f" ] || missing="$missing ${f#screenshots/}"; done
+if [ -z "$missing" ]; then ok "every screenshot the README shows is in screenshots/"; else bad "README shows screenshots that are not there:$missing (take them: tools/screenshots.py, see the README)"; fi
 if grep -Eq "[Vv]ersion ${V//./\\.}" README.md; then ok "README.md names version $V"; else wn "README.md does not say 'version $V'"; fi
 
 section "Code"
