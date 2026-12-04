@@ -139,8 +139,12 @@ def main():
                     f = os.path.join(a.out, name + ".png")
                     if kind == "element":
                         loc = pg.locator(sel).first
-                        if not loc.is_visible():
-                            raise RuntimeError(f"{sel} is not shown (an administrator sees it)")
+                        try:                   # 7.2.0: a section that appears after the page has its data is waited for
+                            loc.wait_for(state="visible", timeout=a.wait + 10000)
+                        except Exception:
+                            raise RuntimeError(f"{sel} is not shown (an administrator sees it, once the page has its data)")
+                        if a.hide_ips:
+                            pg.evaluate(HIDE_JS)
                         loc.screenshot(path=f)
                     else:
                         pg.screenshot(path=f)

@@ -44,7 +44,7 @@
 
 ## 🚀 Quick start
 
-Requirements: Ubuntu or Debian (or a derivative) with systemd, Python 3.10 or newer, and internet access during install.
+Requirements: Ubuntu or Debian (or a derivative) with systemd, Python 3.10 or newer, and internet access during install. Fedora, AlmaLinux and Rocky Linux 10: a preview `.rpm` since 7.2.0, most pages working ([install guide](docs/INSTALL.md)).
 
 ```bash
 # 1. Download the latest adminpanel_X.Y.Z_all.deb from the Releases page, then:

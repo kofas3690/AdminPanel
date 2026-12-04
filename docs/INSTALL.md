@@ -88,6 +88,30 @@ AdminPanel is also published as a signed APT repository. Add it once; after that
 
 Packages are installed as root, so add the repository only on servers where you trust its releases. To remove it: `sudo rm /etc/apt/sources.list.d/adminpanel.list /etc/apt/preferences.d/adminpanel /usr/share/keyrings/adminpanel.gpg`.
 
+### Or: Fedora, AlmaLinux and Rocky Linux (preview, since 7.2.0)
+
+Each release also comes as `adminpanel-X.Y.Z-1.noarch.rpm`, with the same files as the .deb and Fedora's package names. It needs Fedora 43 or newer, or AlmaLinux or Rocky Linux 10 (version 9 has Python 3.9, which is too old, and dnf refuses it).
+
+```bash
+sudo dnf install ./adminpanel-X.Y.Z-1.noarch.rpm
+sudo adminpanel-setup
+sudo adminpanel-selfcheck
+```
+
+Setup puts the panel's web site in `/etc/nginx/conf.d`. With SELinux on (keep it on), it allows the web server to reach the panel (`httpd_can_network_connect`) and makes the panel's port a web port. If firewalld is running, it opens the panel's port there and says how to close it again.
+
+Support comes one area at a time. In 7.2.0 everything works except these pages, which are hidden on these systems until their version:
+
+| Page | Comes in |
+|---|---|
+| Software updates, Packages, Scheduled reboot, Free space | 7.3.0 |
+| Firewall, Blocked, Listening ports, VPN | 7.4.0 |
+| Automatic updates, Security check | 7.5.0 |
+| Changing network settings, Proxy | 7.6.0 |
+| Websites | 7.7.0 |
+
+Updates come as a new .rpm for now (`sudo dnf upgrade ./adminpanel-X.Y.Z-1.noarch.rpm`); a dnf repository comes in 7.8.0. `sudo dnf remove adminpanel` keeps the panel's data, certificate and account, and says how to remove them too.
+
 
 ## 3. First-run setup
 

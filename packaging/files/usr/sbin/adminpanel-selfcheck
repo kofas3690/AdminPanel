@@ -10,6 +10,14 @@ ok()   { printf 'PASS  %s\n' "$*"; }
 bad()  { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 note() { printf 'WARN  %s\n' "$*"; warns=$((warns + 1)); }
 [ "$(id -u)" -eq 0 ] || { echo "run this with sudo"; exit 2; }
+# 7.2.0: Fedora and the RHEL family have other package names, SELinux and firewalld; Debian and Ubuntu are checked as before
+names=" $(. /etc/os-release 2>/dev/null; echo "${ID:-} ${ID_LIKE:-}" | tr '[:upper:]' '[:lower:]') "
+case "$names" in
+    *" debian "*|*" ubuntu "*|*" raspbian "*|*" linuxmint "*|*" pop "*) FAMILY=debian ;;
+    *" fedora "*|*" rhel "*|*" centos "*|*" almalinux "*|*" rocky "*|*" ol "*) FAMILY=fedora ;;
+    *) FAMILY=other ;;
+esac
+INSTALL="sudo apt install"; [ "$FAMILY" != fedora ] || INSTALL="sudo dnf install"
 
 echo "Admin panel $(cat "$APP/VERSION" 2>/dev/null || echo '?') on $(. /etc/os-release; echo "$PRETTY_NAME")"
 echo
@@ -46,6 +54,10 @@ ok "root helpers are present and root-owned"
 
 smoke() {
     local name="$1"; shift
+    case "$FAMILY:$1" in
+        fedora:*-autoupd|fedora:*-freespace|fedora:*-audit|fedora:*-vpnports|fedora:*-nginx)
+            ok "$name: its page comes to Fedora in a later version (hidden until then)"; return ;;
+    esac
     local out
     if out=$(sudo -u adminpanel sudo -n "$@" 2>&1) && printf '%s' "$out" | "$PY" -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then ok "$name answers"
     else note "$name did not answer: $(printf '%s' "$out" | head -c 100)"; fi
@@ -93,7 +105,8 @@ if [ -x /usr/bin/systemd-run ]; then ok "systemd-run is available (software upda
 else bad "systemd-run is missing: software updates cannot run safely"; fi
 if out=$(sudo -u adminpanel sudo -n /usr/local/sbin/adminpanel-users list 2>&1) && printf '%s' "$out" | "$PY" -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then ok "accounts helper answers"
 else note "accounts helper did not answer"; fi
-if sudo -u adminpanel sudo -n /usr/local/sbin/adminpanel-ufw status >/dev/null 2>&1; then ok "firewall helper answers"
+if [ "$FAMILY" = fedora ]; then ok "the Firewall page comes to Fedora in 7.4.0 (hidden until then)"
+elif sudo -u adminpanel sudo -n /usr/local/sbin/adminpanel-ufw status >/dev/null 2>&1; then ok "firewall helper answers"
 else note "firewall helper did not answer (is ufw installed?)"; fi
 
 if runuser -u adminpanel -- journalctl -n 1 --no-pager -q >/dev/null 2>&1; then ok "the panel account can read the system journal"
@@ -120,7 +133,7 @@ fi
 # ---- data and permissions ----
 for f in users.json panel.db audit.log; do
     if [ -f "$APP/data/$f" ] && [ "$(stat -c '%a' "$APP/data/$f")" != "600" ]; then bad "$APP/data/$f should be mode 600"; fi
-    if [ -f "$APP/$f" ]; then bad "$APP/$f is in the old place. Run: sudo apt install --reinstall adminpanel (it moves it to $APP/data)"; fi
+    if [ -f "$APP/$f" ]; then bad "$APP/$f is in the old place. Reinstall the adminpanel package (it moves it to $APP/data)"; fi
 done
 if [ -f "$APP/data/audit.log" ]; then
     if lsattr -d "$APP/data/audit.log" 2>/dev/null | cut -c1-20 | grep -q a; then ok "the audit log is append-only (the panel can add lines but not change or erase them)"
@@ -149,7 +162,20 @@ print(' '.join(k for k, v in u.items() if not (isinstance(v, dict) and v.get('to
 else note "no panel administrator yet. Run: sudo adminpanel-setup user"; fi
 
 # ---- optional features ----
-systemctl is-active --quiet systemd-networkd || note "systemd-networkd is not the active network manager: the Network and VPN pages can look but not change settings"
+if [ "$FAMILY" = fedora ]; then
+    ok "network settings are shown; changing them from the panel comes to Fedora in 7.6.0"
+    # SELinux and firewalld, as Fedora ships them: the panel needs one boolean, a web port, and its port open
+    if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" != Disabled ]; then
+        if [ "$(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $NF}')" = on ]; then ok "SELinux ($(getenforce)) lets the web server reach the panel"
+        else bad "SELinux stops the web server reaching the panel. Run: sudo setsebool -P httpd_can_network_connect 1"; fi
+    fi
+    if [ -n "$port" ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        if firewall-cmd --query-port="$port/tcp" >/dev/null 2>&1 || { [ "$port" = 443 ] && firewall-cmd --list-services 2>/dev/null | grep -qw https; }; then ok "the firewall (firewalld) lets other machines reach port $port"
+        else note "the firewall (firewalld) blocks port $port from other machines. Run: sudo firewall-cmd --permanent --add-port=$port/tcp && sudo firewall-cmd --reload"; fi
+    fi
+else
+    systemctl is-active --quiet systemd-networkd || note "systemd-networkd is not the active network manager: the Network and VPN pages can look but not change settings"
+fi
 systemctl is-active --quiet ssh || systemctl is-active --quiet sshd || note "no SSH server is running (Terminal and File manager)"
 # Lightsail's "Connect using SSH" signs in with a certificate from this CA; an upgrade that replaces sshd_config drops the line (6.46.0)
 lsca=/etc/ssh/lightsail_instance_ca.pub
@@ -160,14 +186,18 @@ fi
 # Programs the panel's pages call. The package depends on the first group, so a missing one means it was removed by hand.
 have() { command -v "$1" >/dev/null 2>&1 || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ]; }
 missing=""
-for t in nginx:nginx openssl:openssl sudo:sudo curl:curl ip:iproute2 ss:iproute2 lsblk:util-linux systemctl:systemd shutdown:systemd-sysv ssh:openssh-client ssh-keyscan:openssh-client sshd:openssh-server rsync:rsync useradd:passwd chage:passwd sysctl:procps modinfo:kmod apt-get:apt dpkg-query:dpkg tar:tar tune2fs:e2fsprogs ping:iputils-ping tracepath:iputils-tracepath dig:bind9-dnsutils crontab:cron ufw:ufw fail2ban-client:fail2ban smartctl:smartmontools unattended-upgrade:unattended-upgrades; do
+needed="nginx:nginx openssl:openssl sudo:sudo curl:curl ip:iproute2 ss:iproute2 lsblk:util-linux systemctl:systemd shutdown:systemd-sysv ssh:openssh-client ssh-keyscan:openssh-client sshd:openssh-server rsync:rsync useradd:passwd chage:passwd sysctl:procps modinfo:kmod apt-get:apt dpkg-query:dpkg tar:tar tune2fs:e2fsprogs ping:iputils-ping tracepath:iputils-tracepath dig:bind9-dnsutils crontab:cron ufw:ufw fail2ban-client:fail2ban smartctl:smartmontools unattended-upgrade:unattended-upgrades"
+[ "$FAMILY" != fedora ] || needed="nginx:nginx openssl:openssl sudo:sudo curl:curl ip:iproute ss:iproute lsblk:util-linux systemctl:systemd shutdown:systemd ssh:openssh-clients ssh-keyscan:openssh-clients sshd:openssh-server rsync:rsync useradd:shadow-utils chage:shadow-utils sysctl:procps-ng modinfo:kmod dnf:dnf rpm:rpm tar:tar tune2fs:e2fsprogs ping:iputils tracepath:iputils dig:bind-utils crontab:cronie smartctl:smartmontools"
+for t in $needed; do
     have "${t%%:*}" || missing="$missing ${t#*:}"
 done
 missing=$(for m in $missing; do echo "$m"; done | sort -u | tr '\n' ' ')
 missing="${missing% }"
-if [ -n "$missing" ]; then bad "programs the panel needs are missing. Run: sudo apt install $missing"
+if [ -n "$missing" ]; then bad "programs the panel needs are missing. Run: $INSTALL $missing"
 else ok "the programs the panel needs are installed"; fi
-for t in "certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-common)" "dmidecode:hardware details (dmidecode)" "hwclock:setting the clock from the hardware clock on the Date & time page (util-linux-extra)" "docker:Docker pages (docker.io, docker-compose-v2)" "mariadb:MariaDB overview (mariadb-client)" "psql:PostgreSQL overview (postgresql-client)"; do
+optional=("certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-common)" "dmidecode:hardware details (dmidecode)" "hwclock:setting the clock from the hardware clock on the Date & time page (util-linux-extra)" "docker:Docker pages (docker.io, docker-compose-v2)" "mariadb:MariaDB overview (mariadb-client)" "psql:PostgreSQL overview (postgresql-client)")
+[ "$FAMILY" != fedora ] || optional=("certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (iscsi-initiator-utils)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-utils)" "dmidecode:hardware details (dmidecode)" "hwclock:setting the clock from the hardware clock on the Date & time page (util-linux)" "docker:Docker pages (moby-engine and docker-compose, or Docker's own packages)" "mariadb:MariaDB overview (mariadb)" "psql:PostgreSQL overview (postgresql)" "fail2ban-client:blocking repeated failed sign-ins (fail2ban)")
+for t in "${optional[@]}"; do
     have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"
 done
 # optional: a logo of this distribution for the sign-in page (the panel ships no logos of its own)
@@ -194,7 +224,7 @@ else
 fi
 
 # Another program using apt (6.56.0): which one, in which terminal, and what to do. Only reads /proc.
-if [ -f /opt/adminpanel/aptbusy.py ]; then
+if [ "$FAMILY" != fedora ] && [ -f /opt/adminpanel/aptbusy.py ]; then
     aptlines=$(python3 -I /opt/adminpanel/aptbusy.py 2>/dev/null)
     if [ -n "$aptlines" ]; then
         while IFS= read -r l; do note "apt is busy: $l"; done <<EOT

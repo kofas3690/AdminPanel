@@ -34,6 +34,31 @@ STATE=/var/lib/adminpanel
 DEFAULT_PORT=8443
 CREATED=0
 
+# 7.2.0: Fedora and the RHEL family (RHEL, CentOS Stream, AlmaLinux, Rocky) keep nginx sites in conf.d, run SELinux and
+# firewalld, may lack the `hostname` program, and install with dnf. Debian and Ubuntu go on exactly as before.
+os_family() {
+    local names
+    names=" $(. /etc/os-release 2>/dev/null; echo "${ID:-} ${ID_LIKE:-}" | tr '[:upper:]' '[:lower:]') "
+    case "$names" in
+        *" debian "*|*" ubuntu "*|*" raspbian "*|*" linuxmint "*|*" pop "*) echo debian ;;
+        *" fedora "*|*" rhel "*|*" centos "*|*" almalinux "*|*" rocky "*|*" ol "*) echo fedora ;;
+        *) echo other ;;
+    esac
+}
+FAMILY=$(os_family)
+INSTALL="sudo apt install"
+SSHCLIENT=openssh-client
+if [ "$FAMILY" = fedora ]; then
+    SITE_AV=/etc/nginx/conf.d/adminpanel.conf
+    SITE_EN=""
+    INSTALL="sudo dnf install"
+    SSHCLIENT=openssh-clients
+fi
+myname() { hostname 2>/dev/null || cat /proc/sys/kernel/hostname; }
+myips() { hostname -I 2>/dev/null || ip -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}' | tr '\n' ' '; }
+make_group() { if [ "$FAMILY" = fedora ]; then groupadd -r "$1"; else addgroup --system "$1" >/dev/null; fi; }
+not_yet() { [ "$FAMILY" != fedora ] || die "$1 does not work on Fedora and the RHEL family yet: it comes in AdminPanel $2."; }
+
 say()  { printf '\n== %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -71,17 +96,17 @@ step_ssh() {
         rm -f "$APP/ssh_known_hosts"        # the old location, writable by the panel
         echo "done"
     else
-        warn "no SSH host key found. The Terminal and File manager will not work (sudo apt install openssh-server, then run: adminpanel-setup ssh)"
+        warn "no SSH host key found. The Terminal and File manager will not work ($INSTALL openssh-server, then run: adminpanel-setup ssh)"
     fi
     if ! systemctl is-active --quiet ssh 2>/dev/null && ! systemctl is-active --quiet sshd 2>/dev/null; then
-        warn "the SSH server is not running. The Terminal and File manager need it (sudo apt install openssh-server)"
+        warn "the SSH server is not running. The Terminal and File manager need it ($INSTALL openssh-server)"
     fi
 }
 
 step_ssh_local() {
     say "Password sign-in over SSH from this machine only"
     local sshd=/usr/sbin/sshd eff remote f=/etc/ssh/sshd_config.d/60-adminpanel-localhost.conf
-    [ -x "$sshd" ] || { warn "no SSH server is installed (sudo apt install openssh-server)"; return 0; }
+    [ -x "$sshd" ] || { warn "no SSH server is installed ($INSTALL openssh-server)"; return 0; }
     if grep -q '^Match Address .* Group ' "$f" 2>/dev/null; then
         echo "already set up and limited to a group (see: sudo adminpanel-setup ssh-restrict)"; return 0
     fi
@@ -111,7 +136,7 @@ EOF
 step_ssh_restrict() {
     local grp="${1:-}" sshd=/usr/sbin/sshd f=/etc/ssh/sshd_config.d/60-adminpanel-localhost.conf bak chk
     [ -n "$grp" ] || die "usage: adminpanel-setup ssh-restrict GROUP   (or: off)"
-    [ -x "$sshd" ] || die "no SSH server is installed (sudo apt install openssh-server)"
+    [ -x "$sshd" ] || die "no SSH server is installed ($INSTALL openssh-server)"
     [ -f "$f" ] || die "run this first: sudo adminpanel-setup ssh-local"
     bak=$(mktemp)
     cp "$f" "$bak"
@@ -125,7 +150,7 @@ EOF
     else
         case "$grp" in ''|[!a-z_]*|*[!a-z0-9_-]*) rm -f "$bak"; die "the group name must be lower case letters, digits, _ and -" ;; esac
         [ "${#grp}" -le 32 ] || { rm -f "$bak"; die "the group name is too long"; }
-        getent group "$grp" >/dev/null || addgroup --system "$grp" >/dev/null
+        getent group "$grp" >/dev/null || make_group "$grp"
         cat > "$f" <<EOF
 # Added by adminpanel-setup. Password sign-in over SSH from this machine only, and only for members of "$grp".
 Match Address 127.0.0.1,::1 Group $grp
@@ -163,15 +188,15 @@ step_tls() {
     [ -n "$port" ] || port=$(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT")
     case "$port" in ''|*[!0-9]*) die "the port must be a number" ;; esac
     { [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || die "the port must be 1 to 65535"
-    command -v nginx >/dev/null 2>&1 || die "nginx is not installed (sudo apt install nginx)"
+    command -v nginx >/dev/null 2>&1 || die "nginx is not installed ($INSTALL nginx)"
     if ss -H -ltnp "sport = :$port" 2>/dev/null | grep -v nginx | grep -q .; then
         die "port $port is already used by another program. Choose another: adminpanel-setup tls --port N"
     fi
 
     say "TLS certificate and web server site (port $port)"
     local ips names sans ip n have_san
-    ips=$(hostname -I 2>/dev/null || true)
-    names="$(hostname 2>/dev/null || true) $(hostname -f 2>/dev/null || true) localhost"
+    ips=$(myips || true)
+    names="$(myname 2>/dev/null || true) $(hostname -f 2>/dev/null || true) localhost"
     sans="IP:127.0.0.1"
     for ip in $ips; do sans="$sans,IP:$ip"; done
     for n in $names; do
@@ -188,7 +213,7 @@ step_tls() {
         install -d -m 755 /etc/ssl/certs
         [ -d /etc/ssl/private ] || install -d -m 710 /etc/ssl/private
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-            -keyout "$KEY" -out "$CERT" -subj "/CN=$(hostname)" -addext "subjectAltName=$sans" >/dev/null 2>&1 \
+            -keyout "$KEY" -out "$CERT" -subj "/CN=$(myname)" -addext "subjectAltName=$sans" >/dev/null 2>&1 \
             || die "could not create the certificate"
         chmod 600 "$KEY"; chmod 644 "$CERT"
         echo "created a self-signed certificate for: $sans"
@@ -198,14 +223,16 @@ step_tls() {
 
     local listen6=""
     [ -e /proc/net/if_inet6 ] && listen6="    listen [::]:$port ssl;"
-    install -d "$SNIP" /etc/nginx/sites-available /etc/nginx/sites-enabled "$STATE"
+    install -d "$SNIP" "$(dirname "$SITE_AV")" "$STATE"
+    [ -z "$SITE_EN" ] || install -d "$(dirname "$SITE_EN")"
     install -m 644 "$SHARE/nginx/adminpanel-upload.conf" "$SNIP/adminpanel-upload.conf"
     install -m 644 "$SHARE/nginx/adminpanel-disks.conf" "$SNIP/adminpanel-disks.conf"
     sed -e "s|@PORT@|$port|g" -e "s|^@LISTEN6@\$|$listen6|" "$SHARE/nginx/site.conf.tmpl" > "$SITE_AV"
-    ln -sf "$SITE_AV" "$SITE_EN"
+    [ -z "$SITE_EN" ] || ln -sf "$SITE_AV" "$SITE_EN"
+    [ "$FAMILY" != fedora ] || selinux_web "$port"
     chk=$(mktemp)
     if ! nginx -t >"$chk" 2>&1; then
-        rm -f "$SITE_EN"; cat "$chk" >&2; rm -f "$chk"
+        rm -f "${SITE_EN:-$SITE_AV}"; cat "$chk" >&2; rm -f "$chk"
         die "the web server rejected the configuration (shown above). The panel site was not enabled."
     fi
     rm -f "$chk"
@@ -215,6 +242,38 @@ step_tls() {
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
         warn "the firewall (ufw) is active. Allow the panel with:  sudo ufw allow $port/tcp"
     fi
+    if [ "$FAMILY" = fedora ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1 \
+       && ! firewall-cmd --query-port="$port/tcp" >/dev/null 2>&1; then
+        if firewall-cmd --permanent --add-port="$port/tcp" >/dev/null 2>&1 && firewall-cmd --reload >/dev/null 2>&1; then
+            echo "opened port $port/tcp in the firewall (firewalld). To close it: sudo firewall-cmd --permanent --remove-port=$port/tcp && sudo firewall-cmd --reload"
+        else
+            warn "could not open port $port/tcp in the firewall (firewalld). Run: sudo firewall-cmd --permanent --add-port=$port/tcp && sudo firewall-cmd --reload"
+        fi
+    fi
+}
+
+# 7.2.0: with SELinux on, nginx may not pass requests on to the panel (127.0.0.1:8000) or listen on a port that is not a
+# web port, and may not read a key in a folder it made itself. Each is allowed for this only; SELinux stays on.
+selinux_web() {
+    local port="$1"
+    command -v getenforce >/dev/null 2>&1 || return 0
+    [ "$(getenforce 2>/dev/null)" != Disabled ] || return 0
+    if [ "$(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $NF}')" != on ]; then
+        if setsebool -P httpd_can_network_connect 1; then echo "SELinux: allowed the web server to pass requests on to the panel (httpd_can_network_connect)"
+        else warn "SELinux: could not allow the web server to reach the panel. Run: sudo setsebool -P httpd_can_network_connect 1"; fi
+    fi
+    if command -v semanage >/dev/null 2>&1; then
+        if ! semanage port -l 2>/dev/null | awk '$1 == "http_port_t" && $2 == "tcp"' | tr ',' ' ' | grep -qw "$port"; then
+            if semanage port -a -t http_port_t -p tcp "$port" 2>/dev/null || semanage port -m -t http_port_t -p tcp "$port" 2>/dev/null; then
+                echo "SELinux: port $port is now a web port"
+            else warn "SELinux: could not make port $port a web port. Run: sudo semanage port -a -t http_port_t -p tcp $port"; fi
+        fi
+    else
+        case "$port" in 80|81|443|488|8008|8009|8443|9000) ;;
+            *) warn "SELinux may stop nginx listening on port $port. Install policycoreutils-python-utils, then run: sudo adminpanel-setup tls" ;;
+        esac
+    fi
+    restorecon -R /etc/ssl/private "$CERT" "$KEY" "$SNIP" "$SITE_AV" >/dev/null 2>&1 || true
 }
 
 count_users() {
@@ -254,7 +313,7 @@ finish() {
     /usr/sbin/adminpanel-selfcheck || true
     port=$(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT")
     say "Done. Open the panel in a browser:"
-    for ip in $(hostname -I 2>/dev/null); do
+    for ip in $(myips 2>/dev/null); do
         case "$ip" in *:*) echo "  https://[$ip]:$port" ;; *) echo "  https://$ip:$port" ;; esac
     done
     echo "  (the certificate is self-signed, so the browser shows a warning the first time)"
@@ -266,7 +325,7 @@ REMOTE_KEY="$STATE/remote_key"
 REMOTE_KNOWN="$STATE/remote_known_hosts"
 
 remote_key_make() {
-    command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen is missing (sudo apt install openssh-client)"
+    command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen is missing ($INSTALL $SSHCLIENT)"
     install -d -m 755 "$STATE"
     if [ ! -f "$REMOTE_KEY" ]; then
         ssh-keygen -q -t ed25519 -N "" -C adminpanel-central -f "$REMOTE_KEY"
@@ -314,7 +373,7 @@ step_remote_enable() {
         printf '%s\n' "$eff" | grep -qi '^pubkeyauthentication no' && warn "SSH public-key sign-in is switched off on this machine"
         printf '%s\n' "$eff" | grep -qiE '^(allowusers|allowgroups) ' && warn "SSH has an AllowUsers or AllowGroups rule. Make sure $REMOTE_USER is allowed"
     else
-        warn "no SSH server is installed (sudo apt install openssh-server)"
+        warn "no SSH server is installed ($INSTALL openssh-server)"
     fi
     echo "done. The central panel can now run only the bridge here, as user $REMOTE_USER."
     echo
@@ -330,6 +389,7 @@ step_remote_enable() {
 # "update" (refresh the package lists) or "upgrade" (install the updates). Off until switched on here.
 REMOTE_APT_RULE=/etc/sudoers.d/adminpanel-remote-apt
 step_remote_updates() {
+    not_yet "Running this machine's updates from another panel" 7.3.0
     local tmp
     case "${1:-show}" in
         on)
@@ -401,7 +461,7 @@ step_add_host() {
     [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$ ]] || die "the name may use letters, digits, dot, dash and underscore (up to 40 characters)"
     [[ "$addr" =~ ^[A-Za-z0-9._:-]{1,253}$ && "$addr" != -* && "$addr" != .* ]] || die "that is not a valid address"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "the port must be a number from 1 to 65535"
-    command -v ssh-keyscan >/dev/null 2>&1 || die "ssh-keyscan is missing (sudo apt install openssh-client)"
+    command -v ssh-keyscan >/dev/null 2>&1 || die "ssh-keyscan is missing ($INSTALL $SSHCLIENT)"
     say "Adding $name ($addr:$port)"
     remote_key_make
     scan=$(mktemp)
@@ -467,6 +527,7 @@ for hid, name, addr, port in rows: print(f'{hid}  {name:<20} {addr}:{port}')"
 }
 
 step_vpnonly() {
+    not_yet "\"Only through the VPN\"" 7.4.0
     case "${1:-show}" in
         off) /usr/local/sbin/adminpanel-ufw vpnonly-off >/dev/null || die "could not open the panel's port"
              echo "The panel's port $(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT") is open to everyone again (ufw). Open it in your cloud provider's firewall too if you closed it there." ;;

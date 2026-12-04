@@ -1,0 +1,113 @@
+#!/bin/sh
+# %post of the adminpanel .rpm (7.2.0), for Fedora and the RHEL family. $1 is 1 on install, 2 or more on upgrade.
+# The same steps as the .deb's postinst (packaging/debian/postinst, kept in step with it), with Fedora's commands.
+set -e
+APP=/opt/adminpanel
+SHARE=/usr/share/adminpanel
+
+fail() { echo "adminpanel: $*" >&2; exit 1; }
+
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+    fail "Python 3.10 or newer is required (this system has $(python3 -V 2>&1))"
+fi
+
+# 1. the service account (no login, no password)
+if ! getent passwd adminpanel >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --home-dir "$APP" --shell /sbin/nologin adminpanel
+fi
+if getent group systemd-journal >/dev/null 2>&1; then
+    usermod -aG systemd-journal adminpanel
+fi
+install -d -m 755 -o root -g root /var/lib/adminpanel
+
+# 2. the Python environment
+if [ ! -x "$APP/.venv/bin/python" ]; then
+    echo "adminpanel: creating the Python environment..."
+    python3 -m venv "$APP/.venv" || fail "could not create a Python virtual environment"
+fi
+PIP="$APP/.venv/bin/pip --disable-pip-version-check --no-input -q"
+: > /var/log/adminpanel-pip.log
+installed=0
+if [ -f "$SHARE/requirements.lock" ]; then
+    if $PIP install -r "$SHARE/requirements.lock" >>/var/log/adminpanel-pip.log 2>&1; then installed=1; fi
+fi
+if [ "$installed" = 0 ]; then
+    $PIP install -r "$SHARE/requirements.txt" >>/var/log/adminpanel-pip.log 2>&1 || {
+        tail -n 15 /var/log/adminpanel-pip.log >&2
+        fail "installing the Python packages failed (see /var/log/adminpanel-pip.log). The system needs internet access and, on unusual CPU types, a compiler (sudo dnf install gcc python3-devel libffi-devel)."
+    }
+fi
+
+# 3. the data folder, and ownership. The program files belong to root, so a flaw in the panel
+#    cannot rewrite the panel's own code; the panel account can write only in $APP/data.
+install -d -m 700 -o adminpanel -g adminpanel "$APP/data"
+#    upgrade from 1.2.x or older: what the panel saved used to sit next to the program files
+MIGRATED=
+for f in users.json panel.db panel.db-wal panel.db-shm audit.log; do
+    if [ -f "$APP/$f" ] && [ ! -e "$APP/data/$f" ]; then
+        if [ -z "$MIGRATED" ] && [ -d /run/systemd/system ]; then systemctl stop adminpanel.service || true; fi
+        MIGRATED=1
+        mv "$APP/$f" "$APP/data/$f"
+    fi
+done
+chattr -a "$APP/data/audit.log" 2>/dev/null || true     # append-only files refuse chown and chmod
+"$APP/.venv/bin/python" -m compileall -q -x '/(\.venv|data)/' "$APP" >/dev/null 2>&1 || true
+chown -R root:root "$APP"
+chown root:adminpanel "$APP"
+chmod 750 "$APP"
+chmod -R go-w "$APP"
+chown -R adminpanel:adminpanel "$APP/data"
+chmod 700 "$APP/data"
+for f in users.json panel.db panel.db-wal panel.db-shm audit.log; do
+    if [ -f "$APP/data/$f" ]; then chmod 600 "$APP/data/$f"; fi
+done
+# 3a. the audit log can only be added to (1.3.1): the panel account can append lines but cannot
+#     erase, rewrite, rename or delete them. Only root can lift this (chattr -a).
+if [ ! -e "$APP/data/audit.log" ]; then
+    install -m 600 -o adminpanel -g adminpanel /dev/null "$APP/data/audit.log"
+fi
+chattr +a "$APP/data/audit.log" 2>/dev/null || echo "adminpanel: note: this file system does not support append-only files; the audit log is still copied to the journal" >&2
+
+# 3b. upgrade from 0.9.7 or older: the pinned SSH host key moves to the root-owned state folder,
+#     where the panel account can read it but not change it. It is re-pinned from the real host key.
+if [ -f "$APP/ssh_known_hosts" ]; then
+    pin=/var/lib/adminpanel/ssh_known_hosts
+    if [ -f /etc/ssh/ssh_host_ed25519_key.pub ]; then
+        printf '127.0.0.1 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" > "$pin"
+    elif [ ! -f "$pin" ]; then
+        cp "$APP/ssh_known_hosts" "$pin"
+    fi
+    chown root:adminpanel "$pin"; chmod 640 "$pin"
+    rm -f "$APP/ssh_known_hosts"
+fi
+
+# 4. sudo rules (each one is checked before it is installed)
+for f in "$SHARE"/sudoers/*; do
+    name=$(basename "$f")
+    visudo -cf "$f" >/dev/null 2>&1 || fail "refusing to install the invalid sudo rule $name"
+    install -m 0440 -o root -g root "$f" "/etc/sudoers.d/$name"
+done
+visudo -c >/dev/null 2>&1 || fail "the sudo configuration is invalid after installing the panel rules"
+
+# 4b. command presets (phone app): the list lives in a root-owned file the administrator edits; an existing one is never touched
+mkdir -p /etc/adminpanel
+if [ ! -f /etc/adminpanel/presets.json ] && [ -f "$SHARE/presets.default.json" ]; then
+    install -m 0644 -o root -g root "$SHARE/presets.default.json" /etc/adminpanel/presets.json
+fi
+
+# 5. services
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    systemctl enable adminpanel-net-recover.service >/dev/null 2>&1 || true
+    systemctl enable adminpanel.service >/dev/null 2>&1 || true
+    systemctl enable --now adminpanel-backup.timer >/dev/null 2>&1 || true
+    if [ "$1" -ge 2 ] && [ -z "$MIGRATED" ]; then
+        systemctl try-restart adminpanel.service || true
+    else
+        systemctl start adminpanel.service || true
+    fi
+fi
+
+echo
+echo "adminpanel: installed. Next step:  sudo adminpanel-setup"
+exit 0

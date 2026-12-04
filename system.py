@@ -3,6 +3,7 @@ from pathlib import Path
 import psutil
 from fastapi import APIRouter, Depends
 from auth import current_user
+import osfamily
 
 router = APIRouter(prefix="/api")
 
@@ -61,4 +62,6 @@ def system(user: str = Depends(current_user)):
         "reboot_required": Path("/run/reboot-required").exists(),
         "panel_user": user,
         "panel_role": __import__("roles").role_of(__import__("auth").load_users().get(user)),
+        "os_family": osfamily.family(),          # 7.2.0: debian, fedora (with the RHEL family) or other
+        "not_here": osfamily.later(),            # 7.2.0: pages that do not work on this family yet, and the version that brings each
     }

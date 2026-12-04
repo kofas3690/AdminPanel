@@ -100,7 +100,9 @@ step "3/4 GitHub release"
 if gh release view "$T" >/dev/null 2>&1; then
     echo "The GitHub release $T already exists; it is left as it is."
 else
-    gh release create "$T" "$DEB" --title "AdminPanel $T" --notes-file "$NOTES" --verify-tag --latest \
+    RPM="dist/adminpanel-${V}-1.noarch.rpm"           # 7.2.0: the .rpm for Fedora and the RHEL family, when it was built
+    [ -f "$RPM" ] || RPM=""
+    gh release create "$T" "$DEB" ${RPM:+"$RPM"} --title "AdminPanel $T" --notes-file "$NOTES" --verify-tag --latest \
         || stop "making the GitHub release failed. The tag is pushed." "Run tools/release.sh again; it goes on from here."
 fi
 

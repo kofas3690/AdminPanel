@@ -158,6 +158,24 @@
         document.body.dataset.role = d.panel_role;
       }
       chip.hidden = !d.reboot_required;
+      // 7.2.0: on Fedora and the RHEL family, pages that do not work there yet are hidden, and opening one says when it comes
+      const later = d.not_here || {};
+      if (Object.keys(later).length) {
+        for (const g of groups) {
+          for (const a of g.links) if (later[a.getAttribute("href")]) { a.hidden = true; a.dataset.denied = "1"; }
+          g.h.hidden = g.links.every((a) => a.hidden);
+        }
+        for (const a of content.querySelectorAll(".subtabs a")) if (later[a.getAttribute("href")]) a.hidden = true;
+        const v = later[location.pathname];
+        if (v) {
+          for (const n of Array.from(content.children)) n.hidden = true;
+          const box = el("section", "notice");
+          box.append(el("h1", "", document.title.replace(/ [-\u2013\u2014|] .*$/, "") || "Not here yet"),
+                     el("p", "", "This page does not work on " + (d.os || "this system") + " yet. It comes to Fedora and the RHEL family in AdminPanel " + v + "."),
+                     el("p", "", "The rest of the panel works here. Software updates, the firewall and network changes come one at a time."));
+          content.prepend(box);
+        }
+      }
     }).catch(() => {});
 
     const checkAlerts = () => {

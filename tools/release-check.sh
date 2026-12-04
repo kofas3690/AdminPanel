@@ -20,6 +20,8 @@ wn()  { printf 'WARN  %s\n' "$*"; warns=$((warns+1)); }
 bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails+1)); }
 have() { command -v "$1" >/dev/null 2>&1; }
 section() { printf '\n== %s ==\n' "$*"; }
+# 7.2.0: logs go to a folder of this run's own: a fixed /tmp name another user made first cannot be written
+TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT
 
 # Use the panel's own virtualenv for the tests when there is one (it has fastapi, pyotp and so on).
 PY=python3
@@ -68,7 +70,7 @@ badpy=0
 for f in ./*.py packaging/live/sbin/adminpanel-* packaging/files/usr/sbin/adminpanel-*; do
     [ -f "$f" ] || continue
     case "$f" in *.py) ;; *) head -1 "$f" | grep -q python || continue;; esac
-    python3 - "$f" <<'PY' 2>/tmp/ap-compile.txt || { bad "syntax error in $f: $(tail -1 /tmp/ap-compile.txt)"; badpy=1; }
+    python3 - "$f" <<'PY' 2>$TMPD/ap-compile.txt || { bad "syntax error in $f: $(tail -1 $TMPD/ap-compile.txt)"; badpy=1; }
 import sys
 compile(open(sys.argv[1]).read(), sys.argv[1], "exec")
 PY
@@ -86,12 +88,12 @@ badsh=0
 for f in ./*.sh tools/*.sh packaging/*.sh packaging/debian/* packaging/files/usr/sbin/adminpanel-*; do
     [ -f "$f" ] || continue
     head -1 "$f" | grep -Eq 'bash|/sh' || continue
-    bash -n "$f" 2>/tmp/ap-sh.txt || { bad "shell syntax error in $f: $(head -1 /tmp/ap-sh.txt)"; badsh=1; }
+    bash -n "$f" 2>$TMPD/ap-sh.txt || { bad "shell syntax error in $f: $(head -1 $TMPD/ap-sh.txt)"; badsh=1; }
 done
 [ "$badsh" = 0 ] && ok "every shell script parses"
 if have node; then
     badjs=0
-    for f in static/*.js static/page/*.js; do [ -f "$f" ] || continue; node --check "$f" 2>/tmp/ap-js.txt || { bad "JavaScript error in $f: $(head -1 /tmp/ap-js.txt)"; badjs=1; }; done
+    for f in static/*.js static/page/*.js; do [ -f "$f" ] || continue; node --check "$f" 2>$TMPD/ap-js.txt || { bad "JavaScript error in $f: $(head -1 $TMPD/ap-js.txt)"; badjs=1; }; done
     [ "$badjs" = 0 ] && ok "every JavaScript file parses"
 else wn "node is not installed, so the page scripts were not checked"; fi
 VISUDO="$(command -v visudo || true)"; [ -z "$VISUDO" ] && [ -x /usr/sbin/visudo ] && VISUDO=/usr/sbin/visudo
@@ -129,7 +131,7 @@ else wn "bandit is not installed (pip install bandit), so no security scan was r
 
 if [ "$BUILD" = 1 ]; then
     section "Package"
-    if bash packaging/build.sh >/tmp/ap-build.txt 2>&1; then ok "packaging/build.sh succeeded"; else bad "the build failed:"; tail -6 /tmp/ap-build.txt | sed 's/^/        /'; fi
+    if bash packaging/build.sh >$TMPD/ap-build.txt 2>&1; then ok "packaging/build.sh succeeded"; else bad "the build failed:"; tail -6 $TMPD/ap-build.txt | sed 's/^/        /'; fi
     deb="dist/adminpanel_${V}_all.deb"
     if [ -f "$deb" ] && have dpkg-deb; then
         pv="$(dpkg-deb -f "$deb" Version)"
@@ -143,6 +145,18 @@ if [ "$BUILD" = 1 ]; then
         for fld in Depends Recommends Suggests; do v="$(dpkg-deb -f "$deb" $fld)"; [ -n "$v" ] && ok "$fld: $(echo "$v" | cut -c1-90)..." || wn "the package has no $fld line"; done
         printf '      size %s, sha256 %s\n' "$(du -h "$deb" | cut -f1)" "$(sha256sum "$deb" | cut -d' ' -f1)"
     else [ -f "$deb" ] || bad "$deb was not produced"; have dpkg-deb || wn "dpkg-deb is not installed, so the package contents were not checked"; fi
+    # 7.2.0: the .rpm for Fedora and the RHEL family, made from the same files as the .deb
+    rpmf="dist/adminpanel-${V}-1.noarch.rpm"
+    if ! have rpmbuild; then wn "rpmbuild is not installed, so the .rpm for Fedora was not built (sudo apt install rpm)"
+    elif [ -f "$deb" ] && bash packaging/rpm/build-rpm.sh "$deb" dist >$TMPD/ap-rpm.txt 2>&1 && [ -f "$rpmf" ]; then
+        ok "packaging/rpm/build-rpm.sh made $(basename "$rpmf") from the same files"
+        req="$(rpm -qpR "$rpmf" 2>/dev/null | tr '\n' ' ')"
+        debian_names=""; for n in apt dpkg ufw unattended-upgrades adduser python3-venv iproute2 openssh-client procps passwd; do
+            echo " $req " | grep -q " $n " && debian_names="$debian_names $n"; done
+        if [ -z "$debian_names" ]; then ok "the .rpm asks only for Fedora's package names"; else bad "the .rpm asks for Debian package names:$debian_names"; fi
+        nd="$(dpkg-deb -c "$deb" | grep -vc '/$')"; nr="$(rpm -qpl "$rpmf" 2>/dev/null | grep -c .)"
+        printf '      %s files in the .deb (with its login message), %s paths in the .rpm (with its folders)\n' "$nd" "$nr"
+    else bad "the .rpm build failed:"; tail -6 $TMPD/ap-rpm.txt | sed 's/^/        /'; fi
 else section "Package"; wn "build skipped (--no-build)"; fi
 
 if [ "$SELF" = 1 ]; then
