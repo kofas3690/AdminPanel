@@ -118,5 +118,63 @@ async function follow(jid) {
     await new Promise((ok) => setTimeout(ok, 1500));
   }
 }
-$("again").onclick = () => load(false);
+$("again").onclick = () => { load(false); loadLogs(); };
 load(false);
+
+/* ---- 6.98.0: container logs */
+let logData = null;
+async function loadLogs() {
+  const r = await api("/api/docker/cleanup/logs");
+  if (!r.ok) return;                                   // the main section already says why
+  logData = await r.json();
+  const d = logData, def = d.default;
+  $("logsec").hidden = false;
+  $("logdef").textContent = d.daemon_error ? "Docker's settings file cannot be read: " + d.daemon_error
+    : !["json-file", "local", ""].includes(def.driver) ? `Docker keeps logs with the ${def.driver} driver, not in files here, so these limits do not apply.`
+    : def.max_size ? `New containers now keep at most ${def.max_size.replace(/m$/, " MB").replace(/g$/, " GB").replace(/k$/, " KB")} in ${def.max_file || 1} file(s) each. All container logs take ${bytes(d.total)} now.`
+    : `New containers keep their whole log: there is no limit. All container logs take ${bytes(d.total)} now.`;
+  $("lsize").value = def.max_size && [...$("lsize").options].some((o) => o.value === def.max_size) ? def.max_size : "10m";   // no limit yet: 10 MB suggested
+  if (def.max_file) $("lfiles").value = [...$("lfiles").options].some((o) => o.value === def.max_file) ? def.max_file : "3";
+  const tb = $("logrows"); tb.replaceChildren();
+  for (const c of d.containers) {
+    const tr = el("tr");
+    const lim = c.driver !== "json-file" && c.driver !== "local" ? c.driver + " (not kept here)" : c.max_size ? `${c.max_size} × ${c.max_file || 1}` : "none: it grows forever";
+    const td = el("td");
+    if (c.driver === "json-file" && c.size > 0) {
+      const b = el("button", "Empty"); b.type = "button";
+      b.onclick = async () => {
+        if (!confirm(`Empty the log of ${c.name} (${bytes(c.size)})? What it holds is gone.`)) return;
+        b.disabled = true;
+        const x = await post("/api/docker/cleanup/logs/empty", { id: c.id });
+        if (!x.ok) { b.disabled = false; $("err").textContent = await errText(x); return; }
+        loadLogs();
+      };
+      td.append(b);
+    }
+    tr.append(el("td", c.name + (c.project ? " (stack " + c.project + ")" : "")), el("td", bytes(c.size)), el("td", lim, c.max_size || c.driver !== "json-file" ? "" : "warn"), td);
+    tb.append(tr);
+  }
+}
+$("lsave").onclick = async () => {
+  $("lmsg").textContent = "Saving…"; $("err").textContent = "";
+  const r = await post("/api/docker/cleanup/logs/default", { max_size: $("lsize").value, max_file: Number($("lfiles").value) });
+  if (!r.ok) { $("lmsg").textContent = ""; $("err").textContent = await errText(r); return; }
+  $("lmsg").textContent = "Saved. Docker reads it when it restarts.";
+  const keep = logData && logData.live_restore;
+  const stays = (logData ? logData.containers : []).filter((c) => c.running && c.restart === "no").map((c) => c.name);
+  $("restartnote").textContent = keep ? "Docker keeps containers running while it restarts here (live restore), so restarting it now is safe."
+    : "Restarting Docker stops every container for a moment. Those with a restart policy start again by themselves" +
+      (stays.length ? "; these have none and stay stopped until you start them: " + stays.join(", ") + "." : ". Every running one has one.") +
+      " Or leave it: the new default is used from the next time Docker or the server restarts.";
+  $("restartbox").hidden = false;
+  loadLogs();
+};
+$("rgo").onclick = async () => {
+  $("rmsg").textContent = "Restarting Docker…"; $("rgo").disabled = true;
+  const r = await post("/api/docker/cleanup/logs/restart-docker", { confirm: $("rtyped").value });
+  $("rgo").disabled = false;
+  if (!r.ok) { $("rmsg").textContent = ""; $("err").textContent = await errText(r); return; }
+  $("rmsg").textContent = "Docker restarted."; $("rtyped").value = "";
+  load(false); loadLogs();
+};
+loadLogs();

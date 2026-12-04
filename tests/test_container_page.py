@@ -58,7 +58,7 @@ for change, why in (({("HostConfig", "Privileged"): True}, "privileged"), ({("Ho
                     ({("HostConfig", "Devices"): [{"PathOnHost": "/dev/dri"}]}, "devices"), ({("HostConfig", "ExtraHosts"): ["a:1.2.3.4"]}, "extra host names"),
                     ({("HostConfig", "NetworkMode"): "host"}, "network mode host"), ({("HostConfig", "PidMode"): "host"}, "processes"),
                     ({("HostConfig", "PortBindings"): {"80/tcp": [{"HostIp": "", "HostPort": ""}]}}, "random port"),
-                    ({("HostConfig", "LogConfig"): {"Type": "json-file", "Config": {"max-size": "10m"}}}, "log options"),
+                    ({("HostConfig", "LogConfig"): {"Type": "json-file", "Config": {"mode": "non-blocking"}}}, "log options"),   # 6.98.0: max-size/max-file are carried over
                     ({("HostConfig", "ShmSize"): (1 << 30) + 5}, "/dev/shm size that is not whole MB"), ({("Config", "Entrypoint"): ["/bin/sh"]}, "entry point"),
                     ({("Config", "Tty"): True}, "terminal"), ({("Config", "Image"): "sha256:" + "1" * 64}, "image id"),
                     ({("Config", "Labels"): {"com.docker.compose.project": "media"}}, "Compose"),

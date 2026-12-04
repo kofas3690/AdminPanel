@@ -9,6 +9,15 @@
             `docker rm` (without -v, so a container's volumes stay), `docker image rm`, `docker volume rm`, and
             `docker builder prune -a -f` (all the cache no build is using). Prints one line per thing, then RESULT {json}.
 
+6.98.0, container logs (Docker keeps a container's log forever unless told otherwise):
+  logs              JSON: each container's log size (its file and the rotated ones) and limits, the default for new
+                    containers in /etc/docker/daemon.json, and whether Docker keeps containers running while it restarts.
+  emptylog ID       empties that container's log files (json-file only); what it wrote so far is gone.
+  setlogs SIZE N    sets the default for containers made from now on: log-opts max-size SIZE (like 10m) and max-file N
+                    in /etc/docker/daemon.json, keeping everything else there; SIZE "-" removes the limit. Checked with
+                    `dockerd --validate`, put back as it was if refused. Docker reads it when it restarts.
+  restartdocker     `systemctl restart docker`, so the new default is used.
+
 Sizes come from `docker system df -v` (what removing an image frees is its unique size). Nothing else is touched:
 not running containers, not networks, not images any container uses (stopped ones included)."""
 import json, os, re, shutil, subprocess, sys
@@ -187,15 +196,177 @@ def cmd_clean():
     sys.exit(0 if not failed else 4)
 
 
+DAEMON = "/etc/docker/daemon.json"
+SIZE_RE = re.compile(r"[1-9][0-9]{0,3}[kmg]")
+CID_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def read_daemon():
+    """(dict, None) or (None, why)."""
+    try:
+        raw = open(DAEMON).read()
+    except FileNotFoundError:
+        return {}, None
+    except OSError as e:
+        return None, str(e)
+    if not raw.strip():
+        return {}, None
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return None, f"{DAEMON} is not valid JSON; fix it by hand first"
+    return (d, None) if isinstance(d, dict) else (None, f"{DAEMON} is not a JSON object")
+
+
+def log_files(path):
+    """The log file and its rotated copies (path.1, path.2, ...), only inside Docker's own containers folder."""
+    out = []
+    try:
+        d = os.path.dirname(path)
+        for n in os.listdir(d):
+            f = os.path.join(d, n)
+            if (n == os.path.basename(path) or re.fullmatch(re.escape(os.path.basename(path)) + r"\.[0-9]{1,3}(\.gz)?", n)) \
+                    and os.path.isfile(f) and not os.path.islink(f):          # never a link: it could point anywhere
+                out.append(f)
+    except OSError:
+        pass
+    return out
+
+
+def cmd_logs():
+    if not os.path.exists(DOCKER):
+        die("Docker is not installed", 1)
+    info = docker("info", "--format", "{{json .}}", timeout=30)
+    try:
+        inf = json.loads(info.stdout)
+    except ValueError:
+        die("Docker is not running", 1)
+    root = os.path.realpath(inf.get("DockerRootDir") or "/var/lib/docker")
+    ids = docker("ps", "-a", "-q", "--no-trunc", timeout=30).stdout.split()[:MAX]
+    rows = []
+    if ids:
+        r = docker("inspect", *ids, timeout=120)
+        try:
+            items = json.loads(r.stdout)
+        except ValueError:
+            items = []
+        for c in items:
+            hc, lc, cfg = c.get("HostConfig") or {}, (c.get("HostConfig") or {}).get("LogConfig") or {}, c.get("Config") or {}
+            path = str(c.get("LogPath") or "")
+            files = log_files(path) if path and os.path.realpath(path).startswith(root + "/containers/") else []
+            size_ = 0
+            for f in files:
+                try:
+                    size_ += os.stat(f).st_size
+                except OSError:
+                    pass
+            opts = lc.get("Config") or {}
+            rows.append({"id": cut(c.get("Id", ""), 64), "name": cut(str(c.get("Name", "")).lstrip("/"), 200), "driver": cut(lc.get("Type", ""), 30),
+                         "size": size_, "files": len(files), "max_size": cut(opts.get("max-size", ""), 10), "max_file": cut(opts.get("max-file", ""), 4),
+                         "running": bool((c.get("State") or {}).get("Running")), "restart": cut((hc.get("RestartPolicy") or {}).get("Name") or "no", 30),
+                         "project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100)})
+    rows.sort(key=lambda x: -x["size"])
+    d, why = read_daemon()
+    lo = (d or {}).get("log-opts") or {}
+    print(json.dumps({"containers": rows, "total": sum(x["size"] for x in rows), "driver": cut(inf.get("LoggingDriver", ""), 30),
+                      "default": {"max_size": cut(lo.get("max-size", ""), 10), "max_file": cut(lo.get("max-file", ""), 4),
+                                  "driver": cut((d or {}).get("log-driver", ""), 30)},
+                      "daemon_error": cut(why or "", 200), "live_restore": inf.get("LiveRestoreEnabled") is True}))
+
+
+def cmd_emptylog(cid):
+    if not CID_RE.fullmatch(cid or ""):
+        die("invalid container id")
+    r = docker("inspect", "--format", "{{json .}}", cid, timeout=30)
+    try:
+        c = json.loads(r.stdout)
+    except ValueError:
+        die("Docker has no such container")
+    lc = (c.get("HostConfig") or {}).get("LogConfig") or {}
+    if lc.get("Type") != "json-file":
+        die(f"Its log is kept by the {cut(lc.get('Type', ''), 30)} driver, not in a file here: nothing to empty.", 3)
+    root = os.path.realpath(json.loads(docker("info", "--format", "{{json .DockerRootDir}}", timeout=30).stdout or '"/var/lib/docker"'))
+    path = os.path.realpath(str(c.get("LogPath") or ""))
+    if path != os.path.join(root, "containers", cid, cid + "-json.log"):
+        die("Its log is not where Docker keeps logs: nothing was changed.", 3)
+    freed = 0
+    for f in log_files(path):
+        try:
+            st = os.lstat(f)
+            if not os.path.isfile(f) or os.path.islink(f):
+                continue
+            freed += st.st_size
+            with open(f, "r+b") as fh:
+                fh.truncate(0)
+        except OSError as e:
+            die(f"Could not empty {os.path.basename(f)}: {e.strerror}", 1)
+    print(json.dumps({"freed": freed}))
+
+
+def cmd_setlogs(size_, files):
+    if not (size_ == "-" or SIZE_RE.fullmatch(size_ or "")) or not re.fullmatch(r"[1-9][0-9]?|100", files or ""):
+        die("The size is like 10m (k, m or g) and the files 1 to 100.", 3)
+    d, why = read_daemon()
+    if d is None:
+        die(why, 3)
+    drv = d.get("log-driver", "json-file")
+    if drv not in ("json-file", "local"):
+        die(f"Docker keeps logs with the {cut(drv, 30)} driver here, which these limits are not for.", 3)
+    old = json.dumps(d, indent=2) if os.path.exists(DAEMON) else None
+    lo = dict(d.get("log-opts") or {})
+    if size_ == "-":
+        lo.pop("max-size", None)
+        lo.pop("max-file", None)
+    else:
+        lo["max-size"], lo["max-file"] = size_, files
+    if lo:
+        d["log-opts"] = lo
+    else:
+        d.pop("log-opts", None)
+    os.makedirs(os.path.dirname(DAEMON), mode=0o755, exist_ok=True)
+    tmp = DAEMON + ".adminpanel-new"
+    with open(tmp, "w") as fh:
+        fh.write(json.dumps(d, indent=2) + "\n")
+    os.chmod(tmp, 0o644)
+    dockerd = shutil.which("dockerd", path="/usr/bin:/usr/sbin:/bin:/sbin")
+    if dockerd:
+        v = subprocess.run([dockerd, "--validate", "--config-file", tmp], capture_output=True, text=True, errors="replace", env=ENV, timeout=60)
+        if v.returncode != 0:
+            os.unlink(tmp)
+            err = (v.stderr or v.stdout or "refused").strip().splitlines()
+            die("Docker refused the new settings, so nothing was changed: " + cut(err[-1] if err else "", 200), 3)
+    if old is not None:
+        with open(DAEMON + ".adminpanel-bak", "w") as fh:
+            fh.write(old + "\n")
+    os.replace(tmp, DAEMON)
+    print(json.dumps({"max_size": "" if size_ == "-" else size_, "max_file": "" if size_ == "-" else files}))
+
+
+def cmd_restartdocker():
+    r = subprocess.run(["/usr/bin/systemctl", "restart", "docker"], capture_output=True, text=True, errors="replace", env=ENV, timeout=300)
+    if r.returncode != 0:
+        err = (r.stderr or "failed").strip().splitlines()
+        die(cut(err[-1] if err else "failed", 240), 1)
+    print(json.dumps({"ok": True}))
+
+
 def main():
     a = sys.argv[1:]
+    if a == ["logs"]:
+        return cmd_logs()
+    if len(a) == 2 and a[0] == "emptylog":
+        return cmd_emptylog(a[1])
+    if len(a) == 3 and a[0] == "setlogs":
+        return cmd_setlogs(a[1], a[2])
+    if a == ["restartdocker"]:
+        return cmd_restartdocker()
     if a == ["preview"]:
         return cmd_preview()
     if a == ["clean"]:
         return cmd_clean()
     if a == ["check"]:
         return print(json.dumps({"ok": True}))
-    die("usage: preview | clean (JSON on stdin) | check")
+    die("usage: preview | clean (JSON on stdin) | logs | emptylog ID | setlogs SIZE|- FILES | restartdocker | check")
 
 
 main()

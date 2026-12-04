@@ -336,7 +336,7 @@ def build_run(spec, labels=()):
     the container's own labels carried over by recreate; the page itself cannot send any."""
     if not isinstance(spec, dict):
         bad("The description is not an object.")
-    known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by", "shm_mb"}
+    known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by", "shm_mb", "log_opts"}
     extra = sorted(set(spec) - known_keys)
     if extra:
         bad("Unknown settings: " + ", ".join(cut(x, 30) for x in extra[:5]))
@@ -412,6 +412,12 @@ def build_run(spec, labels=()):
         if not isinstance(cpus, (int, float)) or isinstance(cpus, bool) or not 0.05 <= cpus <= 256:
             bad("The CPU limit is a number such as 0.5 or 2.")
         args += ["--cpus", f"{float(cpus):g}"]
+    lo = spec.get("log_opts")                        # 6.98.0: a log's size limits (max-size, max-file, compress)
+    if lo not in (None, {}):
+        if not isinstance(lo, dict) or not set(lo) <= set(LOG_OPTS) or not all(isinstance(v, str) and LOG_OPTS[k].fullmatch(v) for k, v in lo.items()):
+            bad("Log options are max-size (like 10m), max-file (1 to 100) and compress (true or false).")
+        for k in sorted(lo):
+            args += ["--log-opt", f"{k}={lo[k]}"]
     shm = spec.get("shm_mb")                         # 6.81.0: shared memory (/dev/shm); desktops in a browser want 1024
     if shm not in (None, 0, 64):
         if not isinstance(shm, int) or isinstance(shm, bool) or not 1 <= shm <= 65536:
@@ -655,6 +661,7 @@ def cmd_limits(cid, mem, cpus, restart):
 
 
 TAILS = ("100", "300", "1000", "5000", "all")
+LOG_OPTS = {"max-size": re.compile(r"[1-9][0-9]{0,3}[kmg]"), "max-file": re.compile(r"[1-9][0-9]?|100"), "compress": re.compile(r"true|false")}
 
 
 def cmd_logs(cid, tail=str(LOG_LINES), since=""):
@@ -703,8 +710,13 @@ def spec_from(c, img):
     shm = hc.get("ShmSize") or 0
     if shm not in (0, 67108864) and (shm % 1048576 or not 1 <= shm // 1048576 <= 65536):
         probs.append("a /dev/shm size that is not whole MB")
-    if (hc.get("LogConfig") or {}).get("Config"):
-        probs.append("log options")
+    lc, log_opts = hc.get("LogConfig") or {}, None
+    if lc.get("Config"):                              # 6.98.0: size limits are carried over (a daemon default puts them on every new container)
+        opts = {str(k): str(v) for k, v in lc["Config"].items()}
+        if lc.get("Type") in ("json-file", "local") and set(opts) <= set(LOG_OPTS) and all(LOG_OPTS[k].fullmatch(v) for k, v in opts.items()):
+            log_opts = opts
+        else:
+            probs.append("log options")
     if hc.get("Runtime") not in (None, "", "runc"):
         probs.append("the runtime " + cut(hc.get("Runtime"), 30))
     mem = hc.get("Memory") or 0
@@ -769,6 +781,8 @@ def spec_from(c, img):
         spec["cpus"] = round(hc["NanoCpus"] / 1e9, 3)
     if shm not in (0, 67108864) and not shm % 1048576:
         spec["shm_mb"] = shm // 1048576                 # 6.81.0: carried over
+    if log_opts:
+        spec["log_opts"] = log_opts                     # 6.98.0: carried over
     keep = [(k, v) for k, v in sorted(labels.items()) if k not in (ic.get("Labels") or {}) or (ic.get("Labels") or {}).get(k) != v]
     keep = [(k, v) for k, v in keep if k != "adminpanel.created-by"]
     for k, v in keep:

@@ -1,2 +1,2 @@
 # Installed by the adminpanel package.
-adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-dockerclean preview, /usr/local/sbin/adminpanel-dockerclean clean, /usr/local/sbin/adminpanel-dockerclean check
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-dockerclean preview, /usr/local/sbin/adminpanel-dockerclean clean, /usr/local/sbin/adminpanel-dockerclean logs, /usr/local/sbin/adminpanel-dockerclean emptylog *, /usr/local/sbin/adminpanel-dockerclean setlogs *, /usr/local/sbin/adminpanel-dockerclean restartdocker, /usr/local/sbin/adminpanel-dockerclean check

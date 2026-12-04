@@ -95,3 +95,75 @@ def run(body: Clean, request: Request, user: str = Depends(current_user)):
     j = containers._new_job("cleanup", f"Free space: {n} thing{'s' if n != 1 else ''}", user)
     threading.Thread(target=_worker, args=(j, body, request.client.host), daemon=True).start()
     return {"job": j["id"]}
+
+
+# ---- 6.98.0: container logs. Docker keeps a container's log forever unless a size limit is set, so one chatty app can fill
+# the disk. The default for new containers is set in /etc/docker/daemon.json (read when Docker restarts); a container made
+# before keeps its own setting until it is made again (Recreate carries the limits over since 6.98.0).
+def _helper(*args, timeout=120):
+    try:
+        r = subprocess.run([SUDO, "-n", HELPER, *args], capture_output=True, text=True, errors="replace", timeout=timeout, env=ENV, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Docker took too long to answer")
+    if r.returncode != 0:
+        raise HTTPException(400, ((r.stderr or r.stdout).strip() or "The cleanup helper failed")[:300])
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise HTTPException(500, "The cleanup helper returned something unexpected")
+
+
+@router.get("/logs")
+def logs(user: str = Depends(current_user)):
+    return _helper("logs", timeout=180)
+
+
+class EmptyLog(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/logs/empty")
+def empty_log(body: EmptyLog, request: Request, user: str = Depends(current_user)):
+    name = next((c["name"] for c in _helper("logs", timeout=180)["containers"] if c["id"] == body.id), "")
+    if not name:
+        raise HTTPException(404, "Docker has no such container")
+    try:
+        d = _helper("emptylog", body.id)
+    except HTTPException as e:
+        audit(user, request.client.host, "docker_log_empty", target=name[:100], ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "docker_log_empty", target=name[:100], ok=True, freed=d.get("freed", 0))
+    return d
+
+
+class LogDefault(BaseModel):
+    max_size: str = Field("", pattern=r"^([1-9][0-9]{0,3}[kmg])?$")     # "" removes the limit
+    max_file: int = Field(3, ge=1, le=100)
+
+
+@router.post("/logs/default")
+def log_default(body: LogDefault, request: Request, user: str = Depends(current_user)):
+    try:
+        d = _helper("setlogs", body.max_size or "-", str(body.max_file))
+    except HTTPException as e:
+        audit(user, request.client.host, "docker_log_default", ok=False, max_size=body.max_size, max_file=body.max_file, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "docker_log_default", ok=True, max_size=body.max_size, max_file=body.max_file)
+    return d
+
+
+class RestartDocker(BaseModel):
+    confirm: str = Field("", max_length=20)
+
+
+@router.post("/logs/restart-docker")
+def restart_docker(body: RestartDocker, request: Request, user: str = Depends(current_user)):
+    if body.confirm.strip().lower() != "restart":
+        raise HTTPException(400, "Type restart to restart Docker.")
+    try:
+        d = _helper("restartdocker", timeout=330)
+    except HTTPException as e:
+        audit(user, request.client.host, "docker_restart", ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "docker_restart", ok=True)
+    return d

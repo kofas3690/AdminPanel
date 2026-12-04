@@ -40,5 +40,28 @@
   <label id="volconfirm" hidden>Volumes hold data and cannot be brought back. Type <b>delete</b> <input id="voltyped" autocomplete="off" spellcheck="false" style="width:90px"></label>
   <button id="again" type="button">Look again</button>
 </div>
+<section id="logsec" hidden>
+  <h2>Container logs</h2>
+  <p class="muted">Docker keeps everything a container writes to its log until it is told otherwise, so one chatty app can fill the disk.
+  A size limit makes Docker keep only the newest part.</p>
+  <p id="logdef"></p>
+  <div class="row" style="display:flex;flex-wrap:wrap;gap:.6em 1em;align-items:center">
+    <label>For containers made from now on: keep <select id="lsize">
+      <option value="10m">10 MB</option><option value="20m">20 MB</option><option value="50m">50 MB</option><option value="100m">100 MB</option>
+      <option value="500m">500 MB</option><option value="">no limit (Docker's default)</option></select></label>
+    <label>in <select id="lfiles"><option>1</option><option>2</option><option selected>3</option><option>5</option><option>10</option></select> files</label>
+    <button id="lsave" type="button">Save</button> <span id="lmsg" class="muted"></span>
+  </div>
+  <div id="restartbox" hidden>
+    <p id="restartnote" class="warn"></p>
+    <p><label>Type <b>restart</b> <input id="rtyped" autocomplete="off" spellcheck="false" style="width:90px"></label> <button id="rgo" type="button">Restart Docker</button> <span id="rmsg" class="muted"></span></p>
+  </div>
+  <p class="muted">A container made before keeps its old setting until it is made again: <b>Recreate</b> on its page (the limit is then the new
+  default), or for a stack, take it down and deploy it. <b>Empty</b> clears a log now; what it held is gone.</p>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>Container</th><th>Log</th><th>Limit</th><th></th></tr></thead>
+    <tbody id="logrows"></tbody>
+  </table></div>
+</section>
 <script src="/dockercards.js"></script>
 <script src="/page/dockerclean.js"></script>
