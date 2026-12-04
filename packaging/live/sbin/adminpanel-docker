@@ -577,6 +577,83 @@ def cmd_action(verb, cid):
     print("ok")
 
 
+# ---- 6.96.0: change a container's memory and CPU limits and its restart policy, in place (docker update)
+# Docker cannot take a limit away from an existing container (0 changes nothing), so a limit can be set, raised or lowered
+# here, not removed. The swap limit is set with it, to twice the memory, as `docker run --memory` does; Recreate and
+# automatic updates carry these settings over. A Compose container is left alone: its file would put the old values back
+# at the next deploy, so its limits belong in the file. A memory limit below what the container uses now is refused,
+# because the kernel would stop it for running out of memory.
+UNITS = {"B": 1, "KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3, "TiB": 1024 ** 4, "kB": 1000, "MB": 1000 ** 2, "GB": 1000 ** 3}
+
+
+def host_memory():
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def memory_used(cid):
+    """Bytes the running container uses now (docker stats), or None when it cannot be told."""
+    r = docker("stats", "--no-stream", "--format", "{{.MemUsage}}", cid, timeout=30)
+    m = re.match(r"\s*([0-9.]+)\s*([KMGT]?i?B|kB|MB|GB)\s*/", r.stdout or "")
+    if r.returncode != 0 or not m or m.group(2) not in UNITS:
+        return None
+    return int(float(m.group(1)) * UNITS[m.group(2)])
+
+
+def cmd_limits(cid, mem, cpus, restart):
+    known(cid)
+    try:
+        c = json.loads(docker("inspect", cid, timeout=30).stdout)[0]
+    except (ValueError, IndexError, TypeError):
+        die("docker inspect returned something unexpected", 1)
+    cfg, hc, st = c.get("Config") or {}, c.get("HostConfig") or {}, c.get("State") or {}
+    proj = (cfg.get("Labels") or {}).get("com.docker.compose.project")
+    if proj:
+        bad(f"It belongs to the Compose project {cut(proj, 60)}: its file would put the old values back at the next deploy. "
+            "Set them in the file instead (mem_limit, cpus, restart), then deploy it.")
+    args = []
+    if mem != "-":
+        if not re.fullmatch(r"[1-9][0-9]{0,7}", mem):
+            bad("The memory limit is a whole number of MB.")
+        mb, total = int(mem), host_memory() // 1048576
+        if mb < 6 or (total and mb > total):
+            bad(f"The memory limit is 6 MB to {total} MB (all of this server's memory)." if total else "The memory limit is at least 6 MB.")
+        if st.get("Running"):
+            used = memory_used(cid)
+            if used and mb * 1048576 < used * 1.1:
+                bad(f"It uses {used / 1048576:.0f} MB now. A limit under about {used * 1.1 / 1048576:.0f} MB would make the kernel stop it "
+                    "for running out of memory. Choose more, or stop it first.")
+        args += ["--memory", f"{mb}m", "--memory-swap", f"{2 * mb}m"]
+    if cpus != "-":
+        if not re.fullmatch(r"[0-9]{1,4}(\.[0-9]{1,2})?", cpus):
+            bad("CPUs is a number such as 0.5, 1 or 2.")
+        n, have = float(cpus), os.cpu_count() or 1
+        if not 0.01 <= n <= have:
+            bad(f"CPUs is 0.01 to {have} (this server has {have}).")
+        args += ["--cpus", f"{n:g}"]
+    if restart != "-":
+        if not re.fullmatch(r"no|unless-stopped|always|on-failure(:[1-9][0-9]{0,2})?", restart):
+            bad("Restart is no, on-failure (with at most 1 to 999 tries), unless-stopped or always.")
+        if hc.get("AutoRemove"):
+            bad("It was started to be removed when it stops (--rm), so Docker cannot give it a restart policy.")
+        args += ["--restart", restart]
+    if not args:
+        bad("Nothing to change.")
+    r = docker("update", *args, cid, timeout=60)
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or "failed").strip().splitlines()
+        die(cut(err[-1] if err else "failed", 240), 1)
+    n = json.loads(docker("inspect", cid, timeout=30).stdout)[0].get("HostConfig") or {}
+    rp = n.get("RestartPolicy") or {}
+    print(json.dumps({"memory_limit": n.get("Memory") or 0, "cpus": round((n.get("NanoCpus") or 0) / 1e9, 2),
+                      "restart_policy": cut(rp.get("Name") or "no", 30), "restart_max": rp.get("MaximumRetryCount") or 0}))
+
+
 TAILS = ("100", "300", "1000", "5000", "all")
 
 
@@ -831,9 +908,11 @@ def main():
         if st != "true":
             bad("Only a running container is updated automatically.")
         return cmd_recreate(a[1], a[2], int(a[3]))
+    if len(a) == 5 and a[0] == "limits":              # 6.96.0
+        return cmd_limits(*a[1:])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | autoupdate ID BY SECONDS | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | autoupdate ID BY SECONDS | limits ID MB|- CPUS|- RESTART|- | check")
 
 
 main()

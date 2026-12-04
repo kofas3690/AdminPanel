@@ -374,6 +374,38 @@ def jobs(user: str = Depends(current_user)):
     return {"jobs": [_view(j) for j in sorted(js, key=lambda x: (x["status"] != "running", -x["started"]))]}
 
 
+class Limits(BaseModel):
+    """6.96.0: what to change; a field left out stays as it is. A limit can be set, raised or lowered, not removed."""
+    id: str = Field(pattern=ID)
+    memory_mb: Optional[int] = Field(None, ge=6, le=16_777_216)
+    cpus: Optional[float] = Field(None, ge=0.01, le=1024)
+    restart: Optional[Literal["no", "on-failure", "unless-stopped", "always"]] = None
+    restart_max: int = Field(0, ge=0, le=999)
+
+
+@router.post("/limits")
+def limits(body: Limits, request: Request, user: str = Depends(current_user)):
+    """6.96.0: change a container's memory and CPU limits and its restart policy in place (docker update), without
+    recreating it. Administrators only (roles.ADMIN_WRITE). The helper refuses a Compose container, a memory limit
+    below what it uses now, and a restart policy for a container that removes itself when it stops."""
+    name = next((c["name"] for c in listing(user).get("containers", []) if c["id"] == body.id), "")
+    if not name:
+        raise HTTPException(404, "Docker has no such container")
+    restart = "-" if body.restart is None else body.restart + (f":{body.restart_max}" if body.restart == "on-failure" and body.restart_max else "")
+    args = ("limits", body.id, "-" if body.memory_mb is None else str(body.memory_mb), "-" if body.cpus is None else f"{round(body.cpus, 2):g}", restart)
+    what = {k: v for k, v in (("memory_mb", body.memory_mb), ("cpus", body.cpus), ("restart", None if body.restart is None else restart)) if v is not None}
+    try:
+        r = run(*args, timeout=90)
+    except HTTPException as e:
+        audit(user, request.client.host, "container_limits", target=name[:100], ok=False, error=str(e.detail)[:200], **what)
+        raise
+    audit(user, request.client.host, "container_limits", target=name[:100], ok=True, **what)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"ok": True}
+
+
 class Remove(BaseModel):
     id: str = Field(pattern=ID)
     name: str = Field(min_length=1, max_length=200)          # typed by the person, must be the container's name

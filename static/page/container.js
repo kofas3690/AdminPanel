@@ -386,8 +386,56 @@ function drawConsole() {
 window.addEventListener("resize", () => { if (con) try { con.fit.fit(); } catch (e) {} });
 
 /* ---- settings */
+/* ---- 6.96.0: limits and restart policy, changed in place (administrators) */
+let limitsNote = "";
+function limitsBox() {
+  const box = el("div", undefined, "schedbox");
+  box.append(el("h3", "Limits and restart"));
+  const now = [c.memory_limit ? bytes(c.memory_limit) + " of memory" : "no memory limit", c.cpus ? c.cpus + " CPUs" : "no CPU limit",
+    c.restart_policy && c.restart_policy !== "no" ? "restarts: " + c.restart_policy + (c.restart_max ? ` (at most ${c.restart_max} tries)` : "") : "not restarted by Docker"];
+  box.append(el("p", "Now: " + now.join(", ") + ".", "muted"));
+  if (!isAdmin) { box.append(el("p", "Administrators can change these.", "muted")); return box; }
+  if (c.compose_project) {
+    box.append(el("p", `It belongs to the Compose project "${c.compose_project}", whose file would put the old values back at the next deploy. Set them in its file (mem_limit, cpus, restart), then deploy it.`, "muted"));
+    return box;
+  }
+  const row = el("div", undefined, "row");
+  const mk = (label, input) => { const l = el("label", label + " "); l.append(input); row.append(l); return input; };
+  const mem = mk("Memory (MB)", el("input")); mem.type = "number"; mem.min = 6; mem.step = 1; mem.style.width = "110px";
+  mem.placeholder = c.memory_limit ? String(Math.round(c.memory_limit / 1048576)) : "no limit";
+  const cpu = mk("CPUs", el("input")); cpu.type = "number"; cpu.min = 0.01; cpu.step = 0.25; cpu.style.width = "90px";
+  cpu.placeholder = c.cpus ? String(c.cpus) : "no limit";
+  const rs = mk("Restart", el("select"));
+  for (const [v, t] of [["", "keep as it is"], ["no", "never"], ["on-failure", "after an error"], ["unless-stopped", "always, unless stopped by hand"], ["always", "always"]]) {
+    const o = el("option", t); o.value = v; rs.append(o);
+  }
+  const max = mk("at most", el("input")); max.type = "number"; max.min = 0; max.max = 999; max.style.width = "70px"; max.placeholder = "any";
+  const tries = max.parentElement; tries.append(" tries"); tries.hidden = true;
+  rs.onchange = () => { tries.hidden = rs.value !== "on-failure"; };
+  const save = button("Save", async () => {
+    const body = { id: c.id };
+    if (mem.value !== "") body.memory_mb = Number(mem.value);
+    if (cpu.value !== "") body.cpus = Number(cpu.value);
+    if (rs.value) { body.restart = rs.value; if (rs.value === "on-failure" && max.value) body.restart_max = Number(max.value); }
+    if (Object.keys(body).length === 1) { msg.textContent = "Change something first."; return; }
+    save.disabled = true; msg.textContent = "Saving…"; $("err").textContent = "";
+    const r = await post("/api/containers/limits", body);
+    save.disabled = false;
+    if (!r.ok) { msg.textContent = ""; $("err").textContent = await errText(r); return; }
+    limitsNote = "Saved. It applies at once, without a restart.";
+    await load();
+    limitsNote = "";
+  });
+  save.classList.add("primary");
+  const msg = el("span", limitsNote, "muted");
+  box.append(row, el("p", "", ""), save, " ", msg);
+  box.append(el("p", "Leave a box empty to keep it as it is. Docker cannot take a limit away from a container, so a limit can be raised or lowered here, not removed. "
+    + "A memory limit below what it uses now is refused, as the kernel would stop it. Recreate and automatic updates keep these values.", "muted"));
+  return box;
+}
+
 function drawSettings() {
-  const parts = [];
+  const parts = [limitsBox()];
   parts.push(el("h3", "Ports"));
   parts.push(c.ports.length ? table(["In the container", "On this machine"], c.ports.map((p) => [p.container, p.host_port ? (p.host_ip && p.host_ip !== "0.0.0.0" && p.host_ip !== "::" ? p.host_ip + ":" : "all addresses, port ") + p.host_port : "not published"])) : el("p", "None.", "muted"));
   parts.push(el("h3", "Storage"));
