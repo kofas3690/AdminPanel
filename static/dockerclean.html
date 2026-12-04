@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker disk</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/dockercards.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  pre.box { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; max-height: 300px; overflow: auto;
+            white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 12px 0 18px; }
+  .tiles div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .tiles b { display: block; font-size: 20px; margin-top: 2px; }
+  .grp { margin: 18px 0; }
+  .grp h2 { display: flex; align-items: center; gap: 10px; font-size: 16px; margin: 0 0 6px; }
+  .grp h2 .muted { font-weight: 400; font-size: 13px; }
+  .item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); }
+  .item .sub { grid-column: 2 / -1; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .item .nm { overflow-wrap: anywhere; } .item .sz { font-variant-numeric: tabular-nums; }
+  #gobar { border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+</style>
+<p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html">Compose</a><a href="/images.html">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/dockerclean.html" class="on">Docker disk</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
+<h1>Docker disk</h1>
+<p class="muted">What Docker keeps on this machine that nothing uses, and how much space each frees. Tick what should go and press
+<b>Remove</b>: each one is checked again just before it goes, and nothing is forced. Running containers, containers of a Compose project
+(their stack brings them back), images any container uses, and networks are never touched. Administrators only.</p>
+<p id="err" class="crit"></p>
+<p id="wait" class="muted">Asking Docker what it uses (this can take a minute with big volumes)…</p>
+<div id="tiles" class="tiles" hidden></div>
+<div id="groups"></div>
+<section id="jobsec" hidden>
+  <h3 id="jobtitle"></h3>
+  <pre id="jobbox" class="box"></pre>
+  <p id="jobres"></p>
+</section>
+<div id="gobar" hidden>
+  <button id="go" type="button" class="primary">Remove</button>
+  <span id="gosum" class="muted"></span>
+  <label id="volconfirm" hidden>Volumes hold data and cannot be brought back. Type <b>delete</b> <input id="voltyped" autocomplete="off" spellcheck="false" style="width:90px"></label>
+  <button id="again" type="button">Look again</button>
+</div>
+<script src="/dockercards.js"></script>
+<script src="/page/dockerclean.js"></script>

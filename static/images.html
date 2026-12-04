@@ -18,11 +18,11 @@
   .detail dd code { font-size: 12px; }
   @media (max-width: 560px) { .detail { padding-left: 0; } .detail dl { grid-template-columns: 1fr; } .detail dt { margin-top: 6px; } }
 </style>
-<p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html">Compose</a><a href="/images.html" class="on">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
+<p class="subtabs"><a href="/units.html">Services</a><a href="/cron.html">Cron jobs</a><a href="/containers.html">Containers</a><a href="/compose.html">Compose</a><a href="/images.html" class="on">Images</a><a href="/volumes.html">Volumes</a><a href="/dnetworks.html">Docker networks</a><a href="/dockerclean.html">Docker disk</a><a href="/databases.html">Databases</a><a href="/startup.html">Startup</a><a href="/websites.html">Websites</a><a href="/weblogs.html">Web logs</a></p>
 <h1>Images</h1>
 <p class="muted">Docker images on this machine: the downloaded programs containers are made from. Each card says how big an image is, its names
 and which containers use it (a stopped container counts). Old images pile up and use a lot of disk space. An image no container uses can be
-removed; it is downloaded again when needed. <b>Prune dangling</b> removes nameless leftovers of updates. Nothing is ever forced.</p>
+removed; it is downloaded again when needed. <b>Prune dangling</b> removes nameless leftovers of updates. Nothing is ever forced. To free stopped containers, unused volumes and the build cache too, see <a href="/dockerclean.html">Docker disk</a>.</p>
 <p id="err" class="crit"></p>
 <p id="banner" class="muted"></p>
 <div id="summary" role="group" aria-label="Show images by use" hidden></div>

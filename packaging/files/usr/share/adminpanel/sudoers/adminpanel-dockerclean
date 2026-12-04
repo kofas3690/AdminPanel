@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-dockerclean preview, /usr/local/sbin/adminpanel-dockerclean clean, /usr/local/sbin/adminpanel-dockerclean check

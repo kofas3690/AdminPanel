@@ -1,0 +1,201 @@
+#!/usr/bin/python3 -I
+"""Root helper for Docker disk cleanup (6.97.0): what Docker keeps that nothing uses, and removing exactly what was chosen.
+
+  preview   JSON: Docker's disk use, and the things that could go, each with its size:
+            stopped containers (not those of a Compose project: their stack brings them back), images no container uses,
+            volumes no container uses (data! never chosen for you), and the build cache nothing is building with.
+  clean     JSON on stdin {"containers": [...], "images": [...], "volumes": [...], "build_cache": bool}: removes those one by
+            one, each only if it still could go at that moment (a fresh preview is taken first), and never with force:
+            `docker rm` (without -v, so a container's volumes stay), `docker image rm`, `docker volume rm`, and
+            `docker builder prune -a -f` (all the cache no build is using). Prints one line per thing, then RESULT {json}.
+
+Sizes come from `docker system df -v` (what removing an image frees is its unique size). Nothing else is touched:
+not running containers, not networks, not images any container uses (stopped ones included)."""
+import json, os, re, shutil, subprocess, sys
+
+DOCKER = "/usr/bin/docker"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+UNITS = {"B": 1, "kB": 1000, "KB": 1000, "MB": 1000 ** 2, "GB": 1000 ** 3, "TB": 1000 ** 4, "PB": 1000 ** 5,
+         "KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3, "TiB": 1024 ** 4}
+ID_RE = re.compile(r"(sha256:)?[0-9a-f]{12,64}")
+VOL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
+MAX = 2000
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def cut(v, n=200):
+    return CTRL.sub("", str(v))[:n]
+
+
+def docker(*args, timeout=120):
+    try:
+        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        die("Docker did not answer in time", 1)
+
+
+def size(v):
+    """'9.56MB' -> 9560000; anything odd -> 0."""
+    m = re.fullmatch(r"\s*([0-9.]+)\s*([A-Za-z]+)\s*", str(v or ""))
+    if not m or m.group(2) not in UNITS:
+        return 0
+    try:
+        return int(float(m.group(1)) * UNITS[m.group(2)])
+    except ValueError:
+        return 0
+
+
+def labels(s):
+    out = {}
+    for part in str(s or "").split(","):
+        k, _, v = part.partition("=")
+        if k:
+            out[k.strip()] = v
+    return out
+
+
+def root_free():
+    i = docker("info", "--format", "{{.DockerRootDir}}", timeout=30).stdout.strip() or "/var/lib/docker"
+    try:
+        return shutil.disk_usage(i).free, cut(i, 200)
+    except OSError:
+        return None, cut(i, 200)
+
+
+def collect():
+    if not os.path.exists(DOCKER):
+        die("Docker is not installed", 1)
+    r = docker("system", "df", "-v", "--format", "{{json .}}", timeout=600)        # can take a while with big volumes
+    if r.returncode != 0:
+        err = (r.stderr or "").strip().splitlines()
+        die(cut(err[-1] if err else "docker system df failed", 240), 1)
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        die("docker system df returned something unexpected", 1)
+    out = {"containers": [], "images": [], "volumes": [], "build_cache": {"size": 0, "entries": 0},
+           "kept": {"compose_containers": 0, "running": 0}, "totals": {}}
+    for c in (d.get("Containers") or [])[:MAX]:
+        st = c.get("State", "")
+        lab = labels(c.get("Labels"))
+        if st not in ("exited", "created", "dead"):
+            out["kept"]["running"] += 1
+            continue
+        if lab.get("com.docker.compose.project"):
+            out["kept"]["compose_containers"] += 1
+            continue
+        cid = cut(c.get("ID", ""), 64)
+        if not ID_RE.fullmatch(cid):
+            continue
+        out["containers"].append({"id": cid, "name": cut(c.get("Names", ""), 200), "image": cut(c.get("Image", ""), 200),
+                                  "status": cut(c.get("Status", ""), 80), "created": cut(c.get("CreatedAt", ""), 40), "size": size(c.get("Size"))})
+    for i in (d.get("Images") or [])[:MAX]:
+        if str(i.get("Containers", "")).strip() not in ("0", ""):
+            continue
+        iid = cut(i.get("ID", ""), 80)
+        if not ID_RE.fullmatch(iid):
+            continue
+        repo, tag = cut(i.get("Repository", ""), 200), cut(i.get("Tag", ""), 128)
+        out["images"].append({"id": iid, "name": "" if repo in ("", "<none>") else repo + (":" + tag if tag and tag != "<none>" else ""),
+                              "created": cut(i.get("CreatedAt", ""), 40), "size": size(i.get("UniqueSize") or i.get("Size"))})
+    for v in (d.get("Volumes") or [])[:MAX]:
+        if str(v.get("Links", "")).strip() not in ("0",):
+            continue
+        name = cut(v.get("Name", ""), 255)
+        if not VOL_RE.fullmatch(name):
+            continue
+        lab = labels(v.get("Labels"))
+        out["volumes"].append({"name": name, "size": size(v.get("Size")), "anonymous": bool(re.fullmatch(r"[0-9a-f]{64}", name)),
+                               "project": cut(lab.get("com.docker.compose.project", ""), 100)})
+    for b in (d.get("BuildCache") or [])[:20000]:
+        if str(b.get("InUse", "")).lower() == "true":
+            continue
+        out["build_cache"]["size"] += size(b.get("Size"))
+        out["build_cache"]["entries"] += 1
+    for k in ("containers", "images", "volumes"):
+        out[k].sort(key=lambda x: -x["size"])
+        out["totals"][k] = sum(x["size"] for x in out[k])
+    out["totals"]["build_cache"] = out["build_cache"]["size"]
+    out["free"], out["root"] = root_free()
+    return out
+
+
+def cmd_preview():
+    print(json.dumps(collect()))
+
+
+def cmd_clean():
+    try:
+        want = json.loads(sys.stdin.read(200_000) or "{}")
+    except ValueError:
+        die("invalid request")
+    if not isinstance(want, dict) or set(want) - {"containers", "images", "volumes", "build_cache"}:
+        die("invalid request")
+    lists = {}
+    for k, rx in (("containers", ID_RE), ("images", ID_RE), ("volumes", VOL_RE)):
+        v = want.get(k) or []
+        if not isinstance(v, list) or len(v) > MAX or any(not isinstance(x, str) or not rx.fullmatch(x) for x in v):
+            die("invalid request")
+        lists[k] = list(dict.fromkeys(v))
+    cache = want.get("build_cache") is True
+    if not any(lists.values()) and not cache:
+        die("Choose something to remove.", 3)
+    now = collect()                     # what could go now: anything else is skipped, never forced
+    can = {"containers": {x["id"]: x for x in now["containers"]}, "images": {x["id"]: x for x in now["images"]},
+           "volumes": {x["name"]: x for x in now["volumes"]}}
+    before = now["free"]
+    done, skipped, failed, freed = [], [], [], 0
+    steps = [("containers", ("rm",), "container"), ("images", ("image", "rm"), "image"), ("volumes", ("volume", "rm"), "volume")]
+    for k, cmd, word in steps:
+        for x in lists[k]:
+            row = can[k].get(x) or next((v for key, v in can[k].items() if k != "volumes" and (key.startswith(x) or key.endswith(x))), None)
+            label = (row or {}).get("name") or x[:19]
+            if not row:
+                skipped.append({"kind": word, "id": x, "why": "it is in use now, or gone"})
+                print(f"Skipped the {word} {label}: it is in use now, or gone.", flush=True)
+                continue
+            r = docker(*cmd, row["id"] if k != "volumes" else row["name"], timeout=300)
+            if r.returncode == 0:
+                done.append({"kind": word, "id": x, "name": label, "size": row["size"]})
+                freed += row["size"]
+                print(f"Removed the {word} {label}.", flush=True)
+            else:
+                err = (r.stderr or r.stdout or "failed").strip().splitlines()
+                why = cut(err[-1] if err else "failed", 240)
+                failed.append({"kind": word, "id": x, "why": why})
+                print(f"Could not remove the {word} {label}: {why}", flush=True)
+    if cache:
+        r = docker("builder", "prune", "-a", "-f", timeout=1800)   # -a: all unused cache, not only dangling (which leaves most of it)
+        if r.returncode == 0:
+            m = re.search(r"Total(?:\s+reclaimed space)?:\s*([0-9.]+\s*[A-Za-z]+)", r.stdout or "")
+            got = size(m.group(1)) if m else now["build_cache"]["size"]
+            freed += got
+            done.append({"kind": "build cache", "id": "", "name": "build cache", "size": got})
+            print("Emptied the build cache nothing was using.", flush=True)
+        else:
+            err = (r.stderr or "failed").strip().splitlines()
+            failed.append({"kind": "build cache", "id": "", "why": cut(err[-1] if err else "failed", 240)})
+            print("Could not empty the build cache: " + failed[-1]["why"], flush=True)
+    after, _ = root_free()
+    res = {"removed": done, "skipped": skipped, "failed": failed, "freed": freed, "free_before": before, "free_after": after}
+    print("RESULT " + json.dumps(res), flush=True)
+    sys.exit(0 if not failed else 4)
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["preview"]:
+        return cmd_preview()
+    if a == ["clean"]:
+        return cmd_clean()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True}))
+    die("usage: preview | clean (JSON on stdin) | check")
+
+
+main()

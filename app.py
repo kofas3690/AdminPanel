@@ -97,6 +97,7 @@ import imageupdates                    # 6.80.0: which containers have a newer i
 import containerhealth                 # 6.84.0: alerts for containers in trouble
 import autoupdate                      # 6.88.0: automatic updates for chosen containers and stacks
 import cbackups                        # 6.92.0: container and stack backups
+import dockerclean                     # 6.97.0: Docker disk cleanup
 from vpnports import router as vpnports_router      # 6.81.0: container ports on the VPN only
 from apptemplates import router as apptemplates_router      # 6.83.0: ready-made settings for well-known apps
 from volumes import router as volumes_router
@@ -188,6 +189,7 @@ app.include_router(imageupdates.router)
 app.include_router(containerhealth.router)
 app.include_router(autoupdate.router)
 app.include_router(cbackups.router)
+app.include_router(dockerclean.router)
 app.include_router(phonepower.web)
 app.include_router(vpnports_router)
 app.include_router(apptemplates_router)
