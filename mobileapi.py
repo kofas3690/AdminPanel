@@ -122,7 +122,7 @@ PROBES = {
     "container_actions": ("POST", "/api/containers/action"),          # 6.79.0: start, stop, restart a Docker container
 }
 # Features the server can serve. Each later release flips its own flag when its endpoints exist.
-FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "restore": True, "backup_check": True, "backup_delete": True, "vpn": True, "packages": True, "panel_update": True, "snippets": True, "disk_health": True, "apt_busy": True, "release_notes": True, "panel_update_run": True, "fleet_schedule": True, "clock": True, "instant_alerts": True, "server_status": False, "containers": True, "stacks": True, "templates": True, "power": True, "container_backups": True}
+FEATURES = {"notifications": True, "metrics_history": True, "backups": True, "audit": True, "timeline": True, "maintenance": True, "service_dependents": True, "approvals": True, "presets": True, "temp_access": True, "push": True, "distro": True, "presets_edit": True, "freespace": True, "restore": True, "backup_check": True, "backup_delete": True, "vpn": True, "packages": True, "panel_update": True, "snippets": True, "disk_health": True, "apt_busy": True, "release_notes": True, "panel_update_run": True, "fleet_schedule": True, "clock": True, "instant_alerts": True, "server_status": False, "containers": True, "stacks": True, "templates": True, "power": True, "container_backups": True, "offsite": True}
 LIMITS = {"page_default": 50, "page_max": 100, "idempotency_ttl_seconds": 86400}
 
 
@@ -172,6 +172,7 @@ def capabilities_for(role, phone):
     out["stack_actions"] = role == "admin"        # 6.89.0: deploy, update, take down; admin on a full phone only
     out["templates"] = role == "admin"            # 6.90.0: start an app template, or make it a stack (the New container form is for admins)
     out["container_backups"] = role == "admin"    # 6.95.0: list, back up now, put back; admin on a full phone (backups are admin-only on the web)
+    out["offsite"] = role == "admin"              # 7.0.0: the copy to another server (its state, the last copies, Copy now); admin on a full phone
     try:
         import phonepower
         out["power_now"] = role == "admin" and phonepower.enabled()       # 6.93.0: restart or shut down at once; admin on a full phone, switched on in the web panel
