@@ -176,7 +176,7 @@ if [ "$FAMILY" = fedora ]; then
 else
     systemctl is-active --quiet systemd-networkd || note "systemd-networkd is not the active network manager: the Network and VPN pages can look but not change settings"
 fi
-systemctl is-active --quiet ssh || systemctl is-active --quiet sshd || note "no SSH server is running (Terminal and File manager)"
+systemctl is-active --quiet ssh || systemctl is-active --quiet sshd || note "no SSH server is running (Terminal and File manager). $([ -x /usr/sbin/sshd ] && echo "Start it: sudo systemctl enable --now $([ "$FAMILY" = fedora ] && echo sshd || echo ssh)" || echo "Install it: $INSTALL openssh-server")"
 # Lightsail's "Connect using SSH" signs in with a certificate from this CA; an upgrade that replaces sshd_config drops the line (6.46.0)
 lsca=/etc/ssh/lightsail_instance_ca.pub
 if [ -f "$lsca" ]; then

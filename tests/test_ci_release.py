@@ -30,6 +30,9 @@ check("secrets." not in yaml.safe_dump(b) and "environment" not in b, "the build
 check(p["environment"] == "apt-publish" and p["needs"] == "build" and p["permissions"] == {"contents": "read"}, "publish waits for approval and can only read")
 bs = " ".join(s.get("run", "") for s in b["steps"])
 check("merge-base --is-ancestor HEAD origin/main" in bs and '"${GITHUB_SHA}"' in bs and "tools/ci-build.sh" in bs, "a tag on main only, the tag that started it, then the build script")
+check('git config user.email "kofas3690@gmail.com"' in bs, "the build's throw-away commits are Kofi's (the runner has no git name)")
+cb = (ROOT / "tools/ci-build.sh").read_text()
+check("packaging/live/requirements.lock" in cb and "tools/test-requirements.txt" in cb and "httpx==" in (ROOT / "tools/test-requirements.txt").read_text(), "the build installs the lock and the pinned test tools (7.2.2)")
 check(bs.count("set-url origin") == 1 and " ".join(s.get("run", "") for s in p["steps"]).count("set-url origin") == 1, "the token is not kept in the clones")
 penv = p["steps"][-1]["env"]
 check(set(penv) == {"APT_SIGNING_KEY", "APT_SIGNING_PASSPHRASE", "APT_DEPLOY_KEY", "APT_SIGNER", "APT_REPO_URL"} and "tools/ci-publish.sh" in p["steps"][-1]["run"], "the publish step and its secrets")

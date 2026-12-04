@@ -99,7 +99,12 @@ step_ssh() {
         warn "no SSH host key found. The Terminal and File manager will not work ($INSTALL openssh-server, then run: adminpanel-setup ssh)"
     fi
     if ! systemctl is-active --quiet ssh 2>/dev/null && ! systemctl is-active --quiet sshd 2>/dev/null; then
-        warn "the SSH server is not running. The Terminal and File manager need it ($INSTALL openssh-server)"
+        # 7.2.2: installed but stopped (Fedora ships it stopped): say how to start it, by its name on this system
+        if [ -x /usr/sbin/sshd ]; then
+            warn "the SSH server is installed but not running. The Terminal and File manager need it. Start it: sudo systemctl enable --now $([ "$FAMILY" = fedora ] && echo sshd || echo ssh)"
+        else
+            warn "the SSH server is not installed. The Terminal and File manager need it ($INSTALL openssh-server)"
+        fi
     fi
 }
 

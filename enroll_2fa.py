@@ -12,8 +12,18 @@ from paths import USERS_FILE as USERS
 TRIES = 3
 users = json.loads(USERS.read_text())
 
-name = input("Username: ").strip()
-if name not in users:
+# 7.2.2: the user who has no two-step verification yet is offered (Enter takes it), and a name that is not a panel user
+# is asked again, with the panel's users listed, instead of ending setup on a typo (fedore typed as fedora).
+without = sorted(u for u, r in users.items() if not (isinstance(r, dict) and r.get("totp")))
+default = without[0] if len(without) == 1 else (next(iter(users)) if len(users) == 1 else "")
+for _ in range(3):
+    name = input(f"Username [{default}]: " if default else "Username: ").strip() or default
+    if name in users:
+        break
+    print(f"\"{name}\" is not a panel user." if name else "Type a panel user's name.",
+          "Panel users:", ", ".join(sorted(users)) or "(none yet: run sudo adminpanel-setup user)",
+          *(["Without two-step verification:", ", ".join(without)] if without else []))
+else:
     sys.exit("No such user")
 
 rec = users[name]

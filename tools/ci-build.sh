@@ -12,7 +12,9 @@ if [ -n "${GITHUB_REF_NAME:-}" ]; then
 fi
 if [ ! -x .venv/bin/python ]; then
     python3 -m venv .venv
-    .venv/bin/pip install -q --disable-pip-version-check -r packaging/files/usr/share/adminpanel/requirements.txt pyflakes bandit
+    # the exact versions servers install (the lock), and the pinned test tools (the web test client among them)
+    req=packaging/live/requirements.lock; [ -f "$req" ] || req=packaging/files/usr/share/adminpanel/requirements.txt
+    .venv/bin/pip install -q --disable-pip-version-check -r "$req" -r tools/test-requirements.txt
 fi
 export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
 bash tools/release-check.sh || die "the release check failed (its FAIL lines are above)"

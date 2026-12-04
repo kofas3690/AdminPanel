@@ -1,0 +1,5 @@
+# What the tests and the release check need besides the panel's own packages (7.2.2). Pinned, so GitHub's build tests
+# with the same tools as a development machine. The panel's packages come from packaging/live/requirements.lock.
+httpx==0.29.0
+pyflakes==4.1.0
+bandit==1.9.4

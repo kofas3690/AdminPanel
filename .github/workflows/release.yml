@@ -37,6 +37,8 @@ jobs:
           [ "$(git rev-parse HEAD)" = "${GITHUB_SHA}" ] || { echo "::error::the tag moved while this ran"; exit 1; }
           git merge-base --is-ancestor HEAD origin/main || { echo "::error::${GITHUB_REF_NAME} is not on main: only tags on main are released"; exit 1; }
           git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"     # the token is not kept for the tests
+          git config user.name "Kofi"                     # some tests make throw-away commits
+          git config user.email "kofas3690@gmail.com"
       - name: Tools
         run: |
           sudo apt-get update -q
