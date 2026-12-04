@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Root helper for "Copy to another server" on the Backups page (6.99.0).
+"""Root helper for "Copy to another server" on the Backups page (6.99.0), and getting a backup back from it (7.1.0).
 
 The finished backups (the server's adminpanel-backup-DATE.tar.gz and the containers' adminpanel-ctr--...tar.gz, wherever the
 Backups page keeps them: this server, a share or a disk) are copied with rsync over SSH to a folder on another server, so a
@@ -19,6 +19,12 @@ Its own key and trust, kept in /var/lib/adminpanel/offsite (root only):
   forget                  forgets the trusted key
   test                    a dry run: can it log in and write there? (nothing is sent)
   run BY                  copies now; prints rsync's lines, then RESULT {json}; one run at a time
+  rkey make | forget      the restore key (7.1.0): a second key, made only when a backup must come back, which the other
+                          server accepts with `rrsync -ro` (read only). The copy key stays write-only, so a stolen server
+                          still cannot read the backups back with it; the restore key's line is meant to be removed again.
+  list                    JSON: the backups on the other server (read with the restore key), and whether each is here
+  fetch NAME BY           brings that one backup back into the backup place, next to the others; never over a file that
+                          is here; downloaded into a new folder there first and moved in only when it is one whole file
   check                   for the self-check"""
 import fcntl, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 
@@ -30,6 +36,10 @@ CONF = DIR + "/config.json"
 LAST = DIR + "/last.json"
 HIST = DIR + "/history.json"
 LOCK = DIR + "/run.lock"
+RKEY = DIR + "/restore_ed25519"
+FETCHED = DIR + "/fetched.json"
+NAME_RE = re.compile(r"adminpanel-backup-[0-9][0-9A-Za-z_.-]{0,80}\.tar\.gz|adminpanel-ctr--[A-Za-z0-9_.-]{1,200}\.tar\.gz")
+LIST_RE = re.compile(r"(-)[rwxsStT-]{9}\s+([\d,]+)\s+(\d{4})/(\d\d)/(\d\d) (\d\d):(\d\d):(\d\d) (.+)")
 BACKUP = "/usr/local/sbin/adminpanel-backup"
 RSYNC, SSH, KEYSCAN, KEYGEN = "/usr/bin/rsync", "/usr/bin/ssh", "/usr/bin/ssh-keyscan", "/usr/bin/ssh-keygen"
 HOST_RE = re.compile(r"(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,62})(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}))*|[0-9.]{7,15}|\[?[0-9A-Fa-f:]{2,39}\]?")
@@ -139,8 +149,8 @@ def trusted():
     return {"key_type": fp[0][0], "fingerprint": fp[0][1]} if fp else None
 
 
-def ssh_cmd(c):
-    return [SSH, "-F", "/dev/null", "-i", KEY, "-p", str(int(c["port"])), "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+def ssh_cmd(c, key=KEY):
+    return [SSH, "-F", "/dev/null", "-i", key, "-p", str(int(c["port"])), "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
             "-o", "BatchMode=yes", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "StrictHostKeyChecking=yes",
             "-o", "UserKnownHostsFile=" + KNOWN, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=4", "-o", "LogLevel=ERROR"]
@@ -168,11 +178,16 @@ def rsync_base(c):
             "-e", " ".join(ssh_cmd(c))]
 
 
+def key_line(c, pub, mode):
+    folder = c["path"] if c["path"].startswith("/") else "/FULL/PATH/OF/THE/FOLDER"
+    return (f'command="rrsync {mode} {folder}",restrict {pub}' if c["rrsync"] else f"restrict {pub}") if pub else ""
+
+
 def cmd_status():
     c = load()
     pub = open(KEY + ".pub").read().strip() if os.path.exists(KEY + ".pub") else ""
-    folder = c["path"] if c["path"].startswith("/") else "/FULL/PATH/OF/THE/FOLDER"
-    line = (f'command="rrsync -wo {folder}",restrict {pub}' if c["rrsync"] else f"restrict {pub}") if pub else ""
+    rpub = open(RKEY + ".pub").read().strip() if os.path.exists(RKEY) and os.path.exists(RKEY + ".pub") else ""
+    line = key_line(c, pub, "-wo")
     running = False
     try:
         fd = os.open(LOCK, os.O_RDWR)
@@ -187,7 +202,9 @@ def cmd_status():
     print(json.dumps({"config": c, "public_key": pub, "authorized_keys_line": line, "trusted": trusted(),
                       "last": read_json(LAST, {}), "history": hist[-10:][::-1], "running": running,
                       "last_ok": max([h.get("t", 0) for h in hist if isinstance(h, dict) and h.get("ok")] or [0]),
-                      "rsync": os.path.exists(RSYNC), "hostname": socket.gethostname()[:60]}))
+                      "rsync": os.path.exists(RSYNC), "hostname": socket.gethostname()[:60],
+                      "restore_key": rpub, "restore_line": key_line(c, rpub, "-ro"),
+                      "restore_key_t": int(os.stat(RKEY).st_mtime) if rpub else 0, "fetched": read_json(FETCHED, [])[-10:][::-1]}))
 
 
 def cmd_set():
@@ -344,6 +361,170 @@ def _run_locked(c, by):
     return 0 if code == 0 else 1
 
 
+# ---- 7.1.0: getting a backup back
+def cmd_rkey(what):
+    ensure_dir()
+    if what == "forget":
+        for f in (RKEY, RKEY + ".pub"):
+            if os.path.exists(f):
+                os.unlink(f)
+        return print(json.dumps({"ok": True}))
+    if not os.path.exists(RKEY):
+        r = subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", "adminpanel-restore@" + socket.gethostname()[:60], "-f", RKEY],
+                           capture_output=True, text=True, env=ENV, timeout=60)
+        if r.returncode != 0:
+            die("Could not make a key: " + cut(r.stderr, 200), 1)
+    os.chmod(RKEY, 0o600)
+    pub = open(RKEY + ".pub").read().strip()
+    print(json.dumps({"restore_key": pub, "restore_line": key_line(load(), pub, "-ro")}))
+
+
+def rready(c):
+    ready(c)
+    if not os.path.exists(RKEY):
+        die("Make the restore key first, and add its line on the other server.", 3)
+
+
+def _error_ro(text):
+    e = _error(text)
+    return e.replace("add the line shown in step 2", "add the restore key's line shown in step 5") if "refused this server's key" in e else e
+
+
+def remote_list(c):
+    """[{name, size, t}] of the backups in the folder there, read with the restore key."""
+    r = subprocess.run([RSYNC, "--list-only", "--timeout=120", "-e", " ".join(ssh_cmd(c, RKEY)), remote(c)],
+                       capture_output=True, text=True, errors="replace", env=ENV, timeout=180)
+    if r.returncode != 0:
+        die(_error_ro(r.stderr or r.stdout), 1)
+    out = []
+    for line in r.stdout.splitlines():
+        m = LIST_RE.fullmatch(line.strip())
+        if not m or not NAME_RE.fullmatch(m.group(9)):
+            continue
+        t = int(time.mktime(tuple(int(m.group(i)) for i in range(3, 9)) + (0, 0, -1)))
+        out.append({"name": m.group(9), "size": int(m.group(2).replace(",", "")), "t": t})
+    return sorted(out, key=lambda f: f["name"])
+
+
+def here(dest):
+    try:
+        return {n: os.stat(os.path.join(dest, n)).st_size for n in os.listdir(dest) if NAME_RE.fullmatch(n)}
+    except OSError:
+        return {}
+
+
+def cmd_list():
+    c = load()
+    rready(c)
+    files = remote_list(c)
+    r = subprocess.run([BACKUP, "status"], capture_output=True, text=True, errors="replace", env=ENV, timeout=120)
+    try:
+        s = json.loads(r.stdout)
+    except ValueError:
+        s = {}
+    mine = here(s["dest_path"]) if s.get("dest_ready") else {}
+    for f in files:
+        f["here"] = f["name"] in mine
+        f["kind"] = "server" if f["name"].startswith("adminpanel-backup-") else "container"
+    print(json.dumps({"files": files, "dest_ready": bool(s.get("dest_ready")), "dest_path": s.get("dest_path", "")}))
+
+
+def cmd_fetch(name, by):
+    if not NAME_RE.fullmatch(name or "") or ".." in name or not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", by or ""):
+        die("invalid arguments")
+    c = load()
+    rready(c)
+    ensure_dir()
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        die("A copy to or from the other server is running already.", 3)
+    try:
+        code = _fetch_locked(c, name, by)
+    finally:
+        os.close(fd)
+    sys.exit(code)
+
+
+def _fetch_locked(c, name, by):
+    t0 = time.time()
+    entry = {"t": int(t0), "secs": 0, "by": by, "name": name, "size": 0, "ok": False, "error": ""}
+
+    def fail(msg):
+        entry.update(error=cut(msg, 300), secs=int(time.time() - t0))
+        fet = read_json(FETCHED, [])
+        write_json(FETCHED, (fet + [entry])[-20:])
+        print("Failed: " + entry["error"], flush=True)
+        print("RESULT " + json.dumps(entry), flush=True)
+        return 1
+
+    dest = source().rstrip("/")
+    final = os.path.join(dest, name)
+    if os.path.lexists(final):
+        return fail(f"{name} is here already. Use it from the list of backups, or delete it there first.")
+    there = {f["name"]: f for f in remote_list(c)}
+    if name not in there:
+        return fail(f"{name} is not on the other server.")
+    size = there[name]["size"]
+    entry["size"] = size
+    free = shutil.disk_usage(dest).free
+    if size + 256 * 1024 * 1024 > free:
+        return fail(f"Not enough free space in the backup place: it needs {size} bytes and has {free}.")
+    print(f"Bringing back {name} ({size} bytes) from {remote(c)} into {dest}/", flush=True)
+    tmp = tempfile.mkdtemp(prefix=".adminpanel-fetch-", dir=dest)
+    try:
+        args = [RSYNC, "-t", "--timeout=300", "--chmod=F600", "--outbuf=L", "--info=progress2", "-e", " ".join(ssh_cmd(c, RKEY)),
+                remote(c) + name, tmp + "/"]
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV)
+        out, shown, last_t = [], -10, 0.0
+        for line in p.stdout:                  # text mode turns rsync's \r progress into lines
+            line = cut(line.strip(), 400)
+            if not line:
+                continue
+            m = re.match(r"[\d,]+\s+(\d+)%", line)
+            if m:
+                pct = int(m.group(1))
+                if pct >= shown + 10 or (time.time() - last_t > 30 and pct > shown):
+                    print(f"{pct}% ({line.split()[2] if len(line.split()) > 2 else ''})", flush=True)
+                    shown, last_t = pct, time.time()
+                continue
+            out.append(line)
+        code = p.wait()
+        if code != 0:
+            return fail(_error_ro("\n".join(out)))
+        got = os.listdir(tmp)
+        f = os.path.join(tmp, name)
+        if got != [name] or not os.path.isfile(f) or os.path.islink(f):
+            return fail("The other server sent something else than that one file. Nothing was kept.")
+        if os.path.getsize(f) != size:
+            return fail("The file that came is not the size the other server listed. Nothing was kept.")
+        with open(f, "rb") as h:
+            if h.read(2) != b"\x1f\x8b":
+                return fail("The file that came is not a compressed backup. Nothing was kept.")
+        try:
+            os.chmod(f, 0o600)                 # root only, as the backups made here
+        except OSError:
+            pass                               # a share decides its own modes
+        try:
+            os.link(f, final)                  # never over a file that appeared meanwhile
+        except FileExistsError:
+            return fail(f"{name} appeared here meanwhile. Nothing was replaced.")
+        except OSError:                        # a share or file system without hard links
+            if os.path.lexists(final):
+                return fail(f"{name} appeared here meanwhile. Nothing was replaced.")
+            os.rename(f, final)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    entry.update(ok=True, secs=int(time.time() - t0))
+    fet = read_json(FETCHED, [])
+    write_json(FETCHED, (fet + [entry])[-20:])
+    print(f"Done: {name} is back, next to the other backups. Put it back from the list of backups.", flush=True)
+    print("RESULT " + json.dumps(entry), flush=True)
+    return 0
+
+
 def main():
     a = sys.argv[1:]
     if a == ["status"]:
@@ -360,9 +541,15 @@ def main():
         return cmd_test()
     if len(a) == 2 and a[0] == "run":
         return cmd_run(a[1])
+    if len(a) == 2 and a[0] == "rkey" and a[1] in ("make", "forget"):
+        return cmd_rkey(a[1])
+    if a == ["list"]:
+        return cmd_list()
+    if len(a) == 3 and a[0] == "fetch":
+        return cmd_fetch(a[1], a[2])
     if a == ["check"]:
         return print(json.dumps({"ok": all(os.path.exists(x) for x in (RSYNC, SSH, KEYSCAN, KEYGEN))}))
-    die("usage: status | set (JSON on stdin) | scan HOST PORT | trust HOST PORT FINGERPRINT | forget | test | run BY | check")
+    die("usage: status | set (JSON on stdin) | scan HOST PORT | trust HOST PORT FINGERPRINT | forget | test | run BY | rkey make|forget | list | fetch NAME BY | check")
 
 
 main()

@@ -105,6 +105,22 @@ itself: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> there.</p>
   <tbody id="ohist"></tbody>
 </table></div>
 <p class="muted">Administrators also see these results, and can press Copy now, in the phone app (Backups, Copy to another server). Setting it up stays here.</p>
+<h3>5. Get a backup back</h3>
+<p class="muted">The key of step 2 can only write there, so a stolen server cannot read your backups back with it. To bring a backup back
+(this disk was lost, or you want an older one), make a second key, the <b>restore key</b>, which the other server accepts read only
+(<code>rrsync -ro</code>), for as long as you need it. On a new server: install the panel, fill in step 1 and Save, trust its key (step 3),
+then come here. A backup brought back shows in <b>Copies</b> above (a container's on its Backups tab), and is put back from there as usual.
+Put an old one back soon: the next scheduled backup removes the oldest copies beyond <b>Keep</b>, and that can include it.</p>
+<p id="orkstate"></p>
+<pre id="orkline" class="box" hidden></pre>
+<p><button id="orkmake" type="button">Make the restore key</button> <button id="orkcopy" type="button" hidden>Copy the line</button>
+<button id="orklist" type="button" hidden>List the backups there</button> <button id="orkforget" type="button" hidden>Forget the restore key</button>
+<span id="orkmsg" class="muted"></span></p>
+<div class="tbl-wrap" id="oremotewrap" hidden><table>
+  <thead><tr><th>Backup there</th><th>Size</th><th>Made</th><th></th></tr></thead>
+  <tbody id="oremote"></tbody>
+</table></div>
+<pre id="ofjob" class="box" hidden></pre>
 </section>
 
 <section id="cbsched" class="schedbox" hidden>

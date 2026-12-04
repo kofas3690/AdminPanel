@@ -354,6 +354,80 @@ function offDraw() {
   }
   $("orun").disabled = off.running || !off.trusted;
   $("otest").disabled = !off.trusted;
+  rkDraw();
+}
+
+/* ---- 7.1.0: getting a backup back with a read-only restore key */
+function rkDraw() {
+  const c = off.config, has = !!off.restore_key, u = c.user || "backups";
+  $("orkmake").hidden = has; $("orkmake").disabled = !c.host || !off.trusted;
+  for (const id of ["orkcopy", "orklist", "orkforget"]) $(id).hidden = !has;
+  $("orkline").hidden = !has;
+  if (!has) {
+    $("orkstate").textContent = !c.host || !off.trusted ? "First set the server (step 1) and trust its key (step 3)." : "No restore key now: none is kept until you need one.";
+    $("orkstate").className = "muted"; $("oremotewrap").hidden = true;
+  } else {
+    $("orkstate").textContent = `Restore key made ${when(off.restore_key_t)}. Add the line on the other server, then List the backups there. When you have what you need, remove it there and Forget the restore key.`;
+    $("orkstate").className = Date.now() / 1000 - off.restore_key_t > 86400 ? "warn" : "muted";
+    const mark = "adminpanel-restore@" + (off.hostname || "");
+    $("orkline").textContent = [
+      "# on the other server, to allow reading back (as an administrator there):",
+      `echo '${off.restore_line}' | sudo -u ${u} tee -a ~${u}/.ssh/authorized_keys`,
+      "# and afterwards, to take it away again:",
+      `sudo -u ${u} sed -i '/${mark.replace(/[.\/]/g, "\\$&")}/d' ~${u}/.ssh/authorized_keys`,
+    ].join("\n");
+  }
+  const tb = $("ohist");
+  for (const f of off.fetched || []) {
+    const tr = el("tr");
+    tr.append(el("td", when(f.t)), el("td", f.ok ? `Brought back: ${f.name} (${fmtBytes(f.size || 0)})` : `Bringing back ${f.name} failed: ${f.error}`, f.ok ? "ok" : "bad"));
+    tb.append(tr);
+  }
+}
+$("orkmake").onclick = async () => {
+  const r = await send("POST", "/api/backup/offsite/restore-key");
+  $("orkmsg").textContent = r.ok ? "" : await errText(r);
+  offLoad();
+};
+$("orkcopy").onclick = async () => { try { await navigator.clipboard.writeText($("orkline").textContent); $("orkcopy").textContent = "Copied"; } catch (e) {} };
+$("orkforget").onclick = async () => {
+  if (!confirm("Forget the restore key here? Remove its line on the other server too (the second command shown).")) return;
+  await send("POST", "/api/backup/offsite/restore-key/forget"); $("oremotewrap").hidden = true; offLoad();
+};
+$("orklist").onclick = async () => {
+  $("orkmsg").textContent = "Asking the other server…";
+  const r = await api("/api/backup/offsite/remote");
+  if (!r.ok) { $("orkmsg").textContent = await errText(r); return; }
+  const d = await r.json(), tb = $("oremote"); tb.replaceChildren(); $("orkmsg").textContent = "";
+  $("oremotewrap").hidden = false;
+  if (!d.files.length) { const tr = el("tr"); const td = el("td", "No backups there.", "muted"); td.colSpan = 4; tr.append(td); tb.append(tr); }
+  for (const f of d.files.slice().reverse()) {
+    const tr = el("tr"), act = el("td");
+    if (f.here) act.append(el("span", "Here already", "muted"));
+    else if (!d.dest_ready) act.append(el("span", "The backup place is not connected", "warn"));
+    else {
+      const b = el("button", "Bring it back"); b.type = "button";
+      b.onclick = () => rkFetch(f, b);
+      act.append(b);
+    }
+    tr.append(el("td", (f.kind === "container" ? "Container or stack: " : "This server: ") + f.name), el("td", fmtBytes(f.size)), el("td", when(f.t)), act);
+    tb.append(tr);
+  }
+};
+async function rkFetch(f, btn) {
+  if (!confirm(`Bring ${f.name} (${fmtBytes(f.size)}) back into the backup place? Nothing here is replaced.`)) return;
+  btn.disabled = true;
+  const r = await send("POST", "/api/backup/offsite/fetch", { name: f.name });
+  if (!r.ok) { $("orkmsg").textContent = await errText(r); btn.disabled = false; return; }
+  const jid = (await r.json()).job, box = $("ofjob"); box.hidden = false;
+  for (;;) {
+    const x = await api("/api/containers/jobs/" + jid);
+    if (!x.ok) { box.textContent = await errText(x); break; }
+    const j = await x.json(); box.textContent = (j.lines || []).join("\n");
+    if (j.status !== "running") { $("orkmsg").textContent = j.status === "done" ? "It is back: put it back from Copies above." : "Failed: " + (j.error || ""); break; }
+    await new Promise((ok) => setTimeout(ok, 1500));
+  }
+  load(false); offLoad(); $("orklist").click();
 }
 $("osave").onclick = async () => {
   const body = { enabled: $("oon").checked, host: $("ohost").value.trim(), port: Number($("oport").value) || 22, user: $("ouser").value.trim(),

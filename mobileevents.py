@@ -107,6 +107,8 @@ def classify(a):
     if kind == "auto-update":                 # 6.88.0: an automatic update was rolled back; opens the phone's Containers screen
         return "container_update_rolled_back", "container", a.get("container"), "containers", None
     if kind == "offsite":                     # 6.99.0: the copy of the backups to another server failed, or is 2 days old
+        if aid == "offsite:restore-key":      # 7.1.0: the key that reads the backups back was kept over a day
+            return "backup_restore_key_kept", "backup", None, "backups", None
         return "backup_offsite_failed", "backup", None, "backups", None
     if kind == "container-backup":            # 6.94.0: a scheduled container or stack backup failed; opens the phone's Containers screen
         return "container_backup_failed", "container", a.get("container"), "containers", None
