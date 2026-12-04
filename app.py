@@ -98,6 +98,7 @@ import containerhealth                 # 6.84.0: alerts for containers in troubl
 import autoupdate                      # 6.88.0: automatic updates for chosen containers and stacks
 import cbackups                        # 6.92.0: container and stack backups
 import dockerclean                     # 6.97.0: Docker disk cleanup
+import offsite                         # 6.99.0: copy the backups to another server
 from vpnports import router as vpnports_router      # 6.81.0: container ports on the VPN only
 from apptemplates import router as apptemplates_router      # 6.83.0: ready-made settings for well-known apps
 from volumes import router as volumes_router
@@ -190,6 +191,7 @@ app.include_router(containerhealth.router)
 app.include_router(autoupdate.router)
 app.include_router(cbackups.router)
 app.include_router(dockerclean.router)
+app.include_router(offsite.router)
 app.include_router(phonepower.web)
 app.include_router(vpnports_router)
 app.include_router(apptemplates_router)
@@ -220,6 +222,7 @@ def _start_alert_mail():
     containerhealth.start_watcher()   # 6.84.0: a look at the containers once a minute, for their alerts
     autoupdate.start_watcher()        # 6.88.0: the daily automatic updates, when they are on
     cbackups.start_watcher()          # 6.94.0: the scheduled container and stack backups, when they are on
+    offsite.start_watcher()           # 6.99.0: the daily copy to another server, when it is on
     import remote as _remote
     _remote.start_schedule()          # 6.63.0: scheduled updates of the servers behind
 

@@ -218,9 +218,18 @@ def container_backup_alerts(cfg):
         return []
 
 
+def offsite_alerts(cfg):
+    """6.99.0: the copy to another server failed, or no good copy for two days (offsite.py)."""
+    try:
+        import offsite
+        return offsite.alerts()
+    except Exception:
+        return []
+
+
 def scan():
     cfg = settings()
-    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg) + container_backup_alerts(cfg)
+    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg) + container_backup_alerts(cfg) + offsite_alerts(cfg)
     active = [a for a in found if not a.get("muted")]
     active.sort(key=lambda a: (ORDER[a["severity"]], a["title"]))
     return cfg, active, [a for a in found if a.get("muted")]

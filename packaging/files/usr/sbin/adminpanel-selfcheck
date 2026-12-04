@@ -30,7 +30,7 @@ if out=$(runuser -u adminpanel -- /bin/sh -c "cd $APP && timeout 60 $PY -c 'impo
 else bad "the application does not load: $(printf '%s' "$out" | tail -n 1)"; fi
 
 # ---- sudo rules and root helpers ----
-for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-vpnports adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace adminpanel-dockerclean; do
+for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-vpnports adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace adminpanel-dockerclean adminpanel-offsite; do
     [ -f "/etc/sudoers.d/$n" ] || bad "missing sudo rule /etc/sudoers.d/$n"
 done
 if visudo -c >/dev/null 2>&1; then ok "the sudo configuration is valid"; else bad "the sudo configuration is invalid"; fi
@@ -80,6 +80,7 @@ smoke "compose helper" /usr/local/sbin/adminpanel-compose check
 smoke "databases helper" /usr/local/sbin/adminpanel-databases check
 smoke "images helper" /usr/local/sbin/adminpanel-images check
 smoke "Docker cleanup helper" /usr/local/sbin/adminpanel-dockerclean check
+smoke "offsite copy helper" /usr/local/sbin/adminpanel-offsite check
 smoke "volumes helper" /usr/local/sbin/adminpanel-volumes check
 smoke "Docker networks helper" /usr/local/sbin/adminpanel-dnetworks check
 smoke "stacks helper" /usr/local/sbin/adminpanel-stacks check
@@ -159,7 +160,7 @@ fi
 # Programs the panel's pages call. The package depends on the first group, so a missing one means it was removed by hand.
 have() { command -v "$1" >/dev/null 2>&1 || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ]; }
 missing=""
-for t in nginx:nginx openssl:openssl sudo:sudo curl:curl ip:iproute2 ss:iproute2 lsblk:util-linux systemctl:systemd shutdown:systemd-sysv ssh:openssh-client sshd:openssh-server useradd:passwd chage:passwd sysctl:procps modinfo:kmod apt-get:apt dpkg-query:dpkg tar:tar tune2fs:e2fsprogs ping:iputils-ping tracepath:iputils-tracepath dig:bind9-dnsutils crontab:cron ufw:ufw fail2ban-client:fail2ban smartctl:smartmontools unattended-upgrade:unattended-upgrades; do
+for t in nginx:nginx openssl:openssl sudo:sudo curl:curl ip:iproute2 ss:iproute2 lsblk:util-linux systemctl:systemd shutdown:systemd-sysv ssh:openssh-client ssh-keyscan:openssh-client sshd:openssh-server rsync:rsync useradd:passwd chage:passwd sysctl:procps modinfo:kmod apt-get:apt dpkg-query:dpkg tar:tar tune2fs:e2fsprogs ping:iputils-ping tracepath:iputils-tracepath dig:bind9-dnsutils crontab:cron ufw:ufw fail2ban-client:fail2ban smartctl:smartmontools unattended-upgrade:unattended-upgrades; do
     have "${t%%:*}" || missing="$missing ${t#*:}"
 done
 missing=$(for m in $missing; do echo "$m"; done | sort -u | tr '\n' ' ')

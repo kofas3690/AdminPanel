@@ -316,3 +316,88 @@ $("cbrun").onclick = async () => {
   setTimeout(cbLoad, 800);
 };
 cbLoad();
+
+/* ---- 6.99.0: copy the backups to another server (administrators; the section stays hidden for others) */
+let off = null;
+async function offLoad() {
+  let r;
+  try { r = await api("/api/backup/offsite"); } catch (e) { return; }
+  if (!r.ok) return;
+  off = await r.json();
+  const c = off.config;
+  $("offsite").hidden = false;
+  if ($("ohour").options.length === 0) for (let h = 0; h < 24; h++) { const o = el("option", String(h).padStart(2, "0") + ":00"); o.value = h; $("ohour").append(o); }
+  $("ohost").value = c.host; $("oport").value = c.port; $("ouser").value = c.user; $("opath").value = c.path; $("ohour").value = c.hour;
+  $("oon").checked = c.enabled; $("omirror").checked = c.mirror; $("orrsync").checked = c.rrsync; $("obw").value = c.bwlimit_kb;
+  offDraw();
+}
+function offDraw() {
+  const c = off.config;
+  $("okeyline").textContent = off.public_key ? off.authorized_keys_line : "Save the settings once: a key is then made for this.";
+  const u = c.user || "backups", f = c.path && c.path.startsWith("/") ? c.path : "/home/" + u + "/" + (off.hostname || "this-server");
+  $("osetup").textContent = off.public_key ? [
+    "# on the other server, once:",
+    `sudo adduser --disabled-password --gecos "" ${u}      # if the user is not there yet`,
+    "sudo apt install rsync                                 # brings rrsync",
+    `sudo -u ${u} mkdir -p ${f} ~${u}/.ssh`,
+    `echo '${c.rrsync ? `command="rrsync -wo ${f}",restrict` : "restrict"} ${off.public_key}' | sudo -u ${u} tee -a ~${u}/.ssh/authorized_keys`,
+  ].join("\n") : "";
+  $("otrusted").textContent = off.trusted ? `Trusted: ${off.trusted.key_type} ${off.trusted.fingerprint}` : c.host ? "Its key is not trusted yet: nothing is copied until it is." : "";
+  $("otrusted").className = off.trusted ? "ok" : "warn";
+  $("oforget").hidden = !off.trusted;
+  const tb = $("ohist"); tb.replaceChildren();
+  if (!off.history.length) { const tr = el("tr"); const td = el("td", "No copy yet.", "muted"); td.colSpan = 2; tr.append(td); tb.append(tr); }
+  for (const h of off.history) {
+    const tr = el("tr");
+    tr.append(el("td", when(h.t)), el("td", h.ok ? `Copied: ${h.sent_files} file(s) sent (${fmtBytes(h.sent_bytes || 0)}), ${h.deleted} removed there; the backups here come to ${fmtBytes(h.total_bytes || 0)}` : "Failed: " + h.error, h.ok ? "ok" : "bad"));
+    tb.append(tr);
+  }
+  $("orun").disabled = off.running || !off.trusted;
+  $("otest").disabled = !off.trusted;
+}
+$("osave").onclick = async () => {
+  const body = { enabled: $("oon").checked, host: $("ohost").value.trim(), port: Number($("oport").value) || 22, user: $("ouser").value.trim(),
+    path: $("opath").value.trim(), hour: Number($("ohour").value), mirror: $("omirror").checked, bwlimit_kb: Number($("obw").value) || 0, rrsync: $("orrsync").checked };
+  const r = await send("PUT", "/api/backup/offsite", body);
+  $("omsg").textContent = r.ok ? "Saved." : await errText(r);
+  if (r.ok) offLoad();
+};
+$("ocopy").onclick = async () => { try { await navigator.clipboard.writeText($("osetup").textContent || $("okeyline").textContent); $("ocopy").textContent = "Copied"; } catch (e) {} };
+$("oscan").onclick = async () => {
+  const box = $("okeys"); box.replaceChildren(el("p", "Asking it…", "muted"));
+  const r = await send("POST", "/api/backup/offsite/scan", { host: $("ohost").value.trim(), port: Number($("oport").value) || 22 });
+  if (!r.ok) { box.replaceChildren(el("p", await errText(r), "bad")); return; }
+  const d = await r.json(); box.replaceChildren();
+  if (off.config.host !== $("ohost").value.trim() || off.config.port !== (Number($("oport").value) || 22)) box.append(el("p", "Save the server and port first, then trust its key.", "warn"));
+  for (const k of d.keys) {
+    const row = el("p"); row.append(el("code", `${k.key_type} ${k.fingerprint}`), " ");
+    const b = el("button", "This is it: trust it"); b.type = "button";
+    b.onclick = async () => {
+      const x = await send("POST", "/api/backup/offsite/trust", { fingerprint: k.fingerprint });
+      if (!x.ok) { box.append(el("p", await errText(x), "bad")); return; }
+      box.replaceChildren(); offLoad();
+    };
+    row.append(b); box.append(row);
+  }
+};
+$("oforget").onclick = async () => { if (!confirm("Forget the other server's key? Nothing is copied until it is trusted again.")) return; await send("POST", "/api/backup/offsite/forget"); offLoad(); };
+$("otest").onclick = async () => {
+  $("otmsg").textContent = "Testing…";
+  const r = await send("POST", "/api/backup/offsite/test");
+  $("otmsg").textContent = r.ok ? "It logs in and can write there." : await errText(r);
+};
+$("orun").onclick = async () => {
+  $("otmsg").textContent = ""; $("orun").disabled = true;
+  const r = await send("POST", "/api/backup/offsite/run");
+  if (!r.ok) { $("otmsg").textContent = await errText(r); $("orun").disabled = false; return; }
+  const jid = (await r.json()).job, box = $("ojob"); box.hidden = false;
+  for (;;) {
+    const x = await api("/api/containers/jobs/" + jid);
+    if (!x.ok) { box.textContent = await errText(x); break; }
+    const j = await x.json(); box.textContent = (j.lines || []).join("\n");
+    if (j.status !== "running") { $("otmsg").textContent = j.status === "done" ? "Done." : "Failed: " + (j.error || ""); break; }
+    await new Promise((ok) => setTimeout(ok, 1500));
+  }
+  offLoad();
+};
+offLoad();

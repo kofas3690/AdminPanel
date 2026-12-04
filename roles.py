@@ -21,7 +21,8 @@ ADMIN_ONLY = ("/api/terminal", "/api/fs", "/api/auditlog", "/api/ipallow", "/api
               "/api/containers/templates",                         # 6.83.0: they fill the New container form, which is for administrators
               "/api/containers/backups",                           # 6.92.0: a container's data can hold passwords; restore writes as root
               "/api/power/phones",                                 # 6.93.0
-              "/api/docker/cleanup")                               # 6.97.0: removing containers, images and volumes is Docker access                                 # 6.93.0: the switch that lets phones restart and shut down
+              "/api/docker/cleanup",                               # 6.97.0
+              "/api/backup/offsite")                               # 6.99.0: it holds a key that logs in to another server: removing containers, images and volumes is Docker access                                 # 6.93.0: the switch that lets phones restart and shut down
 # Administrators only may change these; operators and viewers can still look.
 ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
                "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",

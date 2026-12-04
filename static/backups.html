@@ -62,6 +62,50 @@ It can take a minute on a big folder.</p>
   <tbody id="sizes"></tbody>
 </table></div>
 
+<section id="offsite" class="schedbox" hidden>
+<h2>Copy to another server</h2>
+<p class="muted">A backup on the same disk, or the same provider, goes with it when that is lost. This copies the finished backups (the server's
+and the containers') to a folder on another server you have, over SSH with rsync, once a day and when you press <b>Copy now</b>. Only those
+files are sent. The other server accepts this server's own key for that folder only.</p>
+<h3>1. Where to</h3>
+<div class="row">
+  <label>Server <input id="ohost" placeholder="backup.example.com or 203.0.113.5" autocomplete="off" spellcheck="false" style="width:230px"></label>
+  <label>Port <input id="oport" type="number" min="1" max="65535" style="width:80px"></label>
+  <label>User there <input id="ouser" placeholder="backups" autocomplete="off" spellcheck="false" style="width:120px"></label>
+  <label>Folder there <input id="opath" placeholder="/home/backups/web1" autocomplete="off" spellcheck="false" style="width:220px"></label>
+</div>
+<div class="row">
+  <label><input type="checkbox" id="orrsync"> The other server limits this key to that folder with rrsync (recommended)</label>
+  <label><input type="checkbox" id="omirror"> Remove a copy there when its backup is removed here</label>
+</div>
+<div class="row">
+  <label><input type="checkbox" id="oon"> Copy by itself every day, from</label> <label><select id="ohour"></select></label>
+  <label>Speed limit <input id="obw" type="number" min="0" style="width:100px"> KB/s (0: none)</label>
+  <button id="osave" type="button" class="primary">Save</button> <span id="omsg" class="muted"></span>
+</div>
+<p class="muted">Use a folder for this server only: with "Remove a copy there", a backup from another server with the same name in the same folder could be removed too.</p>
+<h3>2. Let the other server accept this server's key</h3>
+<p class="muted">On the other server, once (as an administrator there), make the user and the folder, and add this line to that user's
+<code>~/.ssh/authorized_keys</code>. With <code>rrsync -wo</code> the key can only write into that folder: it cannot read the backups back,
+run a shell, or reach anything else. Add <code>-no-del</code> after <code>-wo</code> if copies there must never be removed (then untick "Remove a copy there").</p>
+<pre id="okeyline" class="box"></pre>
+<pre id="osetup" class="box"></pre>
+<p><button id="ocopy" type="button">Copy the line</button></p>
+<h3>3. Trust the other server's key</h3>
+<p class="muted">So that nobody in between can pretend to be it. <b>Look at its key</b>, then compare the fingerprint with what the other server says of
+itself: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> there.</p>
+<p id="otrusted"></p>
+<p><button id="oscan" type="button">Look at its key</button> <button id="oforget" type="button" hidden>Forget it</button></p>
+<div id="okeys"></div>
+<h3>4. Copy</h3>
+<p><button id="otest" type="button">Test</button> <button id="orun" type="button">Copy now</button> <span id="otmsg" class="muted"></span></p>
+<pre id="ojob" class="box" hidden></pre>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>When</th><th>Result</th></tr></thead>
+  <tbody id="ohist"></tbody>
+</table></div>
+</section>
+
 <section id="cbsched" class="schedbox" hidden>
 <h2>Containers and stacks</h2>
 <p class="muted">Back up chosen containers and stacks by themselves: their folders and volumes (their data, not the images), into the place set under <b>Store copies on</b> below. Each one is backed up in turn, the same way as <b>Back up now</b> on a container's Backups tab or a stack's Backups button. A backup that fails is an alert until its next one works. To put one back, use those same places.</p>

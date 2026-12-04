@@ -1,0 +1,368 @@
+#!/usr/bin/python3 -I
+"""Root helper for "Copy to another server" on the Backups page (6.99.0).
+
+The finished backups (the server's adminpanel-backup-DATE.tar.gz and the containers' adminpanel-ctr--...tar.gz, wherever the
+Backups page keeps them: this server, a share or a disk) are copied with rsync over SSH to a folder on another server, so a
+dead disk, a lost VPS or a deleted account does not take the backups with it. Only those finished files are sent (never a
+.partial one); with "mirror" on, a copy there whose file is gone here is removed too, but only files with those names.
+
+Its own key and trust, kept in /var/lib/adminpanel/offsite (root only):
+  * an ed25519 key made for this only; the other server is meant to accept it for rsync into one folder and nothing else
+    (the page shows the authorized_keys line, using rrsync, which comes with rsync);
+  * the other server's host key is trusted only after a person compared its fingerprint (`scan`, then `trust`), and SSH
+    then refuses any other key (StrictHostKeyChecking=yes, its own known_hosts, no ~/.ssh/config, no agent, no password).
+
+  status                  JSON: settings, public key, trusted host key, last result, history, running
+  set                     JSON settings on stdin (checked); a new host or port forgets the trusted key
+  scan HOST PORT          JSON: the host keys that server shows now, with their SHA256 fingerprints
+  trust HOST PORT FP      trusts only the key whose fingerprint is FP, if the server still shows it
+  forget                  forgets the trusted key
+  test                    a dry run: can it log in and write there? (nothing is sent)
+  run BY                  copies now; prints rsync's lines, then RESULT {json}; one run at a time
+  check                   for the self-check"""
+import fcntl, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
+DIR = "/var/lib/adminpanel/offsite"
+KEY = DIR + "/id_ed25519"
+KNOWN = DIR + "/known_hosts"
+CONF = DIR + "/config.json"
+LAST = DIR + "/last.json"
+HIST = DIR + "/history.json"
+LOCK = DIR + "/run.lock"
+BACKUP = "/usr/local/sbin/adminpanel-backup"
+RSYNC, SSH, KEYSCAN, KEYGEN = "/usr/bin/rsync", "/usr/bin/ssh", "/usr/bin/ssh-keyscan", "/usr/bin/ssh-keygen"
+HOST_RE = re.compile(r"(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,62})(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}))*|[0-9.]{7,15}|\[?[0-9A-Fa-f:]{2,39}\]?")
+USER_RE = re.compile(r"[a-z_][a-z0-9_.-]{0,31}")
+PATH_RE = re.compile(r"(~/|/)?[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/?|\.?")
+FP_RE = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+DEFAULT = {"enabled": False, "host": "", "port": 22, "user": "", "path": "", "hour": 4, "mirror": True, "bwlimit_kb": 0, "rrsync": True}
+MAX_HIST = 30
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def cut(v, n=300):
+    return CTRL.sub("", str(v))[:n]
+
+
+def ensure_dir():
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    os.chmod(DIR, 0o700)
+
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, v):
+    ensure_dir()
+    fd, tmp = tempfile.mkstemp(dir=DIR)
+    with os.fdopen(fd, "w") as f:
+        json.dump(v, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def load():
+    c = dict(DEFAULT)
+    c.update({k: v for k, v in read_json(CONF, {}).items() if k in DEFAULT})
+    return c
+
+
+def host_ok(h):
+    return isinstance(h, str) and bool(HOST_RE.fullmatch(h)) and ".." not in h and not h.startswith("-")
+
+
+def bare(h):
+    return h.strip("[]")
+
+
+def key_target(host, port):
+    return bare(host) if int(port) == 22 else f"[{bare(host)}]:{int(port)}"
+
+
+def ensure_key():
+    ensure_dir()
+    if not os.path.exists(KEY):
+        r = subprocess.run([KEYGEN, "-q", "-t", "ed25519", "-N", "", "-C", "adminpanel-backups@" + socket.gethostname()[:60], "-f", KEY],
+                           capture_output=True, text=True, env=ENV, timeout=60)
+        if r.returncode != 0:
+            die("Could not make a key: " + cut(r.stderr, 200), 1)
+    os.chmod(KEY, 0o600)
+    try:
+        return open(KEY + ".pub").read().strip()
+    except OSError:
+        return ""
+
+
+def fingerprints(lines):
+    """[(keytype, fingerprint, line)] for host key lines (from ssh-keyscan)."""
+    out = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 3 or line.startswith("#"):
+            continue
+        r = subprocess.run([KEYGEN, "-lf", "-"], input=line + "\n", capture_output=True, text=True, env=ENV, timeout=20)
+        m = FP_RE.search(r.stdout or "")
+        if r.returncode == 0 and m:
+            out.append((parts[1], m.group(0), line))
+    return out
+
+
+def scan(host, port):
+    if not host_ok(host) or not (1 <= int(port) <= 65535):
+        die("That is not a server name or address, or a port.", 3)
+    r = subprocess.run([KEYSCAN, "-T", "10", "-p", str(int(port)), "-t", "ed25519,ecdsa,rsa", "--", bare(host)],
+                       capture_output=True, text=True, errors="replace", env=ENV, timeout=60)
+    lines = [l.strip() for l in (r.stdout or "").splitlines() if l.strip() and not l.startswith("#")]
+    if not lines:
+        die(f"Could not reach SSH on {cut(host, 100)} port {int(port)}: " + (cut((r.stderr or "").strip().splitlines()[-1], 200) if (r.stderr or "").strip() else "no answer"), 3)
+    return fingerprints(lines)
+
+
+def trusted():
+    try:
+        line = open(KNOWN).read().strip().splitlines()[0]
+    except (OSError, IndexError):
+        return None
+    fp = fingerprints([line])
+    return {"key_type": fp[0][0], "fingerprint": fp[0][1]} if fp else None
+
+
+def ssh_cmd(c):
+    return [SSH, "-F", "/dev/null", "-i", KEY, "-p", str(int(c["port"])), "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+            "-o", "BatchMode=yes", "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no", "-o", "StrictHostKeyChecking=yes",
+            "-o", "UserKnownHostsFile=" + KNOWN, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
+            "-o", "ServerAliveCountMax=4", "-o", "LogLevel=ERROR"]
+
+
+def remote(c):
+    h = c["host"] if ":" not in bare(c["host"]) else "[" + bare(c["host"]) + "]"
+    p = "." if c["rrsync"] else (c["path"] or ".")      # with rrsync the other server puts us in the folder itself
+    return f"{c['user']}@{h}:{p.rstrip('/') or '/'}/"
+
+
+def ready(c):
+    if not c["host"] or not c["user"]:
+        die("Set the server, the user and the folder first.", 3)
+    if not trusted():
+        die("Trust the other server's key first (Look at its key, compare, Trust it).", 3)
+    if not os.path.exists(KEY):
+        die("There is no key yet: save the settings first.", 3)
+
+
+def rsync_base(c):
+    return [RSYNC, "-rt", "--timeout=300", "--chmod=D700,F600", "--partial-dir=.adminpanel-partial",
+            "--include=/adminpanel-backup-[0-9]*.tar.gz", "--include=/adminpanel-ctr--*.tar.gz", "--exclude=*",
+            *(["--bwlimit=" + str(int(c["bwlimit_kb"]))] if c["bwlimit_kb"] else []),
+            "-e", " ".join(ssh_cmd(c))]
+
+
+def cmd_status():
+    c = load()
+    pub = open(KEY + ".pub").read().strip() if os.path.exists(KEY + ".pub") else ""
+    folder = c["path"] if c["path"].startswith("/") else "/FULL/PATH/OF/THE/FOLDER"
+    line = (f'command="rrsync -wo {folder}",restrict {pub}' if c["rrsync"] else f"restrict {pub}") if pub else ""
+    running = False
+    try:
+        fd = os.open(LOCK, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            running = True
+        os.close(fd)
+    except OSError:
+        pass
+    hist = read_json(HIST, [])
+    print(json.dumps({"config": c, "public_key": pub, "authorized_keys_line": line, "trusted": trusted(),
+                      "last": read_json(LAST, {}), "history": hist[-10:][::-1], "running": running,
+                      "last_ok": max([h.get("t", 0) for h in hist if isinstance(h, dict) and h.get("ok")] or [0]),
+                      "rsync": os.path.exists(RSYNC), "hostname": socket.gethostname()[:60]}))
+
+
+def cmd_set():
+    try:
+        v = json.loads(sys.stdin.read(10_000) or "{}")
+    except ValueError:
+        die("invalid settings")
+    if not isinstance(v, dict) or set(v) - set(DEFAULT):
+        die("invalid settings")
+    c = load()
+    new = dict(c)
+    new.update(v)
+    if not all(isinstance(new[k], bool) for k in ("enabled", "mirror", "rrsync")):
+        die("invalid settings")
+    if new["host"] and not host_ok(new["host"]):
+        die("That is not a server name or address.", 3)
+    if not isinstance(new["port"], int) or isinstance(new["port"], bool) or not 1 <= new["port"] <= 65535:
+        die("The port is 1 to 65535.", 3)
+    if new["user"] and not USER_RE.fullmatch(new["user"]):
+        die("That is not a user name on the other server.", 3)
+    if not isinstance(new["path"], str) or (new["path"] and (not PATH_RE.fullmatch(new["path"]) or ".." in new["path"].split("/"))):
+        die("The folder may have letters, digits, _ . - and /, and no ..", 3)
+    if not isinstance(new["hour"], int) or isinstance(new["hour"], bool) or not 0 <= new["hour"] <= 23:
+        die("The hour is 0 to 23.", 3)
+    if not isinstance(new["bwlimit_kb"], int) or isinstance(new["bwlimit_kb"], bool) or not 0 <= new["bwlimit_kb"] <= 10_000_000:
+        die("The speed limit is 0 (none) to 10000000 KB/s.", 3)
+    if new["enabled"] and not (new["host"] and new["user"]):
+        die("Set the server and the user before turning it on.", 3)
+    if new["rrsync"] and new["path"] and not new["path"].startswith("/"):
+        die("With rrsync, give the folder there as a full path, like /home/backups/web1.", 3)
+    ensure_key()
+    if (new["host"], new["port"]) != (c["host"], c["port"]) and os.path.exists(KNOWN):
+        os.unlink(KNOWN)                       # another server: its key must be compared again
+    write_json(CONF, new)
+    print(json.dumps(new))
+
+
+def cmd_scan(host, port):
+    if not port.isdigit():
+        die("The port is 1 to 65535.", 3)
+    print(json.dumps({"keys": [{"key_type": t, "fingerprint": f} for t, f, _ in scan(host, int(port))]}))
+
+
+def cmd_trust(host, port, fp):
+    c = load()
+    if not port.isdigit() or not FP_RE.fullmatch(fp or ""):
+        die("invalid arguments")
+    if (host, int(port)) != (c["host"], c["port"]):
+        die("Save these as the server and port first.", 3)
+    match = [line for t, f, line in scan(host, int(port)) if f == fp]
+    if not match:
+        die("The server does not show that key now. Nothing was trusted.", 3)
+    parts = match[0].split()
+    ensure_dir()
+    with open(KNOWN + ".new", "w") as f:
+        f.write(f"{key_target(host, port)} {parts[1]} {parts[2]}\n")
+    os.chmod(KNOWN + ".new", 0o600)
+    os.replace(KNOWN + ".new", KNOWN)
+    print(json.dumps(trusted()))
+
+
+def cmd_forget():
+    if os.path.exists(KNOWN):
+        os.unlink(KNOWN)
+    print(json.dumps({"ok": True}))
+
+
+def _error(text):
+    lines = [l for l in (text or "").strip().splitlines() if l.strip()]
+    for l in lines:
+        if "Host key verification failed" in l or "REMOTE HOST IDENTIFICATION HAS CHANGED" in l:
+            return "The other server's key is not the one you trusted. If it was set up again, look at its key and trust it again; if not, someone may be in the way."
+        if "Permission denied" in l:
+            return "The other server refused this server's key: add the line shown in step 2 on the Backups page to that user's ~/.ssh/authorized_keys there."
+        if "rrsync" in l and ("not found" in l or "No such" in l):
+            return "rrsync is not on the other server: install rsync there (it brings rrsync), or give the full path to it in the authorized_keys line."
+        if "Connection refused" in l or "timed out" in l or "No route" in l or "Could not resolve" in l:
+            return "Could not reach the other server: " + cut(l, 200)
+    return cut(lines[-1] if lines else "rsync failed", 300)
+
+
+def cmd_test():
+    c = load()
+    ready(c)
+    empty = tempfile.mkdtemp()
+    try:
+        r = subprocess.run([*rsync_base(c), "-n", empty + "/", remote(c)], capture_output=True, text=True, errors="replace", env=ENV, timeout=120)
+    finally:
+        os.rmdir(empty)
+    if r.returncode != 0:
+        die(_error(r.stderr or r.stdout), 1)
+    print(json.dumps({"ok": True}))
+
+
+def source():
+    r = subprocess.run([BACKUP, "status"], capture_output=True, text=True, errors="replace", env=ENV, timeout=120)
+    try:
+        s = json.loads(r.stdout)
+    except ValueError:
+        die("The backup helper did not say where the backups are.", 1)
+    if not s.get("dest_ready"):
+        die("The backup place (a share or a disk) is not connected, so there is nothing to copy now.", 3)
+    return s["dest_path"]
+
+
+def record(entry):
+    write_json(LAST, entry)
+    h = read_json(HIST, [])
+    h.append(entry)
+    write_json(HIST, h[-MAX_HIST:])
+
+
+def cmd_run(by):
+    if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", by or ""):
+        die("invalid arguments")
+    c = load()
+    ready(c)
+    ensure_dir()
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        die("A copy to the other server is running already.", 3)
+    try:
+        code = _run_locked(c, by)
+    finally:
+        os.close(fd)                       # the lock goes with it
+    sys.exit(code)
+
+
+def _run_locked(c, by):
+    t0 = time.time()
+    src = source().rstrip("/") + "/"
+    print(f"Copying the finished backups in {src} to {remote(c)}", flush=True)
+    args = [*rsync_base(c), "--stats", "--itemize-changes", *(["--delete"] if c["mirror"] else []), src, remote(c)]
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV)
+    out = []
+    for line in p.stdout:
+        line = cut(line.rstrip("\n"), 400)
+        out.append(line)
+        if line.startswith(("<f", "*deleting")) or "rror" in line or "refused" in line or "denied" in line:
+            print(line.replace("<f+++++++++ ", "sent ").replace("<f", "sent ").replace("*deleting   ", "removed there "), flush=True)
+    code = p.wait()
+    text = "\n".join(out)
+    num = lambda rx: int(re.search(rx, text).group(1).replace(",", "")) if re.search(rx, text) else 0
+    entry = {"t": int(t0), "secs": int(time.time() - t0), "by": by, "ok": code == 0, "sent_files": num(r"Number of regular files transferred: ([\d,]+)"),
+             "sent_bytes": num(r"Total transferred file size: ([\d,]+)"), "deleted": num(r"Number of deleted files: ([\d,]+)"),
+             "total_bytes": num(r"Total file size: ([\d,]+)"), "files": num(r"Number of files: ([\d,]+)"),
+             "error": "" if code == 0 else _error(text)}
+    record(entry)
+    print(("Done: " if code == 0 else "Failed: " + entry["error"] + " ") + f"{entry['sent_files']} file(s) sent ({entry['sent_bytes']} bytes), {entry['deleted']} removed there.", flush=True)
+    print("RESULT " + json.dumps(entry), flush=True)
+    return 0 if code == 0 else 1
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["status"]:
+        return cmd_status()
+    if a == ["set"]:
+        return cmd_set()
+    if len(a) == 3 and a[0] == "scan":
+        return cmd_scan(a[1], a[2])
+    if len(a) == 4 and a[0] == "trust":
+        return cmd_trust(a[1], a[2], a[3])
+    if a == ["forget"]:
+        return cmd_forget()
+    if a == ["test"]:
+        return cmd_test()
+    if len(a) == 2 and a[0] == "run":
+        return cmd_run(a[1])
+    if a == ["check"]:
+        return print(json.dumps({"ok": all(os.path.exists(x) for x in (RSYNC, SSH, KEYSCAN, KEYGEN))}))
+    die("usage: status | set (JSON on stdin) | scan HOST PORT | trust HOST PORT FINGERPRINT | forget | test | run BY | check")
+
+
+main()

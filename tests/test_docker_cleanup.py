@@ -113,7 +113,8 @@ for role in ("operator", "viewer"):
 check(roles.decide("admin", "POST", "/api/docker/cleanup/run", phone=True) is not None and roles.decide("admin", "POST", "/api/docker/cleanup/run") is None, "administrators, not phones")
 # the page and the packaging
 check("adminpanel-dockerclean clean" in open("packaging/files/usr/share/adminpanel/sudoers/adminpanel-dockerclean").read(), "sudo rule")
-check(" dockerclean)" in open("packaging/build.sh").read() and "adminpanel-dockerclean" in open("packaging/debian/postrm").read()
+import re as _re
+check("dockerclean" in _re.search(r"HELPERS=\(([^)]*)\)", open("packaging/build.sh").read()).group(1).split() and "adminpanel-dockerclean" in open("packaging/debian/postrm").read()
       and 'adminpanel-dockerclean check' in open("packaging/files/usr/sbin/adminpanel-selfcheck").read(), "packaged, removed, self-checked")
 import glob
 tabs = [f for f in glob.glob("static/*.html") if 'href="/dnetworks.html"' in open(f).read()]
