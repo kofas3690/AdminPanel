@@ -95,6 +95,9 @@ if [ ! -f /etc/adminpanel/presets.json ] && [ -f "$SHARE/presets.default.json" ]
     install -m 0644 -o root -g root "$SHARE/presets.default.json" /etc/adminpanel/presets.json
 fi
 
+# 4c. the APT repository's key (7.2.1): where this server uses the AdminPanel APT repository, its key gets the signing
+#     subkey (packaging/debian/postinst). These systems use dnf, not apt, so there is nothing to do here.
+
 # 5. services
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true

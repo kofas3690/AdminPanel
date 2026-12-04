@@ -137,6 +137,8 @@ bash packaging/build.sh        # produces dist/adminpanel_<version>_all.deb
 
 The version comes from `packaging/VERSION`. The build checks that every module is listed, compiles and import-checks the Python code, validates the root helpers and sudoers rules, and refuses to build if anything is missing. When you add a Python module, add it to `MODULES` in `packaging/build.sh`.
 
+`bash packaging/rpm/build-rpm.sh` makes the `.rpm` for Fedora and the RHEL family from the same files (it needs `rpmbuild`). Releases are built by GitHub when a version tag is pushed, and the APT repository is published after approval: see [docs/RELEASING.md](docs/RELEASING.md).
+
 `packaging/collect.sh` copies the working files and helpers from a deployed development machine into `packaging/`. `packaging/test-multipass.sh` installs the package in a clean Multipass VM.
 
 ### Running from source (development)

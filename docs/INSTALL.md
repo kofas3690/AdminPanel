@@ -316,6 +316,8 @@ Still stuck? Open an issue with the output of `sudo adminpanel-selfcheck` and `s
 
 ## Publishing to the APT repository (maintainers)
 
+Since 7.2.1, GitHub builds every release and publishes the APT repository after you approve it, signed with a subkey: see [RELEASING.md](RELEASING.md) for the one-time setup and for releasing from any machine. What follows is the way it is done by hand on one machine (`tools/release.sh --local`).
+
 The repository is a separate GitHub repository (`kofas3690/apt`) served by GitHub Pages. `tools/apt-publish.sh` adds a release, rebuilds the index and signs it; you commit and push. The signing key is the one named by your `git config user.email` (or `--key`).
 
 One time, on the build machine:

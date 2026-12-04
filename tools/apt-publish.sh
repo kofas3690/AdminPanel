@@ -18,6 +18,10 @@
 #                     github.com/OWNER/REPO -> https://OWNER.github.io/REPO]
 #   --wait SECONDS    how long --push waits for GitHub Pages                                         [APT_WAIT, default 300]
 #
+# 7.2.1: it signs with exactly one key, the main key unless APT_SIGNER names a subkey's fingerprint (GitHub's release
+# workflow signs with the signing subkey only; the main key never leaves your machine). APT_PASSPHRASE_FILE: read the
+# passphrase from that file instead of asking (the workflow's secret); without it gpg asks as before.
+#
 # It refuses to publish when:
 #   * anything that looks like a private key is inside the APT repository folder or this source folder (it would be public)
 #   * a package is not AdminPanel ("Package: adminpanel", "Architecture: all"), so the repository can never offer
@@ -115,6 +119,25 @@ FPR="$(gpg --batch --with-colons --list-keys "$KEY" | awk -F: '$1=="fpr"{print $
 EXP="$(gpg --batch --with-colons --list-keys "$KEY" | awk -F: '$1=="pub"{print $7; exit}')"
 VALIDITY="$(gpg --batch --with-colons --list-keys "$KEY" | awk -F: '$1=="pub"{print $2; exit}')"
 case "$VALIDITY" in e|r|d) die "the key $FPR is expired or revoked. Extend it: gpg --quick-set-expire $FPR 5y" ;; esac
+# 7.2.1: the key that signs. "!" makes gpg use exactly that key: without it, gpg would pick the newest signing subkey,
+# which servers that have not yet installed 7.2.1 (and so its key with the subkey) cannot check.
+SIGNER="${APT_SIGNER:-$FPR}"; SIGNER="${SIGNER%!}"
+[[ "$SIGNER" =~ ^[0-9A-Fa-f]{40}$ ]] || die "APT_SIGNER must be a key's full fingerprint (40 hex characters)"
+if [ "$SIGNER" != "$FPR" ]; then
+    subline="$(gpg --batch --with-colons --list-keys "$FPR" | awk -F: -v f="$SIGNER" '$1=="sub"{v=$2; e=$7; c=$12} $1=="fpr" && toupper($10)==toupper(f){print v ":" e ":" c; exit}')"
+    [ -n "$subline" ] || die "APT_SIGNER $SIGNER is not a subkey of $FPR"
+    case "${subline%%:*}" in e|r|d) die "the signing subkey $SIGNER is expired or revoked. Make a new one (docs/RELEASING.md)" ;; esac
+    case "${subline##*:}" in *s*) ;; *) die "the subkey $SIGNER cannot sign" ;; esac
+    sexp="$(echo "$subline" | cut -d: -f2)"
+    if [ -n "$sexp" ] && [ "$sexp" -lt $(( $(date +%s) + 60*86400 )) ]; then
+        echo "WARNING: the signing subkey expires on $(date -d "@$sexp" +%F). Extend it: gpg --quick-set-expire $FPR 2y $SIGNER (then update the secret, docs/RELEASING.md)." >&2
+    fi
+fi
+SIGN=(--local-user "$SIGNER!")
+if [ -n "${APT_PASSPHRASE_FILE:-}" ]; then
+    [ -r "$APT_PASSPHRASE_FILE" ] || die "APT_PASSPHRASE_FILE $APT_PASSPHRASE_FILE cannot be read"
+    SIGN=(--batch --pinentry-mode loopback --passphrase-file "$APT_PASSPHRASE_FILE" "${SIGN[@]}")
+fi
 if [ -n "$EXP" ] && [ "$EXP" -lt $(( $(date +%s) + 90*86400 )) ]; then
     echo "WARNING: the signing key expires on $(date -d "@$EXP" +%F). Extend it soon: gpg --quick-set-expire $FPR 5y, then --resign and push." >&2
 fi
@@ -183,7 +206,7 @@ fi
 export GPG_TTY="$(tty 2>/dev/null || true)"
 probe="$(mktemp)"; echo "AdminPanel APT signing check $(date +%s)" > "$probe"
 echo "Checking that the key can sign (gpg may ask for its passphrase now; type it and press Enter)..."
-if ! gpg --yes --local-user "$FPR" --clearsign -o "$probe.asc" "$probe" || ! gpg --batch --verify "$probe.asc" >/dev/null 2>&1; then
+if ! gpg --yes "${SIGN[@]}" --clearsign -o "$probe.asc" "$probe" || ! gpg --batch --verify "$probe.asc" >/dev/null 2>&1; then
     rm -f "$probe" "$probe.asc"
     die "the key $FPR could not sign, so nothing was changed in $REPO.
 Run this command again on its own line (not pasted together with other commands) and type the passphrase when gpg asks.
@@ -218,8 +241,8 @@ tmp="$(mktemp)"
 rm -f dists/stable/Release dists/stable/InRelease dists/stable/Release.gpg
 apt-ftparchive "${opts[@]}" release dists/stable > "$tmp"
 install -m644 "$tmp" dists/stable/Release
-gpg --yes --local-user "$FPR" --clearsign -o dists/stable/InRelease dists/stable/Release || die "signing the index failed"
-gpg --yes --local-user "$FPR" -abs -o dists/stable/Release.gpg dists/stable/Release || die "signing the index failed"
+gpg --yes "${SIGN[@]}" --clearsign -o dists/stable/InRelease dists/stable/Release || die "signing the index failed"
+gpg --yes "${SIGN[@]}" -abs -o dists/stable/Release.gpg dists/stable/Release || die "signing the index failed"
 gpg --batch --verify dists/stable/InRelease >/dev/null 2>&1 || die "the new signature does not verify"
 gpg --batch --armor --export "$FPR" > key.asc
 grep -qE "$KEYLINE" key.asc && die "key.asc holds a private key"
@@ -242,7 +265,7 @@ echo
 echo "Published: $(cd "$POOL" && ls -1 *.deb | sort -V | tr '\n' ' ')"
 if [ "$DAYS" -gt 0 ]; then echo "The index expires on $(date -d "+$DAYS days" +%F). Run tools/apt-publish.sh --resign --valid-days $DAYS (and push) before then."
 else echo "The index does not expire."; fi
-echo "Signing key fingerprint: $FPR"
+echo "Signing key fingerprint: $FPR$([ "$SIGNER" != "$FPR" ] && echo " (signed with its subkey $SIGNER)")"
 if [ "$PUSH" = 0 ]; then
     echo "Now push it (or run this again with --push):"
     echo "  cd $REPO && git add -A && git commit -m 'AdminPanel $(cd "$POOL" && ls -1 *.deb | sort -V | tail -1 | sed 's/adminpanel_\(.*\)_all.deb/\1/')' && git push"

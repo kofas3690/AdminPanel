@@ -102,6 +102,8 @@ pu = open("packaging/rpm/postun.sh").read()
 deb_rules = set(open("packaging/debian/postrm").read().split("for n in ", 1)[1].split("; do", 1)[0].split())
 check(set(pu.split("for n in ", 1)[1].split("; do", 1)[0].split()) == deb_rules, "the same sudo rules removed")
 check('[ "$1" = 0 ] || exit 0' in pu and "/etc/nginx/conf.d/adminpanel.conf" in pu and "userdel adminpanel" in pu, "removal only on erase; says what is kept")
+check("the command presets in /etc/adminpanel" in pu and "rm -rf /opt/adminpanel /var/lib/adminpanel\" >&2\necho \"  /etc/adminpanel " in pu, "names the presets it keeps (7.2.1)")
+check("Description=Admin panel for Linux servers" in open("packaging/files/usr/lib/systemd/system/adminpanel.service").read(), "the service is not described as Debian-only (7.2.1)")
 for f in ("post.sh", "preun.sh", "postun.sh", "build-rpm.sh"):
     check(subprocess.run(["sh" if f != "build-rpm.sh" else "bash", "-n", "packaging/rpm/" + f]).returncode == 0, f"{f} parses")
 

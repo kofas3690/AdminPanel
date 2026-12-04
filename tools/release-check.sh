@@ -52,6 +52,16 @@ a="$(git log -1 --format='%an <%ae>')"; ae="$(git log -1 --format='%ae')"
 if [ "$ae" = "kofas3690@gmail.com" ]; then ok "last commit is authored by $a"; else bad "last commit author is $a (expected the email kofas3690@gmail.com)"; fi
 if git log -1 --format=%B | grep -Eiq '^(co-authored-by|claude-session)'; then bad "last commit message has a co-author or session trailer"; else ok "no co-author or session trailer on the last commit"; fi
 
+# 7.2.1: GitHub builds and publishes the release; the package carries the APT key with its signing subkey
+if [ -f .github/workflows/release.yml ]; then
+    if grep -nE '^[[:space:]]*-?[[:space:]]*uses:' .github/workflows/*.yml >/dev/null 2>&1; then
+        bad "a workflow uses a third-party action ($(grep -lE '^[[:space:]]*-?[[:space:]]*uses:' .github/workflows/*.yml | tr '\n' ' ')): the release workflow runs only git, gh and this repository's scripts, so nothing else sees the signing key"
+    else ok "the release workflow runs no third-party actions"; fi
+    kr="$(bash tools/check-apt-keyring.sh 2>&1)"
+    if [ $? -eq 0 ]; then ok "the APT key the package carries is public, with a signing subkey ($(echo "$kr" | awk '/signing subkey/{print $NF}' | tail -1 | cut -c25-))"
+    else bad "$(echo "$kr" | sed -n 's/^ERROR //p' | head -1)"; fi
+fi
+
 section "Version and notes"
 if echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then ok "packaging/VERSION is $V"; else bad "packaging/VERSION is '$V', not x.y.z"; fi
 head -1 RELEASE_NOTES.md >/dev/null 2>&1 || bad "RELEASE_NOTES.md is missing"

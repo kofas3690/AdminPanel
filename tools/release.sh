@@ -5,6 +5,9 @@
 #   tools/release.sh            check, ask once, then tag, push, GitHub release, APT repository
 #   tools/release.sh --yes      do not ask (for when you have already looked at the release check)
 #   tools/release.sh --no-apt   leave out the APT repository step
+#   tools/release.sh --local    7.2.1: make the GitHub release and publish the APT repository from this machine, as before,
+#                               signed with the main key (when .github/workflows/release.yml is there, GitHub does both
+#                               by default: this script then stops after the push, and GitHub asks you to approve the publish)
 #
 # The steps, in order; it stops at the first one that fails and says what to do:
 #   1. the release check (tools/release-check.sh, which also builds dist/adminpanel_X_all.deb)
@@ -16,11 +19,12 @@
 # It refuses a tag that points at another commit, and never moves, deletes or replaces a tag or a release.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "Run this inside the AdminPanel repo." >&2; exit 1; }
-YES=0; APT=1
+YES=0; APT=1; LOCAL=0
 for a in "$@"; do
     case "$a" in
         --yes) YES=1 ;;
         --no-apt) APT=0 ;;
+        --local) LOCAL=1 ;;
         -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $a (see tools/release.sh --help)" >&2; exit 2 ;;
     esac
@@ -52,6 +56,9 @@ remote_tag="$(printf '%s\n' "$refs" | awk -v t="refs/tags/$T^{}" '$2==t{print $1
 if [ -n "$remote_tag" ] && [ "$remote_tag" != "$HEAD" ]; then
     stop "GitHub already has the tag $T on another commit." "A released version is never moved. Release a new version instead."
 fi
+# 7.2.1: with the release workflow, GitHub builds, releases and (after your approval) publishes; this machine tags and pushes
+CI=0
+[ -f .github/workflows/release.yml ] && [ "$LOCAL" = 0 ] && CI=1 && APT=0
 if [ "$APT" = 1 ] && [ ! -d "${APT_REPO:-$HOME/apt}/.git" ]; then
     echo "NOTE: no APT repository at ${APT_REPO:-$HOME/apt}, so that step is left out (or use --no-apt to say so)."
     APT=0
@@ -74,8 +81,13 @@ bash tools/release-check.sh || stop "the release check found problems (the FAIL 
 [ -z "$(git status --porcelain --untracked-files=no)" ] || stop "the release check left changes in tracked files:" "$(git status --short --untracked-files=no)"
 
 if [ "$YES" = 0 ]; then
-    printf '\nRelease %s now? This tags %s, pushes main and the tag to GitHub, makes the GitHub release%s.\n' \
-        "$V" "$(git rev-parse --short HEAD)" "$([ "$APT" = 1 ] && echo ' and publishes to the APT repository')"
+    if [ "$CI" = 1 ]; then
+        printf '\nRelease %s now? This tags %s and pushes main and the tag to GitHub, which then builds and releases it, and asks you to approve publishing the APT repository.\n' \
+            "$V" "$(git rev-parse --short HEAD)"
+    else
+        printf '\nRelease %s now? This tags %s, pushes main and the tag to GitHub, makes the GitHub release%s.\n' \
+            "$V" "$(git rev-parse --short HEAD)" "$([ "$APT" = 1 ] && echo ' and publishes to the APT repository')"
+    fi
     # 6.63.1: keys pressed while the check ran (an arrow key, Enter) wait in the terminal and would come before the
     # answer; throw them away first, and ignore what is left of such keys in the answer
     python3 -c 'import termios; termios.tcflush(open("/dev/tty"), termios.TCIFLUSH)' 2>/dev/null || true
@@ -93,7 +105,18 @@ else
     git tag -a "$T" -m "AdminPanel $T"
     echo "Tagged $T."
 fi
-git push origin main "$T" || stop "the push failed. The tag $T is made here." "Look at the message above, then run tools/release.sh again."
+git push origin main "$T" || stop "the push failed. The tag $T is made here." "Look at the message above, then run tools/release.sh again. If GitHub refused it because of the workflow file (.github/workflows), allow that once with: gh auth refresh -s workflow"
+
+# 7.2.1: GitHub takes it from here
+if [ "$CI" = 1 ]; then
+    step "3/4 and 4/4: on GitHub"
+    echo "GitHub now runs the release check, builds the .deb and the .rpm and makes the release $T."
+    echo "Then it asks you to approve publishing the APT repository: open the run on GitHub (or the GitHub app) and approve it."
+    echo "Follow it here:  gh run watch \$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+    echo "Releases page:   https://github.com/kofas3690/AdminPanel/releases/tag/$T"
+    echo "To do it all from this machine instead (signed with the main key): tools/release.sh --local"
+    exit 0
+fi
 
 # ---- 3. GitHub release
 step "3/4 GitHub release"

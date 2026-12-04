@@ -95,6 +95,23 @@ configure)
         install -m 0644 -o root -g root "$SHARE/presets.default.json" /etc/adminpanel/presets.json
     fi
 
+    # 4c. the APT repository's key (7.2.1): where this server uses the AdminPanel APT repository, its key gets the signing
+    #     subkey that GitHub's release workflow signs with. Replaced only by a key with the same main fingerprint, so a
+    #     package can add a subkey to the key you trusted but never swap it for another key.
+    KR=/usr/share/keyrings/adminpanel.gpg
+    if [ -f "$KR" ] && [ -s "$SHARE/apt-keyring.gpg" ] && ! cmp -s "$KR" "$SHARE/apt-keyring.gpg" && command -v gpg >/dev/null 2>&1; then
+        GH=$(mktemp -d)
+        fpr_of() { GNUPGHOME="$GH" gpg --batch --with-colons --show-keys "$1" 2>/dev/null | awk -F: '$1=="pub"{p=1} p&&$1=="fpr"{print $10; exit}'; }
+        old=$(fpr_of "$KR"); new=$(fpr_of "$SHARE/apt-keyring.gpg")
+        if [ -n "$old" ] && [ "$old" = "$new" ]; then
+            install -m 0644 -o root -g root "$SHARE/apt-keyring.gpg" "$KR"
+            echo "adminpanel: the APT repository's key now has its signing subkey (same key $old)"
+        elif [ -n "$old" ]; then
+            echo "adminpanel: note: $KR is another key than the one in this package; it was left as it is" >&2
+        fi
+        rm -rf "$GH"
+    fi
+
     # 5. services
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true

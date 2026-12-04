@@ -1,5 +1,5 @@
 [Unit]
-Description=Admin panel for Ubuntu and Debian servers
+Description=Admin panel for Linux servers
 After=network.target
 
 [Service]

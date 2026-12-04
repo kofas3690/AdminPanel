@@ -20,7 +20,8 @@ if [ -d /run/systemd/system ]; then
     fi
 fi
 echo "adminpanel: removed. Kept on purpose: the panel's data and Python environment in /opt/adminpanel, its certificate" >&2
-echo "  (/etc/ssl/certs/adminpanel.crt, /etc/ssl/private/adminpanel.key), /var/lib/adminpanel and the adminpanel account." >&2
+echo "  (/etc/ssl/certs/adminpanel.crt, /etc/ssl/private/adminpanel.key), the command presets in /etc/adminpanel," >&2
+echo "  /var/lib/adminpanel and the adminpanel account." >&2
 echo "  To remove those too: sudo chattr -a /opt/adminpanel/data/audit.log; sudo rm -rf /opt/adminpanel /var/lib/adminpanel" >&2
-echo "  /etc/ssl/certs/adminpanel.crt /etc/ssl/private/adminpanel.key; sudo userdel adminpanel" >&2
+echo "  /etc/adminpanel /etc/ssl/certs/adminpanel.crt /etc/ssl/private/adminpanel.key; sudo userdel adminpanel" >&2
 exit 0

@@ -1,0 +1,96 @@
+# Release (7.2.1): pushing a tag vX.Y.Z that is on main builds and releases AdminPanel here on GitHub, so a release can
+# be made from any machine. Then it waits for Kofi's approval (the "apt-publish" environment) before it signs the APT
+# repository with the signing SUBKEY and publishes it. The main key never comes to GitHub.
+#
+# Safety: no third-party actions run here, only git, gh and this repository's own scripts (tools/ci-build.sh,
+# tools/ci-publish.sh, tools/apt-publish.sh), so nothing else ever sees a secret. The secrets live only in the
+# apt-publish environment, which the build job cannot read. One release runs at a time. Setup: docs/RELEASING.md.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, check and release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write          # to make the GitHub release
+    steps:
+      - name: Get the tagged code (a tag on main only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --quiet --no-tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src
+          cd src
+          git fetch --quiet origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          git checkout --quiet "refs/tags/${GITHUB_REF_NAME}"
+          [ "$(git rev-parse HEAD)" = "${GITHUB_SHA}" ] || { echo "::error::the tag moved while this ran"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::${GITHUB_REF_NAME} is not on main: only tags on main are released"; exit 1; }
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"     # the token is not kept for the tests
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q rpm apt-utils gnupg python3-venv
+      - name: Release check, .deb and .rpm
+        working-directory: src
+        run: bash tools/ci-build.sh
+      - name: GitHub release
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "The release $GITHUB_REF_NAME exists already; its files are left as they are."
+          else
+            gh release create "$GITHUB_REF_NAME" "dist/adminpanel_${V}_all.deb" "dist/adminpanel-${V}-1.noarch.rpm" \
+              --title "AdminPanel $GITHUB_REF_NAME" --notes-file "docs/release-v${V}.md" --verify-tag --latest
+          fi
+
+  publish:
+    name: Sign and publish the APT repository
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: apt-publish    # waits for Kofi's approval; only this job can read the signing secrets
+    permissions:
+      contents: read
+    steps:
+      - name: Get the tagged code and the released .deb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --quiet --no-tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src
+          cd src
+          git fetch --quiet origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          git checkout --quiet "refs/tags/${GITHUB_REF_NAME}"
+          [ "$(git rev-parse HEAD)" = "${GITHUB_SHA}" ] || { echo "::error::the tag moved while this ran"; exit 1; }
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"     # the token is not kept next to the secrets
+          V="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p "adminpanel_${V}_all.deb" -D dist
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q apt-utils gnupg
+      - name: Sign with the subkey and publish
+        working-directory: src
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          APT_DEPLOY_KEY: ${{ secrets.APT_DEPLOY_KEY }}
+          APT_SIGNER: ${{ vars.APT_SIGNER }}
+          APT_REPO_URL: ${{ vars.APT_REPO_URL }}
+        run: |
+          git config user.name "Kofi"
+          git config user.email "kofas3690@gmail.com"
+          bash tools/ci-publish.sh
