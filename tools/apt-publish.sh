@@ -18,6 +18,10 @@
 #                     github.com/OWNER/REPO -> https://OWNER.github.io/REPO]
 #   --wait SECONDS    how long --push waits for GitHub Pages                                         [APT_WAIT, default 300]
 #
+# 7.8.0: give the .rpm too (dist/adminpanel-X.Y.Z-1.noarch.rpm) and it also publishes a dnf repository in the same
+# place, under rpm/: the .rpm signed with the same key (rpmsign), its index (createrepo_c) with a signed repomd.xml,
+# and rpm/adminpanel.repo for servers to download. Needs: sudo apt install rpm createrepo-c
+#
 # 7.2.1: it signs with exactly one key, the main key unless APT_SIGNER names a subkey's fingerprint (GitHub's release
 # workflow signs with the signing subkey only; the main key never leaves your machine). APT_PASSPHRASE_FILE: read the
 # passphrase from that file instead of asking (the workflow's secret); without it gpg asks as before.
@@ -41,6 +45,7 @@ KEY="${APT_KEY:-$(git -C "$(dirname "$0")" config user.email 2>/dev/null || true
 DAYS="${APT_VALID_DAYS:-0}"
 MODE=publish
 DEBS=()
+RPMS=()
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 
 die() { echo "REFUSED: $*" >&2; exit 1; }
@@ -57,6 +62,10 @@ finish() {      # on every exit: remove temporary files; after a failure part-wa
         for f in key.asc fingerprint.txt README.md .nojekyll; do
             rm -f "$REPO/$f"; [ -e "$SAVED/$f" ] && cp -a "$SAVED/$f" "$REPO/$f"
         done
+        rm -rf "$REPO/rpm/repodata" "$REPO/rpm/adminpanel.repo"          # 7.8.0: the dnf repository's index too
+        [ -d "$SAVED/repodata" ] && cp -a "$SAVED/repodata" "$REPO/rpm/repodata"
+        [ -e "$SAVED/adminpanel.repo" ] && cp -a "$SAVED/adminpanel.repo" "$REPO/rpm/adminpanel.repo"
+        rmdir "$REPO/rpm" 2>/dev/null || true
         echo "Undone: $REPO is as it was before this run. Nothing was published." >&2
         [ "$rc" = 0 ] && rc=1
     fi
@@ -82,6 +91,7 @@ while [ $# -gt 0 ]; do
         --wait) WAIT="${2:?--wait needs seconds}"; shift 2 ;;
         -h|--help) usage 0 ;;
         -*) echo "Unknown option $1" >&2; usage 2 ;;
+        *.rpm) RPMS+=("$1"); shift ;;
         *) DEBS+=("$1"); shift ;;
     esac
 done
@@ -89,8 +99,13 @@ done
 [[ "$DAYS" =~ ^[0-9]{1,4}$ ]] || die "--valid-days must be a whole number of days (0 = never expires)"
 [[ "$WAIT" =~ ^[0-9]{1,5}$ ]] || die "--wait must be a whole number of seconds"
 [ "$PUSH" = 1 ] && [ "$MODE" = check ] && die "--push publishes; it cannot go with --check"
-[ "$MODE" = publish ] && [ ${#DEBS[@]} -eq 0 ] && usage 2
-[ "$MODE" != publish ] && [ ${#DEBS[@]} -gt 0 ] && die "give packages only when publishing, not with --$MODE"
+[ "$MODE" = publish ] && [ ${#DEBS[@]} -eq 0 ] && [ ${#RPMS[@]} -eq 0 ] && usage 2
+[ "$MODE" != publish ] && [ $(( ${#DEBS[@]} + ${#RPMS[@]} )) -gt 0 ] && die "give packages only when publishing, not with --$MODE"
+if [ ${#RPMS[@]} -gt 0 ]; then
+    for t in rpm rpmsign createrepo_c; do
+        command -v "$t" >/dev/null || die "$t is missing (needed for the .rpm). Run: sudo apt install rpm createrepo-c"
+    done
+fi
 for t in apt-ftparchive gpg dpkg-deb sha256sum gzip; do
     command -v "$t" >/dev/null || die "$t is missing. Run: sudo apt install apt-utils gnupg dpkg"
 done
@@ -170,6 +185,29 @@ if [ "$PUSH" = 1 ]; then
     URL="${URL%/}"
 fi
 
+# ---- 7.8.0: check the .rpm files (nothing is copied yet). A signed copy differs from the built file, so "the same
+# release" means the same payload (PAYLOADDIGEST), which signing leaves alone.
+RPMDIR="rpm"
+NEWRPM=()
+for r in ${RPMS[@]+"${RPMS[@]}"}; do
+    [ -f "$r" ] || die "$r does not exist"
+    r="$(cd "$(dirname "$r")" && pwd)/$(basename "$r")"
+    q="$(rpm -qp --nosignature --qf '%{NAME} %{VERSION} %{RELEASE} %{ARCH}' "$r" 2>/dev/null)" || die "$r is not an rpm package"
+    read -r rn rv rr ra <<<"$q"
+    [ "$rn" = adminpanel ] || die "$r is the package \"$rn\". Only AdminPanel is published here."
+    [ "$ra" = noarch ] || die "$r is for \"$ra\"; AdminPanel is a noarch package"
+    [[ "$rv" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$r has the version \"$rv\"; expected one like 7.8.0"
+    [[ "$rr" =~ ^[0-9]+$ ]] || die "$r has the release \"$rr\"; expected a number"
+    name="adminpanel-${rv}-${rr}.noarch.rpm"
+    if [ -f "$REPO/$RPMDIR/$name" ]; then
+        a="$(rpm -qp --nosignature --qf '%{PAYLOADDIGEST}' "$REPO/$RPMDIR/$name" 2>/dev/null)"
+        b="$(rpm -qp --nosignature --qf '%{PAYLOADDIGEST}' "$r" 2>/dev/null)"
+        if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "Already published: $name (same contents)"; continue; fi
+        die "$name is already published with different contents. Never replace a published version: release a new version instead."
+    fi
+    NEWRPM+=("$r|$name")
+done
+
 # ---- check the packages (nothing is copied yet)
 POOL="pool/main/a/adminpanel"
 ADDED=()
@@ -194,13 +232,13 @@ for deb in "${DEBS[@]}"; do
 done
 
 cd "$REPO"
-if [ "$MODE" = publish ] && [ ${#ADDED[@]} -eq 0 ] && [ -f dists/stable/InRelease ]; then
+if [ "$MODE" = publish ] && [ ${#ADDED[@]} -eq 0 ] && [ ${#NEWRPM[@]} -eq 0 ] && [ -f dists/stable/InRelease ]; then
     # every package given is already there, unchanged: leave the signed index as it is (6.50.1), so running the same
     # publish again changes nothing and pushes nothing. To sign the index again on purpose, use --resign.
     echo "Nothing new to publish: every package given is already in the repository. (--resign signs the index again.)"
     exit 0
 fi
-[ ${#NEW[@]} -gt 0 ] || { [ -d "$POOL" ] && ls "$POOL"/*.deb >/dev/null 2>&1; } || die "nothing is published yet. Give a package: tools/apt-publish.sh dist/adminpanel_X.Y.Z_all.deb"
+[ ${#NEW[@]} -gt 0 ] || [ ${#NEWRPM[@]} -gt 0 ] || { [ -d "$POOL" ] && ls "$POOL"/*.deb >/dev/null 2>&1; } || die "nothing is published yet. Give a package: tools/apt-publish.sh dist/adminpanel_X.Y.Z_all.deb"
 
 # ---- unlock the key first (6.57.1): if gpg cannot sign now, stop before anything is changed
 export GPG_TTY="$(tty 2>/dev/null || true)"
@@ -218,6 +256,8 @@ rm -f "$probe" "$probe.asc"
 SAVED="$(mktemp -d)"; STARTED=1; DONE=0; COPIED=()
 [ -d dists ] && cp -a dists "$SAVED/"
 for f in key.asc fingerprint.txt README.md .nojekyll; do [ -e "$f" ] && cp -a "$f" "$SAVED/"; done
+[ -d "$RPMDIR/repodata" ] && cp -a "$RPMDIR/repodata" "$SAVED/"
+[ -e "$RPMDIR/adminpanel.repo" ] && cp -a "$RPMDIR/adminpanel.repo" "$SAVED/"
 for item in ${NEW[@]+"${NEW[@]}"}; do
     src="${item%%|*}"; name="${item#*|}"
     install -Dm644 "$src" "$POOL/$name"
@@ -257,12 +297,55 @@ Signed packages of [AdminPanel](https://github.com/kofas3690/AdminPanel). Signin
 
 How to add it (and limit it to AdminPanel): see "Install with apt" in
 [docs/INSTALL.md](https://github.com/kofas3690/AdminPanel/blob/main/docs/INSTALL.md).
+
+Fedora, AlmaLinux and Rocky Linux (since 7.8.0): the dnf repository is in rpm/, with rpm/adminpanel.repo to download
+into /etc/yum.repos.d. See "Install with dnf" in the same guide.
 EOF
+# ---- 7.8.0: the dnf repository, under rpm/, signed with the same key
+if [ ${#NEWRPM[@]} -gt 0 ] || [ -d "$RPMDIR/repodata" ]; then
+    GPGEXTRA="--batch --no-tty"
+    [ -n "${APT_PASSPHRASE_FILE:-}" ] && GPGEXTRA="$GPGEXTRA --pinentry-mode loopback --passphrase-file $APT_PASSPHRASE_FILE"
+    RPMSIGN=(--define "_gpg_name $SIGNER!" --define "_gpg_sign_cmd_extra_args $GPGEXTRA")
+    [ -n "${GNUPGHOME:-}" ] && RPMSIGN+=(--define "_gpg_path $GNUPGHOME")
+    for item in ${NEWRPM[@]+"${NEWRPM[@]}"}; do
+        src="${item%%|*}"; name="${item#*|}"
+        install -Dm644 "$src" "$RPMDIR/$name"
+        COPIED+=("$RPMDIR/$name")
+        rpmsign --addsign "${RPMSIGN[@]}" "$RPMDIR/$name" >/dev/null || die "signing $name failed"
+        rpm -qp --qf '%{RSAHEADER:pgpsig}' "$RPMDIR/$name" 2>/dev/null | grep -qi "${SIGNER: -16}" \
+            || die "$name was not signed with $SIGNER"
+        echo "Added $name (signed)"
+    done
+    createrepo_c --quiet --update --no-database "$RPMDIR" >/dev/null || die "createrepo_c could not index $RPMDIR"
+    rm -f "$RPMDIR/repodata/repomd.xml.asc"
+    gpg --yes "${SIGN[@]}" --armor --detach-sign -o "$RPMDIR/repodata/repomd.xml.asc" "$RPMDIR/repodata/repomd.xml" || die "signing the dnf index failed"
+    gpg --batch --verify "$RPMDIR/repodata/repomd.xml.asc" "$RPMDIR/repodata/repomd.xml" >/dev/null 2>&1 || die "the dnf index's signature does not verify"
+    PAGES="$URL"
+    if [ -z "$PAGES" ] && R="$(git -C "$REPO" remote get-url origin 2>/dev/null)" && [[ "$R" =~ github\.com[:/]([^/]+)/([^/]+)$ ]]; then
+        PAGES="https://$(echo "${BASH_REMATCH[1]}" | tr 'A-Z' 'a-z').github.io/${BASH_REMATCH[2]%.git}"
+    fi
+    PAGES="${PAGES:-https://kofas3690.github.io/apt}"; PAGES="${PAGES%/}"
+    {
+        echo "# AdminPanel for Fedora, AlmaLinux and Rocky Linux. Install it with:"
+        echo "#   sudo curl -fsSL -o /etc/yum.repos.d/adminpanel.repo $PAGES/rpm/adminpanel.repo"
+        echo "# dnf shows the key's fingerprint the first time: it must be $FPR"
+        echo "[adminpanel]"
+        echo "name=AdminPanel"
+        echo "baseurl=$PAGES/rpm"
+        echo "enabled=1"
+        echo "gpgcheck=1"
+        echo "repo_gpgcheck=1"
+        echo "gpgkey=$PAGES/key.asc"
+        echo "includepkgs=adminpanel"
+    } > "$RPMDIR/adminpanel.repo"
+    chmod 644 "$RPMDIR/adminpanel.repo"
+fi
+
 l="$(leak "$REPO")"; [ -z "$l" ] || die "a private key ended up in the repository: $l"
 DONE=1          # complete and signed: from here on nothing is undone (a failed push keeps its commit)
 
 echo
-echo "Published: $(cd "$POOL" && ls -1 *.deb | sort -V | tr '\n' ' ')"
+echo "Published: $(cd "$POOL" && ls -1 *.deb | sort -V | tr '\n' ' ')$([ -d "$RPMDIR" ] && cd "$RPMDIR" && ls -1 *.rpm 2>/dev/null | sort -V | tr '\n' ' ')"
 if [ "$DAYS" -gt 0 ]; then echo "The index expires on $(date -d "+$DAYS days" +%F). Run tools/apt-publish.sh --resign --valid-days $DAYS (and push) before then."
 else echo "The index does not expire."; fi
 echo "Signing key fingerprint: $FPR$([ "$SIGNER" != "$FPR" ] && echo " (signed with its subkey $SIGNER)")"
@@ -278,7 +361,9 @@ if git diff --cached --quiet; then
     echo "Nothing changed in $REPO, so nothing to push."
     exit 0
 fi
-if [ ${#ADDED[@]} -gt 0 ]; then MSG="AdminPanel ${ADDED[*]}"; else MSG="Sign the index again"; fi
+if [ ${#ADDED[@]} -gt 0 ]; then MSG="AdminPanel ${ADDED[*]}"
+elif [ ${#NEWRPM[@]} -gt 0 ]; then MSG="AdminPanel: the .rpm for dnf"
+else MSG="Sign the index again"; fi
 git -c user.name="$GNAME" -c user.email="$GMAIL" commit -q --author="$GNAME <$GMAIL>" -m "$MSG"
 git push -q origin HEAD || die "the push failed. The commit is made in $REPO; push it by hand: cd $REPO && git push"
 echo "Pushed: $MSG"

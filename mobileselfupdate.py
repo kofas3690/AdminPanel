@@ -176,7 +176,9 @@ def run_info(request, user):
         approval = True
     # with the policy on, updates_run itself is off for phones; whoever may ask for an approval is told to
     import updates
-    if updates.tool() == "dnf":          # 7.3.1: no dnf repository for AdminPanel yet, so Upgrade all cannot bring it
-        return {"host": host(), "can_update": False, "needs_approval": False, "run": view()}
+    if updates.tool() == "dnf":          # 7.3.1: Upgrade all brings AdminPanel only from its dnf repository (7.8.0)
+        import updatecheck
+        if not updatecheck.dnf_repo_set_up():
+            return {"host": host(), "can_update": False, "needs_approval": False, "run": view()}
     return {"host": host(), "can_update": bool(caps.get("updates_run")) and not approval,
             "needs_approval": approval and bool(caps.get("approval_request")), "run": view()}

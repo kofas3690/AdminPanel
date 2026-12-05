@@ -565,5 +565,5 @@ The panel runs on Fedora, AlmaLinux and Rocky Linux too (since 7.2.0), where pac
 - Name the tool the server uses in the app's words (`dnf is free`, `sudo dnf install ...`).
 - Package names on Fedora may have capital letters and `_` (`perl-Foo_Bar`); the panel checks them.
 - Software updates: `suite` is the repository (`updates`, `fedora`); `security` is true when a security advisory covers the update. Upgrading runs `dnf -y upgrade` as the same job.
-- The panel's own update (`/panel-update`): there is no dnf repository for AdminPanel yet, so `how` names the release's `.rpm` and `sudo dnf upgrade`.
+- The panel's own update (`/panel-update`): without the AdminPanel dnf repository, `how` names the release's `.rpm` and `sudo dnf upgrade`, and `can_update` is false. Since 7.8.0, with the repository set up (`/etc/yum.repos.d`, `[adminpanel]`), dnf's newest version is known, `how` is `sudo dnf upgrade --refresh adminpanel`, and `can_update` follows the phone's rights as on Debian.
 

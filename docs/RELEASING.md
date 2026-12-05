@@ -18,6 +18,8 @@ tools/release.sh                                       # checks here, then tags 
 
 GitHub then signs and publishes the APT repository, and servers get the release with `sudo apt update && sudo apt upgrade` (or by themselves, from the Servers page's schedule).
 
+Since 7.8.0 the same step publishes the .rpm to the dnf repository beside it (`rpm/` in the APT repository), signed with the same subkey, so Fedora, AlmaLinux and Rocky Linux servers get it with `sudo dnf upgrade`. Releasing here with `--local` does that too when `rpm` and `createrepo-c` are installed (`sudo apt install rpm createrepo-c`); without them it says the dnf repository was left out.
+
 `tools/sync.sh` shows where the copy stands:
 - whether it is behind or ahead of GitHub;
 - changes that are not committed;

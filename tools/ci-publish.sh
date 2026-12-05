@@ -13,6 +13,11 @@ die() { echo "::error::$*" >&2; echo "STOPPED: $*" >&2; exit 1; }
 V="$(tr -d '[:space:]' < packaging/VERSION)"
 DEB="dist/adminpanel_${V}_all.deb"
 [ -s "$DEB" ] || die "$DEB is not here (download it from the release first)"
+RPM="dist/adminpanel-${V}-1.noarch.rpm"        # 7.8.0: published to the dnf repository beside the APT one
+if [ ! -s "$RPM" ]; then
+    echo "::warning::$RPM is not in this release, so only the APT repository is published (the dnf repository is left as it is)"
+    RPM=""
+fi
 : "${APT_SIGNING_KEY:?the APT_SIGNING_KEY secret is not set in the apt-publish environment}"
 : "${APT_DEPLOY_KEY:?the APT_DEPLOY_KEY secret is not set in the apt-publish environment}"
 : "${APT_SIGNER:?the APT_SIGNER variable (the fingerprint of the signing subkey) is not set in the apt-publish environment}"
@@ -42,4 +47,4 @@ esac
 git clone --quiet "$URL" "$W/apt" || die "could not clone the APT repository ($URL): is the deploy key added there, with write access?"
 git config user.name >/dev/null || git config user.name "Kofi"
 git config user.email >/dev/null || git config user.email "kofas3690@gmail.com"
-APT_KEY="$FPR" APT_SIGNER="$APT_SIGNER" APT_PASSPHRASE_FILE="$W/pass" APT_REPO="$W/apt" bash tools/apt-publish.sh --push "$DEB"
+APT_KEY="$FPR" APT_SIGNER="$APT_SIGNER" APT_PASSPHRASE_FILE="$W/pass" APT_REPO="$W/apt" bash tools/apt-publish.sh --push "$DEB" ${RPM:+"$RPM"}

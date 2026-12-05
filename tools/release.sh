@@ -132,7 +132,10 @@ fi
 # ---- 4. APT repository
 if [ "$APT" = 1 ]; then
     step "4/4 APT repository (gpg asks for the key's passphrase now: type it and press Enter)"
-    bash tools/apt-publish.sh --push "$DEB" \
+    RPM="dist/adminpanel-${V}-1.noarch.rpm"           # 7.8.0: and the dnf repository, when the .rpm was built
+    [ -f "$RPM" ] && command -v createrepo_c >/dev/null || RPM=""
+    [ -f "dist/adminpanel-${V}-1.noarch.rpm" ] && [ -z "$RPM" ] && echo "NOTE: the dnf repository is left out: sudo apt install rpm createrepo-c, then run this again."
+    bash tools/apt-publish.sh --push "$DEB" ${RPM:+"$RPM"} \
         || stop "publishing to the APT repository failed. The GitHub release is done; the APT repository was put back as it was." \
                 "Run tools/release.sh again (it passes over what is done), or only: tools/apt-publish.sh --push $DEB"
 else

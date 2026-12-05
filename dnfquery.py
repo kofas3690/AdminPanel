@@ -10,6 +10,7 @@ writes the restart flag after a job. Standard library only, so `python3 -I /opt/
   search TERM...            JSON: packages whose name or summary matches
   plan install|remove NAME  JSON: what that change would install and remove (dnf's own dry run)
   check install|remove NAME exit 0 if the change may start; else exit 4 and the reason (used by adminpanel-apt)
+  self                      JSON: the newest AdminPanel the adminpanel repository offers (7.8.0), from dnf's cache
   mark-reboot               after a job: dnf needs-restarting -r; writes /run/reboot-required(.pkgs) as Ubuntu does,
                             so every page that knows Ubuntu's flag sees it, or removes them when no restart is needed
 
@@ -245,6 +246,14 @@ def check(action, name):
     return None
 
 
+def own_candidate():
+    """7.8.0: {"candidate": "X.Y.Z" or ""} from the AdminPanel repository, in dnf's cache (-C: no download)."""
+    r = _run([DNF, "-q", "-C", "repoquery", "--repo", "adminpanel", "--qf", "%{version}\n", "adminpanel"], 60)
+    vs = [v.strip() for v in r.stdout.splitlines() if re.fullmatch(r"\d+\.\d+\.\d+", v.strip())]
+    vs.sort(key=lambda v: tuple(int(x) for x in v.split(".")))
+    return {"candidate": vs[-1] if vs else ""}
+
+
 def mark_reboot():
     r = _run([DNF, "-q", "needs-restarting", "-r"], 120)
     if r.returncode == 1:
@@ -281,6 +290,8 @@ def main(argv):
         if why:
             print(why, file=sys.stderr)
             return 4
+    elif cmd == "self" and not rest:
+        print(json.dumps(own_candidate()))
     elif cmd == "mark-reboot" and not rest:
         print(mark_reboot())
     else:

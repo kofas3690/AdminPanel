@@ -102,7 +102,19 @@ Setup puts the panel's web site in `/etc/nginx/conf.d`. With SELinux on (keep it
 
 Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, and Free space since 7.3.1, with dnf. Firewall, Blocked addresses and Listening ports work since 7.4.0, with firewalld. Automatic updates and the Security check work since 7.5.0. VPN and Proxy work since 7.6.0; Ethernet, VLANs, bridges and bonds are shown there but changed with NetworkManager (nmcli, or Cockpit). Websites works since 7.7.0 (sites in `/etc/nginx/conf.d`; with SELinux on, it says when a site's folder is not labelled for the web server, and how to label it). Every page now works on these systems.
 
-Updates come as a new .rpm for now (`sudo dnf upgrade ./adminpanel-X.Y.Z-1.noarch.rpm`); a dnf repository comes in 7.8.0. `sudo dnf remove adminpanel` keeps the panel's data, certificate and account, and says how to remove them too.
+### Install with dnf (7.8.0)
+
+AdminPanel has a signed dnf repository, beside the APT one. Add it once, then install and update with dnf:
+
+```bash
+sudo curl -fsSL -o /etc/yum.repos.d/adminpanel.repo https://kofas3690.github.io/apt/rpm/adminpanel.repo
+sudo dnf install adminpanel
+sudo adminpanel-setup
+```
+
+The first time, dnf shows the key's fingerprint and asks to import it. It must be the one in the README; answer no if it is not. The repository offers only AdminPanel (`includepkgs=adminpanel`), and both the packages and the index are signed.
+
+From then on `sudo dnf upgrade` (or Upgrade all on the Software updates page, or a phone's "Update this server") brings new versions. Without the repository, a release's .rpm still works: `sudo dnf upgrade ./adminpanel-X.Y.Z-1.noarch.rpm`. `sudo dnf remove adminpanel` keeps the panel's data, certificate and account, and says how to remove them too.
 
 
 ## 3. First-run setup

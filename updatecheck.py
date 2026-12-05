@@ -20,9 +20,11 @@ releases (one more fixed address, .../releases?per_page=10; no drafts or pre-rel
 Software updates page can show what is new since this server's version before anyone updates. This server's own
 version's notes come from the RELEASE_NOTES.md the package installs. All of it is shown as plain text, never as HTML.
 
-7.3.1, Fedora and the RHEL family: there is no dnf repository for AdminPanel yet (it comes in 7.8.0), so only GitHub is
-asked, and the way to update is the release's .rpm with `sudo dnf upgrade`."""
+7.3.1, Fedora and the RHEL family: rpm says what is installed, and the way to update is the release's .rpm with
+`sudo dnf upgrade`. 7.8.0: when the AdminPanel dnf repository is set up (/etc/yum.repos.d, section [adminpanel]), dnf
+is asked for its newest version (through the update helper, from dnf's cache), and the way is `sudo dnf upgrade`."""
 import json, os, re, ssl, subprocess, threading, time, urllib.error, urllib.request
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 import store
@@ -65,6 +67,23 @@ def _fedora():
         return False
 
 
+YUM_REPOS = Path("/etc/yum.repos.d")
+
+
+def dnf_repo_set_up():
+    """7.8.0: is the AdminPanel dnf repository set up here (a [adminpanel] section in /etc/yum.repos.d)?"""
+    try:
+        for f in YUM_REPOS.glob("*.repo"):
+            try:
+                if "[adminpanel]" in f.read_text(errors="replace"):
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
 def apt_info():
     """What apt knows: installed, candidate, and whether any network repository offers adminpanel."""
     if _fedora():                          # 7.3.1: no dnf repository yet; rpm says what is installed
@@ -74,7 +93,17 @@ def apt_info():
         except (OSError, subprocess.SubprocessError):
             return {"ok": False}
         v = r.stdout.strip() if r.returncode == 0 else ""
-        return {"ok": True, "installed": v if vkey(v) else "", "candidate": "", "repository": False, "origins": []}
+        repo = dnf_repo_set_up()
+        cand = ""
+        if repo:                           # 7.8.0
+            try:
+                import updates
+                c = str(updates.query("self").get("candidate") or "")
+                cand = c if vkey(c) else ""
+            except Exception:
+                cand = ""
+        return {"ok": True, "installed": v if vkey(v) else "", "candidate": cand, "repository": repo,
+                "origins": ["adminpanel"] if repo else []}
     try:
         r = subprocess.run(["apt-cache", "policy", "adminpanel"], capture_output=True, text=True, timeout=20,
                            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
@@ -238,6 +267,9 @@ def summary(res=None):
         url = f"{PAGE}/tag/v{best}"
     if not best:
         how, short = "", ""
+    elif _fedora() and apt.get("repository"):       # 7.8.0: the dnf repository is set up
+        how = "sudo dnf upgrade --refresh adminpanel\nsudo adminpanel-selfcheck"
+        short = "Update with sudo dnf upgrade --refresh adminpanel, or Upgrade all on the Software updates page."
     elif _fedora():
         rpm = f"adminpanel-{best}-1.noarch.rpm"
         how = (f"curl -fLO https://github.com/{REPO}/releases/download/v{best}/{rpm}\n"

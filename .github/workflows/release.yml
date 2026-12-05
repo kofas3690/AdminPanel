@@ -42,7 +42,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q rpm apt-utils gnupg python3-venv
+          sudo apt-get install -y -q rpm apt-utils gnupg python3-venv createrepo-c
       - name: Release check, .deb and .rpm
         working-directory: src
         run: bash tools/ci-build.sh
@@ -80,10 +80,11 @@ jobs:
           git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"     # the token is not kept next to the secrets
           V="${GITHUB_REF_NAME#v}"
           gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p "adminpanel_${V}_all.deb" -D dist
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p "adminpanel-${V}-1.noarch.rpm" -D dist || true   # 7.8.0: the dnf repository, when the release has the .rpm
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q apt-utils gnupg
+          sudo apt-get install -y -q apt-utils gnupg rpm createrepo-c
       - name: Sign with the subkey and publish
         working-directory: src
         env:
