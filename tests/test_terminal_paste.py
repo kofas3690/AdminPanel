@@ -37,6 +37,17 @@ check("/^\\s/.test(line)" in rec and "RECENT_MAX = 20" in rec, "a line starting 
 check("tline.value = line" in rec and "sendRaw" not in rec, "tapping a recent command only fills the box; nothing runs until Send")
 check("b.textContent = line" in rec and "innerHTML" not in js, "commands are shown as text")
 check('class="always"' in html and "#tbar button:not(.always)" in js, "text size and recent commands work while disconnected")
+# 7.9.2: right-click and Ctrl+Shift+C / V copy and paste, as in a desktop terminal
+cp = js[js.index("Copy and paste with the mouse"):js.index("term.onData(")]
+check('addEventListener("contextmenu"' in cp and "if (e.shiftKey) return;" in cp and "e.preventDefault();" in cp,
+      "right-click is the terminal's; Shift+right-click keeps the browser's menu")
+check("const sel = term.getSelection();" in cp and "copyText(sel)" in cp and "pasteFromClipboard()" in cp,
+      "with a selection it copies, without one it pastes")
+check("term.attachCustomKeyEventHandler(" in cp and 'k === "c"' in cp and 'if (k === "v") return false;' in cp,
+      "Ctrl+Shift+C copies, Ctrl+Shift+V is left to the browser's own paste")
+check("!e.ctrlKey || !e.shiftKey" in cp, "plain Ctrl+C and Ctrl+V still reach the program")
+check(cp.count("term.paste(t)") == 1 and "Connect first." in cp, "pasting goes through term.paste, and nothing is sent unconnected")
+check("Right-click pastes" in html, "the page says so")
 
 print("\n".join(fails) if fails else "terminal paste ok")
 sys.exit(1 if fails else 0)

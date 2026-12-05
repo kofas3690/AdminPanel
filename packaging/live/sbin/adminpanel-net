@@ -882,10 +882,20 @@ def nm_up(names):
 def nm_apply(old, new):
     files = render_nm(new)
     gone = [n for n in virtual_names(old) - virtual_names(new)]
+    def text(f):
+        try:
+            return (NMDIR / f).read_text()
+        except OSError:
+            return None
+    # 7.9.2: a connection whose keyfile stays the same and that is already running is left alone. Activating it again
+    # dropped that interface for a moment (seen on Fedora 45 when only a VLAN was added).
+    running = {a["uuid"] for a in nm_active()}
+    same = {n for n in nm_order(new) if (f := NM_PREFIX + n + ".nmconnection") in files and text(f) == files[f]
+            and nm_uuid(n) in running}
     nm_write(files)
     for n in gone:                     # a removed bridge, bond or VLAN: its device goes too
         run(NMCLI, "device", "delete", n)
-    nm_up(nm_order(new))
+    nm_up([n for n in nm_order(new) if n not in same])
 
 
 def nm_restore():
@@ -1300,16 +1310,31 @@ def networkd_reason(names):
 
 
 def cmd_wg_key():
-    need(Path(WG).exists(), "WireGuard tools are not installed (sudo apt install wireguard-tools)")
     try:
         req = json.loads(sys.stdin.read(4096))
     except ValueError:
         raise Bad("invalid request")
     need(isinstance(req, dict), "invalid request")
     op, name, value = req.get("op"), req.get("name"), req.get("value", "")
-    need(op in ("generate", "import-private", "import-psk"), "unknown operation")
+    need(op in ("generate", "import-private", "import-psk", "forget"), "unknown operation")
     need(isinstance(name, str) and NAME_RE.fullmatch(name) is not None and name != "lo",
          "invalid interface name")
+    if op == "forget":
+        # 7.9.2: a key made for a change that then failed (Quick VPN makes a new one each try). Only a key nothing
+        # uses is deleted; before, they stayed for KEEP_DAYS and could fill the SPARE_KEYS limit.
+        need(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}", value) is not None, "invalid key id")
+        gone = []
+        with Lock():
+            refs = referenced_keys(load_state())
+            for ext in ("key", "psk"):
+                p = WG_DIR / f"{name}.{value}.{ext}"
+                if p.name not in refs and p.exists():
+                    p.unlink()
+                    gone.append(p.name)
+        print(json.dumps({"ok": True, "deleted": gone}))
+        return
+    need(Path(WG).exists(), "WireGuard tools are not installed ("
+         + ("sudo dnf install -y" if fedora() else "sudo apt install -y") + " wireguard-tools)")
     need(grp_ok(), "the systemd-network group does not exist on this system")
     with Lock():
         if op == "generate":

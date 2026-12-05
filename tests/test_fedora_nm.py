@@ -166,6 +166,28 @@ finally:
     sys.stdout = real_out
 ups = [c[-1] for c in calls if c[:5] == (sys.executable, "--wait", "30", "connection", "up")]
 check(ups == [], f"a connection whose file did not change is not taken down and up again {ups}")
+# 7.9.2, from the 7.9.1 re-test: adding only a VLAN activated the unchanged, running Ethernet connection again
+calls.clear()
+err, out = apply({"items": {"eth0": {"kind": "ethernet", "dhcp4": True},          # as kept
+                            "eth0.40": {"kind": "vlan", "link": "eth0", "id": 40, "dhcp4": True}}, "wireguard": {}})
+ups = [c[-1] for c in calls if c[:5] == (sys.executable, "--wait", "30", "connection", "up")]
+check(err is None and ups == [net["nm_uuid"]("eth0.40")], f"apply brings up only what changed, not the running eth0 {ups} {err}")
+calls.clear()
+real_out = sys.stdout; sys.stdout = io.StringIO()
+try:
+    net["do_rollback"]()
+finally:
+    sys.stdout = real_out
+calls.clear()
+err, out = apply({"items": {"eth0": {"kind": "ethernet", "dhcp4": False, "addresses": ["192.0.2.52/24"]}}, "wireguard": {}})
+ups = [c[-1] for c in calls if c[:5] == (sys.executable, "--wait", "30", "connection", "up")]
+check(err is None and ups == [net["nm_uuid"]("eth0")], f"a changed connection is still brought up {ups}")
+calls.clear()
+real_out = sys.stdout; sys.stdout = io.StringIO()
+try:
+    net["do_rollback"]()
+finally:
+    sys.stdout = real_out
 active[0] = {"name": "Wired connection 1", "uuid": "11111111-1111-1111-1111-111111111111", "device": "eth0"}
 
 # NetworkManager not running: refused as before; the VPN path unchanged

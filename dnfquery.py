@@ -161,13 +161,31 @@ def _run(args, timeout=180):
         return subprocess.CompletedProcess(args, 124, "", "dnf took too long to answer")
 
 
+# 7.9.2: what the pages say when dnf has no package lists yet, or another dnf holds its lock
+NO_LISTS = "dnf has no package lists yet. Press Check for updates on the Software updates page to fetch them."
+BUSY = "Another program is using dnf right now (see the box on the Software updates page). Try again when it has finished."
+QUICK = 25                   # seconds: a read from dnf's cache takes a few; longer means it waits for the lock
+
+
+def why_failed(r, default):
+    """dnf's reason in the pages' words: no lists yet, dnf busy, or dnf's own first error line."""
+    text = (r.stdout or "") + (r.stderr or "")
+    if "no cache for repositor" in text.lower() or "cache-only enabled but no cache" in text.lower():
+        return NO_LISTS
+    if r.returncode == 124:
+        return BUSY
+    return first_error(text) or default
+
+
 def cache_age(now=None):
     """Seconds since dnf last fetched or checked its package lists. 7.9.1: dnf 5 rewrites repomd.xml only when the
-    repository changed; each check updates the repository's attrs folder instead."""
+    repository changed; each check updates the repository's attrs folder instead. 7.9.2: repomd.xml is written when
+    a download starts, so the newest of the repository's metadata and solv files counts (written at its end)."""
     newest = 0
     for c in CACHES:
         try:
-            for p in list(c.glob("*/repodata/repomd.xml")) + list(c.glob("*/attrs")) + list(c.glob("*/attrs/*")):
+            for p in (list(c.glob("*/repodata/*")) + list(c.glob("*/solv/*")) + list(c.glob("*/attrs"))
+                      + list(c.glob("*/attrs/*"))):
                 newest = max(newest, p.stat().st_mtime)
         except OSError:
             continue
@@ -199,12 +217,13 @@ def first_error(text):
 
 
 def upgradable():
-    r = _run([DNF, "-q", "-C", "check-update"])
+    # 7.9.2: a short limit. With another dnf waiting at its question, check-update waited for the lock, every
+    # request ran into nginx's 60 s limit (504) and left one more check-update waiting.
+    r = _run([DNF, "-q", "-C", "check-update"], QUICK)
     if r.returncode not in (0, 100):
-        return {"packages": [], "cache_age": cache_age(), "error": first_error(r.stdout + r.stderr)
-                or "dnf could not read its package lists. Press Check for updates to fetch them."}
+        return {"packages": [], "cache_age": cache_age(), "error": why_failed(r, NO_LISTS)}
     rows = parse_check_update(r.stdout)
-    sec = _run([DNF, "-q", "-C", "updateinfo", "list", "--updates", "--security"], 120)
+    sec = _run([DNF, "-q", "-C", "updateinfo", "list", "--updates", "--security"], QUICK)
     covered = parse_updateinfo(sec.stdout) if sec.returncode == 0 else set()
     old = installed_versions({n for n, _, _, _ in rows})
     pk, seen = [], set()
@@ -220,9 +239,9 @@ def upgradable():
 def search(term):
     if not TERM_RE.fullmatch(term.strip()):
         return {"error": "Search for 2 to 40 letters, digits, spaces or . + _ -", "results": []}
-    r = _run([DNF, "-q", "-C", "search", "--"] + term.split())
+    r = _run([DNF, "-q", "-C", "search", "--"] + term.split(), QUICK)
     found = parse_search(r.stdout)
-    err = first_error(r.stdout + r.stderr)
+    err = why_failed(r, "")                  # 7.9.2: no lists yet, or dnf busy, said so instead of an empty list
     if not found and r.returncode not in (0, 1) or not found and err and "No match" not in err:
         return {"error": err or "dnf could not search. Press Check for updates first.", "results": []}
     return {"error": "", "results": [{"name": n, "summary": s} for n, s in found[:MAX_RESULTS]], "capped": len(found) >= MAX_RESULTS}
@@ -231,7 +250,7 @@ def search(term):
 def plan(action, name):
     if action not in ("install", "remove") or not NAME_RE.fullmatch(name):
         return {"error": "That is not a valid package name"}
-    r = _run([DNF, "-C", "--assumeno", action, "--", name])
+    r = _run([DNF, "-C", "--assumeno", action, "--", name], QUICK)
     t = parse_transaction(r.stdout)
     if not t["size"]:                    # 7.9.1: dnf 5 writes "After this operation, ..." to stderr
         t["size"] = next((l.strip()[:120] for l in r.stderr.splitlines() if SIZE.match(l.strip())), "")
@@ -239,7 +258,7 @@ def plan(action, name):
         text = r.stdout + "\n" + r.stderr
         if "Nothing to do" in text or "already installed" in text:
             return {"error": f"{name} is already installed" if action == "install" else f"{name} is not installed"}
-        return {"error": first_error(text) or f"dnf cannot {action} {name}"}
+        return {"error": why_failed(r, f"dnf cannot {action} {name}")}
     return {"error": "", "action": action, "name": name, "add": (t["add"] + t["upgrade"])[:100],
             "remove": t["remove"][:100], "downgrade": t["downgrade"][:100], "size": t["size"]}
 

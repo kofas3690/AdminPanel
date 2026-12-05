@@ -106,6 +106,19 @@ check(k["public"] == pub_of(kf.read_text()), "wg-key returns the matching public
 imp = call("cmd_wg_key", {"op": "import-psk", "name": "adminvpn", "value": base64.b64encode(b"p" * 32).decode()})
 check((ns["WG_DIR"] / f"adminvpn.{imp['id']}.psk").is_file() and imp["public"] == "", "wg-key import-psk still works")
 raises(lambda: call("cmd_wg_key", {"op": "import-private", "name": "adminvpn", "value": "junk"}), "valid WireGuard key", "bad import")
+# 7.9.2: a key made for a change that failed is deleted at once, but never one in use
+spare = call("cmd_wg_key", {"op": "generate", "name": "adminvpn"})
+sf = ns["WG_DIR"] / f"adminvpn.{spare['id']}.key"
+f = call("cmd_wg_key", {"op": "forget", "name": "adminvpn", "value": spare["id"]})
+check(not sf.exists() and f["deleted"] == [sf.name], f"forget deletes an unused key {f}")
+used = call("cmd_wg_key", {"op": "generate", "name": "adminvpn"})
+real_load = ns["load_state"]                 # the state, without writing the real /var/lib/adminpanel
+ns["load_state"] = lambda path=None: {"version": 1, "items": {}, "wireguard": {"adminvpn": {"key_id": used["id"], "addresses": ["10.77.0.1/24"], "peers": []}}}
+f = call("cmd_wg_key", {"op": "forget", "name": "adminvpn", "value": used["id"]})
+check((ns["WG_DIR"] / f"adminvpn.{used['id']}.key").exists() and f["deleted"] == [], "a key the state uses is kept")
+ns["load_state"] = real_load
+(ns["WG_DIR"] / f"adminvpn.{used['id']}.key").unlink()
+raises(lambda: call("cmd_wg_key", {"op": "forget", "name": "adminvpn", "value": "../../etc"}), "invalid key id", "only a key id is accepted")
 
 spec = {"name": "adminvpn", "key_id": k["id"], "address": "10.77.0.2/32", "allowed": ["10.77.0.0/24"], "dns": ["1.1.1.1"],
         "endpoint": "203.0.113.10:51820", "keepalive": 25, "psk": True}
@@ -524,6 +537,9 @@ r = posts(A, "/enable")
 check(r.status_code == 400 and "rolled back: boom" in r.json()["detail"] and not F.wg, f"failure is shown: {r.text}")
 check("confirm" not in [c[0] for c in F.calls], "nothing is confirmed after a failed apply")
 check(F.fwrules == [], "no firewall rule is added after a failed apply")
+fg = [c[1] for c in F.calls if c[0] == "wg-key" and c[1]["op"] == "forget"]
+made = [c for c in F.calls if c[0] == "wg-key" and c[1]["op"] == "generate"]
+check(len(made) == 1 and fg == [{"op": "forget", "name": "adminvpn", "value": "00000001"}], f"7.9.2: and the key made for it is forgotten {fg}")
 F.fail_apply = None
 F.reset(); posts(A, "/enable", panel_port=8443); keep()
 

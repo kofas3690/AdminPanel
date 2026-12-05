@@ -557,6 +557,11 @@ def easy_enable(body: EasyEnable, request: Request, user: str = Depends(current_
             ok = True
         finally:
             audit(user, request.client.host, "vpn_easy_enable", port=body.port, subnet=str(subnet), ok=ok)
+            if not ok:                   # 7.9.2: the key made for this try is not used by anything
+                try:
+                    run("wg-key", stdin=json.dumps({"op": "forget", "name": EASY_IFACE, "value": key["id"]}))
+                except Exception:        # never hide the reason the change failed
+                    pass
     result = {"udp": fw_allow(body.port, "udp")}
     if body.panel_port:
         result["panel"] = fw_allow(body.panel_port, "tcp", str(subnet))

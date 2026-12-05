@@ -62,6 +62,59 @@ function connect() {
   };
 }
 
+/* Copy and paste with the mouse and keys, as in a desktop terminal (7.9.2). Before, a right-click opened the
+   browser's own menu, which has no Paste for the terminal.
+   - Right-click: with text selected, copies it; with nothing selected, pastes what you copied.
+   - Shift+right-click: the browser's own menu, as before.
+   - Ctrl+Shift+C copies the selection; Ctrl+Shift+V pastes (the browser's own paste, so it needs no permission).
+   Ctrl+C and Ctrl+V still go to the program (Ctrl+C stops it; some programs use Ctrl+V themselves).
+   Pasting goes through term.paste(), like the Paste button, so several lines arrive as one paste. */
+async function copyText(t) {
+  t = t.replace(/\s+$/, "");                               // a selection to the screen's end brings empty lines
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
+  const box = document.createElement("textarea");           // older browsers, or a refused clipboard
+  box.value = t; box.setAttribute("readonly", ""); box.style.position = "fixed"; box.style.opacity = "0";
+  document.body.append(box); box.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) {}
+  box.remove(); term.focus();
+  return ok;
+}
+async function pasteFromClipboard() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { tmsg("Connect first."); return; }
+  let t = null;
+  try { t = await navigator.clipboard.readText(); } catch (e) { t = null; }
+  if (t === null) {
+    tmsg("This browser did not allow reading what you copied. Press Ctrl+Shift+V in the terminal instead, or use the box below.");
+    return;
+  }
+  if (t) { term.paste(t); tmsg(""); }
+  term.focus();
+}
+document.getElementById("term").addEventListener("contextmenu", (e) => {
+  if (e.shiftKey) return;                                     // Shift+right-click: the browser's menu
+  e.preventDefault();
+  const sel = term.getSelection();
+  if (sel) {
+    copyText(sel).then((ok) => tmsg(ok ? "Copied." : "This browser did not allow copying. Press Ctrl+Shift+C instead."));
+    term.clearSelection();
+  } else {
+    pasteFromClipboard();
+  }
+});
+term.attachCustomKeyEventHandler((e) => {
+  if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return true;
+  const k = e.key.toLowerCase();
+  if (k === "c") {                                            // copy; never sends Ctrl+C to the program
+    e.preventDefault();
+    const sel = term.getSelection();
+    if (sel) copyText(sel).then((ok) => tmsg(ok ? "Copied." : "This browser did not allow copying."));
+    return false;
+  }
+  if (k === "v") return false;                                // the browser pastes; the terminal takes its paste event
+  return true;
+});
+
 term.onData((d) => {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d));
 });

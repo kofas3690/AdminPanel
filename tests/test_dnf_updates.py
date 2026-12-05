@@ -348,5 +348,30 @@ import actions
 check({"dnf", "dnf5", "rpm"} <= actions.BUSY, "a reboot from another panel waits for dnf too")
 osfamily.family = real_family
 
+# 7.9.2, from the 7.9.1 re-test on Fedora 45
+CP = subprocess.CompletedProcess
+nocache = CP([], 1, "", 'Error: Cache-only enabled but no cache for repository "fedora"\n')
+check(dnfquery.why_failed(nocache, "x") == dnfquery.NO_LISTS, "no package lists yet: said so")
+check(dnfquery.why_failed(CP([], 124, "", "dnf took too long to answer"), "x") == dnfquery.BUSY, "a dnf waiting for the lock: said so")
+check(dnfquery.why_failed(CP([], 1, "", "nothing useful\n"), "dnf cannot install htop") == "dnf cannot install htop", "otherwise as before")
+real_run = dnfquery._run
+asked = []
+def slow(args, timeout=180):
+    asked.append(timeout)
+    return CP(args, 124, "", "dnf took too long to answer")
+dnfquery._run = slow
+u = dnfquery.upgradable()
+check(u["error"] == dnfquery.BUSY and u["packages"] == [] and asked == [dnfquery.QUICK] and dnfquery.QUICK < 60,
+      f"the update list gives up before nginx does (60 s) and says why {u} {asked}")
+dnfquery._run = lambda args, timeout=180: nocache
+s1 = dnfquery.search("htop")
+p1 = dnfquery.plan("install", "htop")
+check(s1["error"] == dnfquery.NO_LISTS and p1["error"] == dnfquery.NO_LISTS, f"search and plan say to fetch the lists {s1} {p1}")
+dnfquery._run = real_run
+(cache / "updates-abc" / "solv").mkdir(exist_ok=True)
+(cache / "updates-abc" / "solv" / "updates.solv").write_text("x")
+os.utime(cache / "updates-abc" / "solv" / "updates.solv", (time.time() - 5, time.time() - 5))
+check(dnfquery.cache_age() <= 10, f"the end of a download counts (dnf 5 writes repomd.xml when it starts) {dnfquery.cache_age()}")
+
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)
