@@ -45,8 +45,8 @@ def apply(req):
         sys.stdin = real
 
 err = apply({"scope": "network", "state": {"items": {"eth0": {"kind": "ethernet", "dhcp4": False}}, "wireguard": {}}})
-check(err == net["NM_ONLY"], f"Ethernet changes are refused on Fedora: {err}")
-check("nmcli" in net["NM_ONLY"] and "Cockpit" in net["NM_ONLY"], "and the message says what to use instead")
+check(err == net["NM_ONLY"], f"without NetworkManager running, Ethernet changes are refused on Fedora: {err}")
+check("nmcli" in net["NM_ONLY"] and "NetworkManager" in net["NM_ONLY"], "and the message says what to do instead")
 answers[("systemctl", "is-active", "systemd-networkd")] = (3, "inactive\n")
 err = apply({"scope": "vpn", "state": {"items": {}, "wireguard": {"adminvpn": {"address": "10.77.0.1/24"}}}})
 check(err == net["NETWORKD_NEEDED"] and "sudo systemctl enable --now systemd-networkd" in err, f"a VPN needs networkd running: {err}")

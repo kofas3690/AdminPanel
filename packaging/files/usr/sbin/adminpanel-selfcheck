@@ -236,6 +236,9 @@ fi
 # needs a restart
 if [ "$FAMILY" = fedora ]; then
     # 7.6.0: the VPN uses systemd-networkd beside NetworkManager
+    # 7.9.0: the Network page changes interfaces as NetworkManager connections there
+    if systemctl is-active --quiet NetworkManager; then ok "NetworkManager runs (the Network page changes interfaces through it)"
+    else note "NetworkManager is not running, so the Network page only shows interfaces: sudo systemctl enable --now NetworkManager"; fi
     if systemctl is-active --quiet systemd-networkd; then ok "systemd-networkd runs (for the VPN page)"
     else note "systemd-networkd is not running, so the VPN page cannot make VPNs (only needed for that): $INSTALL systemd-networkd && sudo systemctl enable --now systemd-networkd"; fi
     smoke "update helper (dnf)" /usr/local/sbin/adminpanel-apt query list

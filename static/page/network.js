@@ -461,7 +461,8 @@ async function loadConfig(forceDraft) {
   $("cfgerr").textContent = "";
   const d = await r.json();
   physical = d.physical;
-  $("nmonly").hidden = !d.vpn_only;          // 7.6.0: Fedora, NetworkManager owns these
+  $("nmonly").hidden = !d.vpn_only;          // 7.6.0: Fedora without NetworkManager running
+  $("nmnote").hidden = d.backend !== "networkmanager";   // 7.9.0
   $("addbtns").hidden = !!d.vpn_only;
   $("apply").disabled = !!d.vpn_only;
   const wasDirty = isDirty();

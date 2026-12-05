@@ -100,7 +100,7 @@ sudo adminpanel-selfcheck
 
 Setup puts the panel's web site in `/etc/nginx/conf.d`. With SELinux on (keep it on), it allows the web server to reach the panel (`httpd_can_network_connect`) and makes the panel's port a web port. If firewalld is running, it opens the panel's port there and says how to close it again.
 
-Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, and Free space since 7.3.1, with dnf. Firewall, Blocked addresses and Listening ports work since 7.4.0, with firewalld. Automatic updates and the Security check work since 7.5.0. VPN and Proxy work since 7.6.0; Ethernet, VLANs, bridges and bonds are shown there but changed with NetworkManager (nmcli, or Cockpit). Websites works since 7.7.0 (sites in `/etc/nginx/conf.d`; with SELinux on, it says when a site's folder is not labelled for the web server, and how to label it). Every page now works on these systems.
+Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, and Free space since 7.3.1, with dnf. Firewall, Blocked addresses and Listening ports work since 7.4.0, with firewalld. Automatic updates and the Security check work since 7.5.0. VPN and Proxy work since 7.6.0. Since 7.9.0 the Network page changes Ethernet, VLANs, bridges and bonds there too, as NetworkManager connections named `adminpanel-NAME` (the machine's own connections are left as they are), with the same automatic rollback. Websites works since 7.7.0 (sites in `/etc/nginx/conf.d`; with SELinux on, it says when a site's folder is not labelled for the web server, and how to label it). Every page now works on these systems.
 
 ### Install with dnf (7.8.0)
 

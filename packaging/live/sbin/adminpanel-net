@@ -2,12 +2,16 @@
 """Root helper for the Network pages: interfaces, VLANs, bridges and bonds, WireGuard VPNs (systemd-networkd files,
 applied together and rolled back unless kept), and the proxy.
 
-7.6.0, Fedora and the RHEL family: NetworkManager owns the network there. This page then changes VPNs only: they still
-use systemd-networkd, which runs beside NetworkManager and touches only the interfaces it has files for (it must be
-installed and running: the page says how). Ethernet, VLANs, bridges and bonds are shown but changed with
-NetworkManager (nmcli, or Cockpit). The proxy writes dnf's setting instead of apt's. Traffic between VPN devices through
+7.6.0, Fedora and the RHEL family: NetworkManager owns the network there. VPNs still use systemd-networkd, which runs
+beside NetworkManager and touches only the interfaces it has files for (it must be installed and running: the page
+says how). The proxy writes dnf's setting instead of apt's.
+7.9.0: Ethernet, VLANs, bridges and bonds are changed there too, as NetworkManager connections of the panel's own
+(keyfiles /etc/NetworkManager/system-connections/adminpanel-NAME.nmconnection, preferred over the machine's other
+connections for that interface by autoconnect-priority). The same safety net applies: what was there, and which
+connections were active, is saved first; a change not kept in time puts the files back and brings the old
+connections up again. The machine's own connections are never edited or deleted. Traffic between VPN devices through
 a relay needs forwarding in firewalld's zone, which this helper does not widen on its own: it warns instead."""
-import base64, fcntl, grp, ipaddress, json, os, re, secrets, shutil, subprocess, sys, time
+import base64, fcntl, grp, ipaddress, json, os, re, secrets, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 
 NETDIR = Path("/etc/systemd/network")
@@ -81,12 +85,23 @@ def fedora():
     return not (names & {"debian", "ubuntu", "raspbian", "linuxmint", "pop"}) and bool(names & {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"})
 
 
+NMDIR = Path("/etc/NetworkManager/system-connections")
+NM_PREFIX = "adminpanel-"
+NMCLI = "/usr/bin/nmcli"
+NM_SNAP = "nm"                 # inside SNAP_DIR: the panel's keyfiles as they were, and nm-active.json
+NM_NS = uuid.UUID("6f1c2b0e-7a43-4f5e-9d2b-2a9c51d0a790")
+
+
+def nm_running():
+    return Path(NMCLI).exists() and run(NMCLI, "-t", "-f", "RUNNING", "general").stdout.strip() == "running"
+
+
 def networkd_running():
     return run("systemctl", "is-active", "systemd-networkd").stdout.strip() == "active"
 
 
-NM_ONLY = ("On Fedora and the RHEL family NetworkManager owns Ethernet, VLANs, bridges and bonds, so this page changes "
-           "VPNs only. Change those with nmcli, or with Cockpit (port 9090).")
+NM_ONLY = ("On this machine NetworkManager is not running, so this page changes VPNs only. Start it "
+           "(sudo systemctl enable --now NetworkManager), or change interfaces with nmcli.")
 NETWORKD_NEEDED = ("The VPN uses systemd-networkd, which is not running here. It runs beside NetworkManager and touches "
                    "only the VPN interfaces: sudo dnf install systemd-networkd && sudo systemctl enable --now systemd-networkd")
 
@@ -738,6 +753,169 @@ def render(state):
     return files
 
 
+# ---------- NetworkManager keyfiles (7.9.0, Fedora and the RHEL family) ----------
+
+def nm_uuid(name):
+    """The same connection id every time for the same interface, so NetworkManager sees a change, not a new one."""
+    return str(uuid.uuid5(NM_NS, name))
+
+
+def nm_ip(it, fam):
+    """The [ipv4] or [ipv6] section of one item's IP settings (as networkd's file would have them)."""
+    addrs = [a for a in it["addresses"] if ipaddress.ip_interface(a).version == fam]
+    dhcp = it["dhcp4"] if fam == 4 else it["dhcp6"]
+    method = "auto" if dhcp else "manual" if addrs else ("disabled" if fam == 4 else "auto")
+    out = [f"[ipv{fam}]", f"method={method}"]
+    out += [f"address{i}={a}" for i, a in enumerate(addrs, 1)]
+    g = it[f"gateway{fam}"]
+    if g:
+        out.append(f"gateway={g}")
+    dns = [d for d in it["dns"] if ipaddress.ip_address(d).version == fam]
+    if dns:
+        out.append("dns=" + "".join(d + ";" for d in dns))
+    n = 0
+    for r in it["routes"]:
+        p = r.split()
+        if ipaddress.ip_network(p[0], strict=False).version != fam:
+            continue
+        n += 1
+        out.append(f"route{n}={p[0]},{p[2]}" + (f",{p[4]}" if len(p) == 5 else ""))
+    if fam == 4 and dhcp:
+        out.append("route-metric=100")
+    return "\n".join(out) + "\n"
+
+
+def nm_head(name, ctype, extra=()):
+    lines = ["[connection]", f"id={NM_PREFIX}{name}", f"uuid={nm_uuid(name)}", f"type={ctype}", f"interface-name={name}",
+             "autoconnect=true", "autoconnect-priority=100"]
+    return "# Managed by the admin panel. Changes made by hand will be overwritten.\n" + "\n".join(lines + list(extra)) + "\n"
+
+
+def render_nm(state):
+    """{"adminpanel-NAME.nmconnection": text} for the interfaces, members included; VPNs are not here."""
+    items = state["items"]
+    member_of = {}
+    for n, it in items.items():
+        if it["kind"] in ("bridge", "bond"):
+            for m in it["members"]:
+                member_of[m] = (it["kind"], n)
+    files = {}
+    for n, it in items.items():
+        kind = it["kind"]
+        port = member_of.get(n)
+        extra = [f"master={port[1]}", f"slave-type={port[0]}"] if port else []
+        if kind in ("bridge", "bond"):
+            extra.append("autoconnect-slaves=1")
+        ctype = {"ethernet": "ethernet", "vlan": "vlan", "bridge": "bridge", "bond": "bond"}[kind]
+        text = nm_head(n, ctype, extra)
+        if kind == "vlan":
+            text += f"\n[vlan]\nparent={it['link']}\nid={it['id']}\n"
+        if kind == "bridge":
+            text += "\n[bridge]\nstp=" + ("true" if it["stp"] else "false") + "\n"
+            if it["mac"]:
+                text += f"mac-address={it['mac'].upper()}\n"
+        if kind == "bond":
+            text += f"\n[bond]\nmode={it['mode']}\nmiimon={it['miimon']}\n"
+        eth = []
+        if it["mtu"]:
+            eth.append(f"mtu={it['mtu']}")
+        if kind == "bond" and it["mac"]:
+            eth.append(f"cloned-mac-address={it['mac'].upper()}")
+        if eth:
+            text += "\n[ethernet]\n" + "\n".join(eth) + "\n"
+        if not port:
+            text += "\n" + nm_ip(it, 4) + "\n" + nm_ip(it, 6)
+        files[f"{NM_PREFIX}{n}.nmconnection"] = text
+    for m, (kind, owner) in member_of.items():
+        if m not in items:                 # a physical member with no settings of its own
+            files[f"{NM_PREFIX}{m}.nmconnection"] = nm_head(m, "ethernet", [f"master={owner}", f"slave-type={kind}"])
+    return files
+
+
+def nm_order(state):
+    """Interface names in the order to bring them up: physical, then bonds, bridges, and VLANs last."""
+    rank = {"ethernet": 0, "bond": 1, "bridge": 2, "vlan": 3}
+    return sorted(state["items"], key=lambda n: (rank[state["items"][n]["kind"]], n))
+
+
+def nm_active():
+    """[{name, uuid, device}] of the connections active now."""
+    out = []
+    for line in run(NMCLI, "-t", "-f", "NAME,UUID,DEVICE", "connection", "show", "--active").stdout.splitlines():
+        p = re.split(r"(?<!\\):", line)
+        if len(p) == 3 and p[2]:
+            out.append({"name": p[0].replace("\\:", ":"), "uuid": p[1], "device": p[2]})
+    return out
+
+
+def nm_snapshot():
+    d = SNAP_DIR / NM_SNAP
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True, mode=0o700)
+    NMDIR.mkdir(parents=True, exist_ok=True)
+    for p in NMDIR.glob(NM_PREFIX + "*.nmconnection"):
+        shutil.copy2(p, d / p.name)
+    (d / "nm-active.json").write_text(json.dumps(nm_active()))
+
+
+def nm_write(files):
+    NMDIR.mkdir(parents=True, exist_ok=True)
+    for p in NMDIR.glob(NM_PREFIX + "*.nmconnection"):
+        if p.name not in files:
+            p.unlink()
+    for fname, text in files.items():
+        tmp = NMDIR / ("." + fname + ".tmp")
+        tmp.write_text(text)
+        os.chmod(tmp, 0o600)            # NetworkManager ignores a keyfile others can read
+        os.replace(tmp, NMDIR / fname)
+    run(NMCLI, "connection", "reload")
+
+
+def nm_up(names):
+    """Bring the panel's connections up, in order; raise Bad with NetworkManager's reason on the first failure."""
+    for n in names:
+        r = run(NMCLI, "--wait", "30", "connection", "up", "uuid", nm_uuid(n))
+        if r.returncode != 0:
+            raise Bad(f"NetworkManager could not bring {n} up: " + ((r.stderr or r.stdout).strip().splitlines() or ["no reason given"])[-1][:200])
+
+
+def nm_apply(old, new):
+    files = render_nm(new)
+    gone = [n for n in virtual_names(old) - virtual_names(new)]
+    nm_write(files)
+    for n in gone:                     # a removed bridge, bond or VLAN: its device goes too
+        run(NMCLI, "device", "delete", n)
+    nm_up(nm_order(new))
+
+
+def nm_restore():
+    """Put back the panel's keyfiles as they were, and bring up again what was active then."""
+    d = SNAP_DIR / NM_SNAP
+    if not d.is_dir():
+        return
+    try:
+        was = json.loads((d / "nm-active.json").read_text())
+    except (OSError, ValueError):
+        was = []
+    NMDIR.mkdir(parents=True, exist_ok=True)
+    before = {p.name for p in d.glob(NM_PREFIX + "*.nmconnection")}
+    for p in NMDIR.glob(NM_PREFIX + "*.nmconnection"):
+        if p.name not in before:
+            p.unlink()
+    for p in d.glob(NM_PREFIX + "*.nmconnection"):
+        shutil.copy2(p, NMDIR / p.name)
+        os.chmod(NMDIR / p.name, 0o600)
+    run(NMCLI, "connection", "reload")
+    now = {a["device"]: a["uuid"] for a in nm_active()}
+    for a in was:                        # each device back on the connection it had, the machine's own or the panel's
+        if a["device"] != "lo" and now.get(a["device"]) != a["uuid"]:
+            run(NMCLI, "--wait", "30", "connection", "up", "uuid", a["uuid"])
+    for a in nm_active():               # a device the panel made that was not there before
+        if a["name"].startswith(NM_PREFIX) and a["device"] not in {w["device"] for w in was} \
+                and not (Path("/sys/class/net") / a["device"] / "device").exists():
+            run(NMCLI, "device", "delete", a["device"])
+
+
 # ---------- applying, with the safety net ----------
 
 def snapshot():
@@ -824,6 +1002,7 @@ def _rollback_locked():
         reload_and_reconfigure(set(peers_back))
         wait_for_devices(set(peers_back) & virtual_names(snap))
     sync_relay(load_state())
+    nm_restore()                         # 7.9.0: only when that change went to NetworkManager
     PENDING.unlink(missing_ok=True)
     run("systemctl", "stop", f"{TIMER}.timer")
 
@@ -895,10 +1074,12 @@ def cmd_state():
                 if pub:
                     public[kid] = pub
     fed = fedora()
+    nm = fed and nm_running()                                                     # 7.9.0
     print(json.dumps({"state": st, "pending": pending, "physical": sorted(phys_names()),
                       "wg": {"available": have, "public": public},
                       "family": "fedora" if fed else "debian",                       # 7.6.0
-                      "vpn_only": fed, "networkd": networkd_running() if fed else True}))
+                      "vpn_only": fed and not nm, "networkd": networkd_running() if fed else True,
+                      "backend": "networkmanager" if nm else "networkd"}))
 
 
 def cmd_apply():
@@ -922,7 +1103,7 @@ def cmd_apply():
     except ValueError:
         admin_ip = None
     if fedora():             # 7.6.0: NetworkManager owns the rest; the VPN needs networkd beside it
-        need(scope == "vpn" or incoming["items"] == load_state()["items"], NM_ONLY)
+        need(scope == "vpn" or incoming["items"] == load_state()["items"] or nm_running(), NM_ONLY)
         need(scope != "vpn" or not incoming["wireguard"] or networkd_running(), NETWORKD_NEEDED)
     with Lock():
         need(not PENDING.exists(), "A previous change is still waiting to be kept or reverted")
@@ -933,7 +1114,8 @@ def cmd_apply():
             "wireguard": incoming["wireguard"] if scope == "vpn" else old["wireguard"],
         }
         new = validate(merged, old, admin_ip)
-        files = render(new)
+        nm = fedora() and scope == "network"          # 7.9.0: the interfaces as NetworkManager connections
+        files = render({**new, "items": {}} if fedora() else new)
         def on_disk(n):
             try:
                 return (NETDIR / f"{PREFIX}{n}.netdev").read_text()
@@ -942,11 +1124,22 @@ def cmd_apply():
         changed = [n for n in new["wireguard"] if on_disk(n) != files[f"{PREFIX}{n}.netdev"]]
         rebuild, peers_only = split_changes(changed, on_disk, lambda n: files[f"{PREFIX}{n}.netdev"])
         snapshot()
+        if nm:
+            nm_snapshot()
         schedule_rollback(timeout)
         PENDING.write_text(json.dumps({
             "deadline": time.time() + timeout, "timeout": timeout,
             "drop": sorted(set(old["wireguard"]) - set(new["wireguard"])),
         }))
+        if nm:
+            try:
+                save_state(new)
+                nm_apply(old, new)
+            except Exception as e:
+                _rollback_locked()
+                raise Bad(f"the change failed and was rolled back: {e}")
+            print(json.dumps({"ok": True, "seconds": timeout, "warnings": []}))
+            return
         try:
             write_files(files)
             save_state(new)
