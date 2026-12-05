@@ -30,7 +30,7 @@ for k, text in REL.items():
 check(osfamily.family(os.path.join(d, "missing")) == "other", "no os-release: other (treated as before)")
 check(osfamily.later("debian") == {} and osfamily.later("other") == {}, "nothing hidden on Debian or others")
 L = osfamily.later("fedora")
-check("/updates.html" not in L and "/packages.html" not in L and "/schedule.html" not in L and L["/freespace.html"] == "7.3.1" and L["/firewall.html"] == "7.4.0" and L["/proxy.html"] == "7.6.0" and L["/websites.html"] == "7.7.0", f"later {L}")
+check("/updates.html" not in L and "/packages.html" not in L and "/schedule.html" not in L and "/freespace.html" not in L and L["/firewall.html"] == "7.4.0" and L["/proxy.html"] == "7.6.0" and L["/websites.html"] == "7.7.0", f"later {L}")
 for page in L:
     check(os.path.exists("static" + page), f"{page} is a page")
 for page in ("/index.html", "/units.html", "/containers.html", "/backups.html", "/logs.html", "/files.html", "/terminal.html", "/users.html", "/storage.html", "/network.html"):

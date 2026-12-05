@@ -7,7 +7,11 @@ Reports what can safely be reclaimed and does three fixed things, nothing else:
                 and only if the list holds nothing from the protected set (the panel, its web server, SSH, sudo, the
                 running kernel and the core system)
   grow-root     lvextend -r -l +100%FREE on the logical volume that holds / when its volume group has unused space
-The caller never sends a package name, a path or a command line."""
+The caller never sends a package name, a path or a command line.
+
+7.3.1, Fedora and the RHEL family: the same three, with dnf. apt-clean runs `dnf clean packages` (the downloaded .rpm
+files; the package lists stay), and autoremove runs `dnf -y autoremove` after its dry run (--assumeno), with Fedora's
+names added to the protected set. dnf itself never removes the running kernel. The action names stay the same."""
 import json, os, re, shutil, subprocess, sys
 
 APT_GET = "/usr/bin/apt-get"
@@ -16,6 +20,10 @@ FINDMNT = "/usr/bin/findmnt"
 LVS = "/usr/sbin/lvs"
 LVEXTEND = "/usr/sbin/lvextend"
 ARCHIVES = "/var/cache/apt/archives"
+DNF = "/usr/bin/dnf"
+RPM = "/usr/bin/rpm"
+DNF_CACHES = ("/var/cache/libdnf5", "/var/cache/dnf")
+OS_RELEASE = "/etc/os-release"
 JOURNAL_DIRS = ("/var/log/journal", "/run/log/journal")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
@@ -24,6 +32,29 @@ PROTECTED_NAMES = {"sudo", "apt", "dpkg", "bash", "coreutils", "util-linux", "lo
                    "ca-certificates", "lvm2", "e2fsprogs", "xfsprogs", "cryptsetup", "mdadm", "ufw", "iptables", "nftables", "netplan.io",
                    "network-manager", "ifupdown", "python3", "python3-minimal", "docker.io"}
 PROTECTED_PREFIXES = ("adminpanel", "nginx", "openssh", "grub", "shim", "docker", "containerd", "systemd", "libpam")
+RPM_PROTECTED = {"dnf", "dnf5", "rpm", "glibc", "shadow-utils", "NetworkManager", "firewalld", "policycoreutils", "dracut",
+                 "kernel", "kernel-core", "fedora-release", "fedora-repos", "polkit", "dbus", "dbus-broker", "moby-engine"}
+RPM_PREFIXES = ("libdnf", "python3-dnf", "selinux-policy", "grub2", "fedora-release", "redhat-release", "almalinux-release",
+                "rocky-release", "kernel-modules")
+
+
+def family():
+    """debian, fedora (with the RHEL family) or other, from /etc/os-release (as osfamily.py says)."""
+    names = set()
+    try:
+        for line in open(OS_RELEASE):
+            k, _, v = line.strip().partition("=")
+            if k in ("ID", "ID_LIKE"):
+                names |= set(v.strip('"').strip("'").lower().split())
+    except OSError:
+        pass
+    if names & {"debian", "ubuntu", "raspbian", "linuxmint", "pop"}:
+        return "debian"
+    return "fedora" if names & {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"} else "other"
+
+
+def fedora():
+    return family() == "fedora"
 
 
 def die(msg, code=2):
@@ -71,12 +102,46 @@ def is_protected(name):
     k = running_kernel()
     if k and k in name:
         return True            # the running kernel's image, modules and headers
-    return name in PROTECTED_NAMES or name.startswith(PROTECTED_PREFIXES)
+    if name in PROTECTED_NAMES or name.startswith(PROTECTED_PREFIXES):
+        return True
+    return fedora() and (name in RPM_PROTECTED or name.startswith(RPM_PREFIXES))
+
+
+def parse_dnf_removals(text):
+    """Names under dnf's "Removing..." headings in its transaction table (dnf 4 and dnf 5; a long name may wrap)."""
+    out, cur, cont = [], False, False
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            h = line.strip().rstrip(":").strip().lower()
+            cur = h in ("removing", "removing unused dependencies", "removing dependent packages", "erasing")
+            cont = False
+            continue
+        if not cur:
+            continue
+        if cont:
+            cont = False
+            continue
+        t = line.split()
+        if len(t) == 1:
+            cont = True
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+._-]{0,99}", t[0]) and t[0] not in out:
+            out.append(t[0])
+    return out
 
 
 def sizes(names):
     if not names:
         return {}
+    if fedora():
+        r = run([RPM, "-q", "--qf", "%{NAME} %{SIZE}\\n", "--"] + names, 30)
+        out = {}
+        for line in r.stdout.splitlines():
+            p = line.split()
+            if len(p) == 2 and p[1].isdigit():
+                out[p[0]] = out.get(p[0], 0) + int(p[1])
+        return out
     r = run([DPKG_QUERY, "-W", "-f", "${Package} ${Installed-Size}\\n"] + names, 30)
     out = {}
     for line in r.stdout.splitlines():
@@ -87,6 +152,13 @@ def sizes(names):
 
 
 def removable():
+    if fedora():
+        r = run([DNF, "-C", "--assumeno", "autoremove"], 120)
+        names = parse_dnf_removals(r.stdout)
+        if not names and r.returncode not in (0, 1):
+            return None, ((r.stderr or r.stdout).strip().splitlines() or ["dnf could not tell"])[-1]
+        sz = sizes(names)
+        return [{"name": n, "bytes": sz.get(n, 0), "protected": is_protected(n)} for n in names], None
     r = run([APT_GET, "-s", "autoremove", "--purge"], 90)
     if r.returncode != 0:
         return None, ((r.stderr or r.stdout).strip().splitlines() or ["apt could not tell"])[-1]
@@ -115,9 +187,12 @@ def root_lv():
 def cmd_status():
     du = shutil.disk_usage("/")
     cache = folder_bytes(ARCHIVES) if os.path.isdir(ARCHIVES) else 0
+    if fedora():                         # only the downloaded packages: the lists beside them are kept by clean packages
+        cache = sum(folder_bytes(os.path.join(c, d, "packages")) for c in DNF_CACHES if os.path.isdir(c)
+                    for d in os.listdir(c) if os.path.isdir(os.path.join(c, d, "packages")))
     journal = sum(folder_bytes(d) for d in JOURNAL_DIRS if os.path.isdir(d))
     pk, why = removable()
-    print(json.dumps({"total": du.total, "free": du.free, "apt_cache_bytes": cache, "journal_bytes": journal,
+    print(json.dumps({"tool": "dnf" if fedora() else "apt", "total": du.total, "free": du.free, "apt_cache_bytes": cache, "journal_bytes": journal,
                       "removable": pk, "removable_error": why, "running_kernel": running_kernel(), "lvm": root_lv()}))
 
 
@@ -135,7 +210,7 @@ def done(what, before, extra=None):
 
 def cmd_apt_clean():
     before = free_now()
-    r = run([APT_GET, "clean"], 120)
+    r = run([DNF, "clean", "packages"], 120) if fedora() else run([APT_GET, "clean"], 120)
     if r.returncode != 0:
         die(((r.stderr or r.stdout).strip().splitlines() or ["apt-get clean failed"])[-1], 1)
     done("Package cache cleaned.", before)
@@ -149,9 +224,9 @@ def cmd_autoremove():
         return print(json.dumps({"result": "Nothing to remove.", "freed_bytes": 0, "free": free_now(), "removed": []}))
     bad = [p["name"] for p in pk if p["protected"]]
     if bad:
-        die("Refused: the list holds protected packages (%s). Review it in a terminal with: apt autoremove --purge" % ", ".join(bad[:6]), 1)
+        die("Refused: the list holds protected packages (%s). Review it in a terminal with: %s" % (", ".join(bad[:6]), "sudo dnf autoremove" if fedora() else "apt autoremove --purge"), 1)
     before = free_now()
-    r = run([APT_GET, "-y", "autoremove", "--purge"], 900)
+    r = run([DNF, "-y", "autoremove"], 900) if fedora() else run([APT_GET, "-y", "autoremove", "--purge"], 900)
     if r.returncode != 0:
         die(((r.stderr or r.stdout).strip().splitlines() or ["apt-get autoremove failed"])[-1], 1)
     done("Removed %d unused package%s." % (len(pk), "" if len(pk) == 1 else "s"), before, {"removed": [p["name"] for p in pk][:50]})
@@ -177,7 +252,7 @@ def main():
     if a == ["status"]:
         return cmd_status()
     if a == ["check"]:
-        return print(json.dumps({"ok": os.path.exists(APT_GET)}))
+        return print(json.dumps({"ok": os.path.exists(DNF if fedora() else APT_GET)}))
     if a == ["apt-clean"]:
         return cmd_apt_clean()
     if a == ["autoremove"]:

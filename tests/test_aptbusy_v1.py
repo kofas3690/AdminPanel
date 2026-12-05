@@ -57,7 +57,7 @@ P = "/api/mobile/v1/apt-busy"
 ROWS = []
 aptbusy.scan = lambda me=None: [dict(x) if isinstance(x, dict) else x for x in ROWS]
 r = a.get(P); dd = r.json()["data"]
-check(r.status_code == 200 and dd == {"free": True, "busy": []}, f"nothing using apt: {dd}")
+check(r.status_code == 200 and dd == {"free": True, "busy": [], "tool": "apt"}, f"nothing using apt: {dd}")
 
 ROWS[:] = [
     {"pid": 103, "program": "apt", "command": "apt install ./adminpanel/dist/adminpanel_6.52.0_all.deb", "user": "root", "started_by": "kofas", "tty": "pts/2",

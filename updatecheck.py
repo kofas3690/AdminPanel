@@ -18,7 +18,10 @@ found for the first time, one info alert is recorded (type panel_update), so pho
 Release notes (6.59.0): GET /api/selfupdate/releases. With GitHub switched on, each check also reads the newest 10
 releases (one more fixed address, .../releases?per_page=10; no drafts or pre-releases, each text capped), so the
 Software updates page can show what is new since this server's version before anyone updates. This server's own
-version's notes come from the RELEASE_NOTES.md the package installs. All of it is shown as plain text, never as HTML."""
+version's notes come from the RELEASE_NOTES.md the package installs. All of it is shown as plain text, never as HTML.
+
+7.3.1, Fedora and the RHEL family: there is no dnf repository for AdminPanel yet (it comes in 7.8.0), so only GitHub is
+asked, and the way to update is the release's .rpm with `sudo dnf upgrade`."""
 import json, os, re, ssl, subprocess, threading, time, urllib.error, urllib.request
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -54,8 +57,24 @@ def enabled():
     return state.get("enabled", True) is not False
 
 
+def _fedora():
+    try:
+        import osfamily
+        return osfamily.family() == "fedora"
+    except Exception:
+        return False
+
+
 def apt_info():
     """What apt knows: installed, candidate, and whether any network repository offers adminpanel."""
+    if _fedora():                          # 7.3.1: no dnf repository yet; rpm says what is installed
+        try:
+            r = subprocess.run(["rpm", "-q", "--qf", "%{VERSION}", "adminpanel"], capture_output=True, text=True, timeout=20,
+                               env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
+        except (OSError, subprocess.SubprocessError):
+            return {"ok": False}
+        v = r.stdout.strip() if r.returncode == 0 else ""
+        return {"ok": True, "installed": v if vkey(v) else "", "candidate": "", "repository": False, "origins": []}
     try:
         r = subprocess.run(["apt-cache", "policy", "adminpanel"], capture_output=True, text=True, timeout=20,
                            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})
@@ -219,6 +238,11 @@ def summary(res=None):
         url = f"{PAGE}/tag/v{best}"
     if not best:
         how, short = "", ""
+    elif _fedora():
+        rpm = f"adminpanel-{best}-1.noarch.rpm"
+        how = (f"curl -fLO https://github.com/{REPO}/releases/download/v{best}/{rpm}\n"
+               f"sudo dnf upgrade ./{rpm}\nsudo adminpanel-selfcheck")
+        short = "Download the .rpm from the release page and install it with dnf."
     elif source == "apt" or apt.get("repository"):
         how = "sudo apt update && sudo apt upgrade\nsudo adminpanel-selfcheck"
         short = "Update with sudo apt update && sudo apt upgrade, or Upgrade all on the Software updates page."

@@ -204,4 +204,15 @@ def capabilities(request: Request, user: str = Depends(current_user)):
                      "phone": {"id": ph["id"], "read_only": ph["ro"]} if ph else None},
         "capabilities": capabilities_for(effective, bool(ph)),
         "features": FEATURES, "limits": LIMITS,
+        "system": system_family(),            # 7.3.1: which Linux family, and its package tool, for the app's words
     })
+
+
+def system_family():
+    """{"family": debian|fedora|other, "package_tool": apt|dnf}. Fedora and the RHEL family use dnf (7.3.0)."""
+    try:
+        import osfamily
+        fam = osfamily.family()
+    except Exception:
+        fam = "other"
+    return {"family": fam, "package_tool": "dnf" if fam == "fedora" else "apt"}

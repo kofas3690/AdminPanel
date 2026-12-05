@@ -9,7 +9,7 @@ import aptbusy
 from mobileapi import router, reply, require
 
 KINDS = ("panel", "automatic", "stopped", "installing", "downloading", "waiting", "busy", "hidden")
-LOCKS = tuple(aptbusy.LOCKS.values())
+LOCKS = tuple(aptbusy.LOCKS.values()) + tuple(aptbusy.RPM_LOCKS.values())     # 7.3.1: and the rpm database's, on Fedora
 
 
 def _s(v, n):
@@ -32,4 +32,5 @@ def apt_busy(request: Request, user: str = Depends(current_user)):
     require(request, user, "view")
     rows = [r for r in (clean(x) for x in aptbusy.scan()) if r][:16]
     others = [r for r in rows if r["kind"] != "panel"]
-    return reply(request, {"free": not others, "busy": rows})
+    import updates
+    return reply(request, {"free": not others, "busy": rows, "tool": updates.tool()})

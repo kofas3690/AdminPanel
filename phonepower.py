@@ -12,7 +12,6 @@ for an approval instead (reboot, and since 6.93.0 poweroff). Operators, viewers 
   * Idempotency-Key is required, so a retried request never restarts the server twice.
   * Every attempt is in the audit log with the phone (power_action, power_refused, power_failed)."""
 import socket, threading
-from pathlib import Path
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field

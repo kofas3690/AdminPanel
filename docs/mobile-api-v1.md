@@ -383,7 +383,8 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 | `GET /apt-busy` | anyone who may view | `{free, busy: [{pid, program, command, user, started_by, tty, seconds, locks, kind, stopped, hint}]}`: the programs using apt right now, oldest first, at most 16. `free` is true when nothing but the panel's own job is using it |
 
 - `kind` is `panel` (the panel's own update job), `automatic` (automatic updates), `stopped` (paused with Ctrl+Z; it keeps the lock), `installing` (dpkg is running; do not stop it), `downloading`, `waiting` (most likely waiting for an answer in its terminal), `busy`, or `hidden` (holds a lock, but this server hides the program; only `pid` and `locks` are known).
-- `tty` is the terminal the person typed in, such as `pts/2` (empty when none). `user` is who it runs as, `started_by` who owns that terminal. `seconds` is how long it has run, or null. `locks` names the apt locks it holds: `dpkg frontend`, `dpkg`, `package lists`, `downloads`. `hint` is one plain sentence on what to do.
+- `tty` is the terminal the person typed in, such as `pts/2` (empty when none). `user` is who it runs as, `started_by` who owns that terminal. `seconds` is how long it has run, or null. `locks` names the apt locks it holds: `dpkg frontend`, `dpkg`, `package lists`, `downloads` (on Fedora: `rpm database`).
+- Since 7.3.1 the answer also has `tool`: `apt`, or `dnf` on Fedora and the RHEL family, where the programs are dnf, dnf5, yum, rpm, dnf-automatic and PackageKit (`automatic` is dnf-automatic or PackageKit; `installing` holds the rpm database's lock). `hint` is one plain sentence on what to do.
 - Looking only: it reads `/proc`. The phone can stop nothing, and nothing here deletes a lock file.
 - Since 6.58.0 the panel records one `warning` event `apt_held` when a program has held apt for 30 minutes while it needs a person (`stopped`, `waiting`, or `busy` holding a lock), naming the program, terminal and what to do, and one `ok` event `apt_free` when it has ended. `panel`, `automatic`, `installing` and `downloading` never make an event: they end by themselves.
 
@@ -555,3 +556,14 @@ The "Copy to another server" section of the web panel's Backups page (6.99.0): t
 - `history`: the last copies, newest first (at most 10); `last` is the newest, or null. `last_ok`: when the last good copy started, 0 if never. `stale`: on, and no good copy for two days (also the alert `backup_offsite_failed`). `running`: a copy runs now (from the web, a phone or the daily copy). `rsync`: false if rsync is missing on this server.
 - `run`: 409 if a copy runs already. A job: `status` is `running`, `done` or `failed` (`error` says why), `lines` the files sent and removed; `result` as above when it ended. Ask every 2 seconds or so.
 - In the audit log with the phone: `phone_offsite_copy`, besides the web's own `offsite_copy`.
+
+## 41. Fedora and the RHEL family (since 7.3.1)
+
+The panel runs on Fedora, AlmaLinux and Rocky Linux too (since 7.2.0), where packages come from dnf instead of apt. Since 7.3.0 the Software updates, Packages, Restart required and Free space answers there have the same shapes as on Debian.
+
+- `GET /capabilities` has `system: {family, package_tool}`: `family` is `debian`, `fedora` (with the RHEL family) or `other`; `package_tool` is `apt` or `dnf`. An older panel sends no `system`: take `apt`.
+- Name the tool the server uses in the app's words (`dnf is free`, `sudo dnf install ...`).
+- Package names on Fedora may have capital letters and `_` (`perl-Foo_Bar`); the panel checks them.
+- Software updates: `suite` is the repository (`updates`, `fedora`); `security` is true when a security advisory covers the update. Upgrading runs `dnf -y upgrade` as the same job.
+- The panel's own update (`/panel-update`): there is no dnf repository for AdminPanel yet, so `how` names the release's `.rpm` and `sudo dnf upgrade`.
+

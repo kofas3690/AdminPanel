@@ -100,11 +100,10 @@ sudo adminpanel-selfcheck
 
 Setup puts the panel's web site in `/etc/nginx/conf.d`. With SELinux on (keep it on), it allows the web server to reach the panel (`httpd_can_network_connect`) and makes the panel's port a web port. If firewalld is running, it opens the panel's port there and says how to close it again.
 
-Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, with dnf. Everything else works too, except these pages, which are hidden on these systems until their version:
+Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, and Free space since 7.3.1, with dnf. Everything else works too, except these pages, which are hidden on these systems until their version:
 
 | Page | Comes in |
 |---|---|
-| Free space | 7.3.1 |
 | Firewall, Blocked, Listening ports, VPN | 7.4.0 |
 | Automatic updates, Security check | 7.5.0 |
 | Changing network settings, Proxy | 7.6.0 |
