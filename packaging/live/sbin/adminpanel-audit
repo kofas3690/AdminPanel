@@ -71,7 +71,48 @@ def check_ssh_password():
     return item("ssh_password", "SSH password sign-in", "ok", "SSH accepts keys only.")
 
 
+FIREWALL_CMD = "/usr/bin/firewall-cmd"
+GETENFORCE = "/usr/sbin/getenforce"
+OS_RELEASE = "/etc/os-release"
+AUTOUPD_TIMER = "adminpanel-autoupdate.timer"
+
+
+def fedora():
+    """Fedora and the RHEL family (7.5.0), from /etc/os-release."""
+    names = set()
+    try:
+        for line in open(OS_RELEASE, encoding="utf-8", errors="replace"):
+            k, _, v = line.strip().partition("=")
+            if k in ("ID", "ID_LIKE"):
+                names |= set(v.strip('"').strip("'").lower().split())
+    except OSError:
+        pass
+    return not (names & {"debian", "ubuntu", "raspbian", "linuxmint", "pop"}) and bool(names & {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"})
+
+
+def check_selinux():
+    """7.5.0, Fedora: SELinux keeps a broken-into service from reaching the rest of the machine. Left out elsewhere."""
+    if not fedora():
+        return None
+    r = run(GETENFORCE)
+    mode = (r.stdout.strip() if r and r.returncode == 0 else "")
+    if mode == "Enforcing":
+        return item("selinux", "SELinux", "ok", "SELinux is enforcing.")
+    if mode == "Permissive":
+        return item("selinux", "SELinux", "warn", "SELinux is permissive: it only logs what it would block. Turn it back on: sudo setenforce 1, and SELINUX=enforcing in /etc/selinux/config.")
+    if mode == "Disabled":
+        return item("selinux", "SELinux", "fail", "SELinux is disabled. Turning it back on needs SELINUX=enforcing in /etc/selinux/config, sudo touch /.autorelabel and a restart (the relabel takes a while).")
+    return item("selinux", "SELinux", "warn", "Could not read SELinux's mode (getenforce).")
+
+
 def check_firewall():
+    if fedora():
+        r = run(FIREWALL_CMD, "--state")
+        if not r:
+            return item("firewall", "Firewall", "warn", "Could not read the firewall (is firewalld installed? sudo dnf install firewalld).", "/firewall.html")
+        if r.returncode == 0:
+            return item("firewall", "Firewall", "ok", "The firewall (firewalld) is on.", "/firewall.html")
+        return item("firewall", "Firewall", "fail", "The firewall (firewalld) is off. Allow SSH and the panel port first, then enable it.", "/firewall.html")
     r = run(UFW, "status")
     if not r or r.returncode != 0:
         return item("firewall", "Firewall", "warn", "Could not read the firewall (is ufw installed?).", "/firewall.html")
@@ -81,6 +122,15 @@ def check_firewall():
 
 
 def check_autoupdates():
+    if fedora():
+        r = run(SYSTEMCTL, "is-enabled", AUTOUPD_TIMER)
+        others = [t for t in ("dnf-automatic.timer", "dnf5-automatic.timer", "dnf-automatic-install.timer")
+                  if (run(SYSTEMCTL, "is-enabled", t) or subprocess.CompletedProcess([], 1, "", "")).stdout.strip() == "enabled"]
+        if r and r.stdout.strip() == "enabled":
+            return item("autoupdates", "Automatic security updates", "ok", "Security updates install by themselves (dnf upgrade --security, daily).", "/autoupdates.html")
+        if others:
+            return item("autoupdates", "Automatic security updates", "ok", "dnf-automatic runs (" + ", ".join(others) + "); what it installs is set in /etc/dnf/automatic.conf.", "/autoupdates.html")
+        return item("autoupdates", "Automatic security updates", "warn", "Automatic security updates are off.", "/autoupdates.html")
     on = False
     try:
         on = bool(re.search(r'APT::Periodic::Unattended-Upgrade\s+"[1-9]', open(AUTOUPG).read(20000)))
@@ -199,7 +249,7 @@ def check_ssh_keys():
     return item("ssh_keys", title, "ok", "Home folders and keys are as SSH wants them, no key is weak, and no login key's private half is kept here without a passphrase.", "/sshkeys.html")
 
 
-CHECKS = (check_ssh_root, check_ssh_password, check_firewall, check_autoupdates, check_reboot, check_fail2ban,
+CHECKS = (check_ssh_root, check_ssh_password, check_firewall, check_selinux, check_autoupdates, check_reboot, check_fail2ban,
           check_empty_passwords, check_uid0, check_time, check_cloud_ssh, check_ssh_sha1, check_ssh_keys)
 
 

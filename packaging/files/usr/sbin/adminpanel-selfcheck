@@ -55,7 +55,7 @@ ok "root helpers are present and root-owned"
 smoke() {
     local name="$1"; shift
     case "$FAMILY:$1" in
-        fedora:*-autoupd|fedora:*-audit|fedora:*-vpnports|fedora:*-nginx)
+        fedora:*-vpnports|fedora:*-nginx)
             ok "$name: its page comes to Fedora in a later version (hidden until then)"; return ;;
     esac
     local out

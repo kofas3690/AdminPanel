@@ -14,7 +14,6 @@ FEDORA = {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"}
 LATER = {
     "fedora": {
         "/vpn.html": "7.6.0",
-        "/autoupdates.html": "7.5.0", "/seccheck.html": "7.5.0",
         "/proxy.html": "7.6.0",
         "/websites.html": "7.7.0",
     },

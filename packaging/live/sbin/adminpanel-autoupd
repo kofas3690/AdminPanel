@@ -3,7 +3,13 @@
 off, and show the end of the last run's log.
 
 It writes exactly one file, /etc/apt/apt.conf.d/20auto-upgrades, with fixed content. Nothing from the caller is put
-into that file: the only inputs are the words "on" and "off"."""
+into that file: the only inputs are the words "on" and "off".
+
+7.5.0, Fedora and the RHEL family: a timer of the panel's own, adminpanel-autoupdate.timer, runs
+`dnf -y upgrade --security` once a day (at a random time between 6:00 and 7:00), then records whether a restart is
+needed (dnfquery.py mark-reboot), as the Software updates page does. Its two unit files have fixed content; on and off
+enable or disable the timer. It works the same with dnf 4 and dnf 5, and needs no dnf-automatic configuration. If
+dnf-automatic's own timer is on as well, the page says so."""
 import json, os, re, subprocess, sys, tempfile
 
 CONF = "/etc/apt/apt.conf.d/20auto-upgrades"
@@ -17,6 +23,101 @@ TAIL_LINES = 25
 TAIL_BYTES = 40_000
 
 TEMPLATE = 'APT::Periodic::Update-Package-Lists "%d";\nAPT::Periodic::Unattended-Upgrade "%d";\n'
+OS_RELEASE = "/etc/os-release"
+DNF = "/usr/bin/dnf"
+UNIT_DIR = "/etc/systemd/system"
+UNIT = "adminpanel-autoupdate"
+JOURNALCTL = "/usr/bin/journalctl"
+OTHER_TIMERS = ("dnf-automatic.timer", "dnf5-automatic.timer", "dnf-automatic-install.timer")
+SERVICE_TEXT = """[Unit]
+Description=AdminPanel: install security updates (dnf upgrade --security)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=LC_ALL=C
+ExecStart=/usr/bin/dnf -y upgrade --security
+ExecStartPost=-/usr/bin/python3 -I /opt/adminpanel/dnfquery.py mark-reboot
+"""
+TIMER_TEXT = """[Unit]
+Description=AdminPanel: install security updates once a day
+
+[Timer]
+OnCalendar=*-*-* 06:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""
+
+
+def fedora():
+    names = set()
+    try:
+        for line in open(OS_RELEASE, encoding="utf-8", errors="replace"):
+            k, _, v = line.strip().partition("=")
+            if k in ("ID", "ID_LIKE"):
+                names |= set(v.strip('"').strip("'").lower().split())
+    except OSError:
+        pass
+    return not (names & {"debian", "ubuntu", "raspbian", "linuxmint", "pop"}) and bool(names & {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"})
+
+
+def write_fixed(path, text):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        die("Could not write " + path + ": " + CTRL.sub("", str(e))[:150], 1)
+
+
+def sysctl(*args):
+    try:
+        return subprocess.run([SYSTEMCTL, *args], capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        die("systemctl failed: " + CTRL.sub("", str(e))[:150], 1)
+
+
+def journal_tail():
+    try:
+        r = subprocess.run([JOURNALCTL, "-u", UNIT + ".service", "-n", str(TAIL_LINES), "--no-pager", "-o", "short-iso", "-q"],
+                           capture_output=True, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=20)
+        return CTRL.sub("", r.stdout)[-TAIL_BYTES:] if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def fedora_status():
+    t = timer_state(UNIT + ".timer")
+    others = [n for n in OTHER_TIMERS if timer_state(n) == "enabled"]
+    print(json.dumps({"installed": os.path.exists(DNF), "enabled": t == "enabled", "lists": True, "timer": t,
+                      "log": journal_tail(), "tool": "dnf", "program": "dnf", "also_on": others}))
+
+
+def fedora_set(word):
+    if not os.path.exists(DNF):
+        die("dnf is not installed", 1)
+    if word == "on":
+        write_fixed(os.path.join(UNIT_DIR, UNIT + ".service"), SERVICE_TEXT)
+        write_fixed(os.path.join(UNIT_DIR, UNIT + ".timer"), TIMER_TEXT)
+        sysctl("daemon-reload")
+        r = sysctl("enable", "--now", UNIT + ".timer")
+    else:
+        r = sysctl("disable", "--now", UNIT + ".timer")
+        if r.returncode != 0 and not os.path.exists(os.path.join(UNIT_DIR, UNIT + ".timer")):
+            return print("ok")
+    if r.returncode != 0:
+        die(CTRL.sub("", (r.stderr or r.stdout).strip())[:200] or "systemctl failed", 1)
+    print("ok")
 
 
 def die(msg, code=2):
@@ -57,16 +158,21 @@ def tail(path):
 
 
 def cmd_status():
+    if fedora():
+        return fedora_status()
     v = read_conf()
     on = v.get("Unattended-Upgrade", 0) > 0
     print(json.dumps({"installed": os.path.exists(PROGRAM), "enabled": on,
                       "lists": v.get("Update-Package-Lists", 0) > 0,
-                      "timer": timer_state("apt-daily-upgrade.timer"), "log": tail(LOG)}))
+                      "timer": timer_state("apt-daily-upgrade.timer"), "log": tail(LOG), "tool": "apt", "program": "unattended-upgrades",
+                      "also_on": []}))
 
 
 def cmd_set(word):
     if word not in ("on", "off"):
         die("unsupported value")
+    if fedora():
+        return fedora_set(word)
     if not os.path.exists(PROGRAM):
         die("The package unattended-upgrades is not installed", 1)
     n = 1 if word == "on" else 0

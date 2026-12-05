@@ -17,13 +17,16 @@ function draw(d) {
   $("detail").textContent = "";
   if (!d.installed) {
     st.textContent = "Not available"; st.className = "state bad";
-    $("banner").textContent = "The package unattended-upgrades is not installed. Install it on the Packages page, then come back here.";
+    $("banner").textContent = d.tool === "dnf" ? "dnf is not installed."
+      : "The package unattended-upgrades is not installed. Install it on the Packages page, then come back here.";
     tg.hidden = true;
   } else {
     $("banner").textContent = "";
     st.textContent = d.enabled ? "On" : "Off"; st.className = "state " + (d.enabled ? "ok" : "bad");
     tg.hidden = false; tg.textContent = d.enabled ? "Turn off" : "Turn on"; tg.disabled = false;
-    $("detail").textContent = "Daily timer: " + d.timer + ". " + (d.enabled && d.timer !== "enabled" ? "The daily timer is not enabled, so nothing will run until it is." : "");
+    $("detail").textContent = "Daily timer: " + d.timer + ". " + (d.enabled && d.timer !== "enabled" ? "The daily timer is not enabled, so nothing will run until it is." : "") +
+      (d.tool === "dnf" ? " Runs dnf upgrade --security once a day, between 6:00 and 7:00." : "") +
+      ((d.also_on || []).length ? " dnf-automatic's own timer is on too (" + d.also_on.join(", ") + "); it follows /etc/dnf/automatic.conf, not this switch." : "");
   }
   const has = !!d.log;
   $("loghead").hidden = !has; $("logbox").hidden = !has;

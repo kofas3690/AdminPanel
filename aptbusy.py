@@ -220,6 +220,7 @@ def scan(me=None):
             kind = "panel"
         elif rpm:
             if comm in RPM_AUTO or "dnf-automatic" in cgroup or "dnf5-automatic" in cgroup or "packagekit" in cgroup \
+                    or "adminpanel-autoupdate" in cgroup \
                     or any(procs[a][0] in RPM_AUTO for a in anc):
                 kind = "automatic"
             elif stopped:
