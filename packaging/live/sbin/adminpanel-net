@@ -103,7 +103,8 @@ def networkd_running():
 NM_ONLY = ("On this machine NetworkManager is not running, so this page changes VPNs only. Start it "
            "(sudo systemctl enable --now NetworkManager), or change interfaces with nmcli.")
 NETWORKD_NEEDED = ("The VPN uses systemd-networkd, which is not running here. It runs beside NetworkManager and touches "
-                   "only the VPN interfaces: sudo dnf install systemd-networkd && sudo systemctl enable --now systemd-networkd")
+                   "only the VPN interfaces: sudo dnf install systemd-networkd && sudo systemctl enable --now systemd-networkd"
+                   " (AlmaLinux and Rocky Linux: it is in EPEL, so first: sudo dnf install epel-release)")     # 7.9.3
 
 
 def need(cond, msg):

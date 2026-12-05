@@ -90,7 +90,7 @@ Packages are installed as root, so add the repository only on servers where you 
 
 ### Or: Fedora, AlmaLinux and Rocky Linux (preview, since 7.2.0)
 
-Each release also comes as `adminpanel-X.Y.Z-1.noarch.rpm`, with the same files as the .deb and Fedora's package names. It needs Fedora 43 or newer, or AlmaLinux or Rocky Linux 10 (version 9 has Python 3.9, which is too old, and dnf refuses it).
+Each release also comes as `adminpanel-X.Y.Z-1.noarch.rpm`, with the same files as the .deb and Fedora's package names. It needs Fedora 43 or newer, or AlmaLinux or Rocky Linux 9 or 10. Version 9 keeps Python 3.9 as `python3`, which is too old for the panel; since 7.9.3 dnf installs `python3.11` beside it by itself, and the panel uses that. Do not point `python3` at a newer Python there: dnf, semanage and firewalld are built for 3.9. On version 9 some optional programs (systemd-networkd for the VPN, fail2ban, certbot) are in EPEL: `sudo dnf install epel-release` first.
 
 ```bash
 sudo dnf install ./adminpanel-X.Y.Z-1.noarch.rpm

@@ -198,7 +198,7 @@ for t in "${optional[@]}"; do
     have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"
 done
 # optional: a logo of this distribution for the sign-in page (the panel ships no logos of its own)
-if (cd /opt/adminpanel 2>/dev/null && python3 -c "import distrologo,sys; sys.exit(0 if distrologo.info()['path'] else 1)") >/dev/null 2>&1; then
+if (cd /opt/adminpanel 2>/dev/null && /opt/adminpanel/.venv/bin/python -c "import distrologo,sys; sys.exit(0 if distrologo.info()['path'] else 1)") >/dev/null 2>&1; then
     ok "a logo of this distribution was found for the sign-in page"
 else
     note "no logo of this distribution was found for the sign-in page (optional; the panel's own mark is shown). Put <id>.svg or <id>.png in /etc/adminpanel/logos to add one"
@@ -241,6 +241,9 @@ if [ "$FAMILY" = fedora ]; then
     if systemctl is-active --quiet systemd-networkd; then ok "systemd-networkd runs (for the VPN page)"
     elif rpm -q systemd-networkd >/dev/null 2>&1; then    # 7.9.1: Fedora ships it, turned off
         note "systemd-networkd is not running, so the VPN page cannot make VPNs (only needed for that): sudo systemctl enable --now systemd-networkd"
+    elif ! grep -qx 'ID=fedora' /etc/os-release 2>/dev/null && ! grep -qx 'ID="fedora"' /etc/os-release 2>/dev/null; then
+        # 7.9.3: AlmaLinux and Rocky Linux have systemd-networkd only in EPEL
+        note "systemd-networkd is not running, so the VPN page cannot make VPNs (only needed for that). It is in EPEL: sudo dnf install epel-release && sudo dnf install systemd-networkd && sudo systemctl enable --now systemd-networkd"
     else note "systemd-networkd is not running, so the VPN page cannot make VPNs (only needed for that): $INSTALL systemd-networkd && sudo systemctl enable --now systemd-networkd"; fi
     smoke "update helper (dnf)" /usr/local/sbin/adminpanel-apt query list
     if dnf -q needs-restarting --help >/dev/null 2>&1; then ok "dnf needs-restarting works (Restart required after updates)"

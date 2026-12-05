@@ -122,7 +122,7 @@ if shutil.which("rpmbuild") and shutil.which("dpkg-deb"):
     rpmf = os.path.join(out, f"adminpanel-{V}-1.noarch.rpm")
     if os.path.exists(rpmf):
         req = subprocess.run(["rpm", "-qpR", rpmf], capture_output=True, text=True).stdout.split("\n")
-        req = {r.split()[0] for r in req if r.strip() and not r.startswith(("rpmlib(", "/bin/sh"))}
+        req = {r.split()[0].lstrip("(") for r in req if r.strip() and not r.startswith(("rpmlib(", "/bin/sh"))}   # 7.9.3: "(python3 >= 3.10 or ...)"
         for n in ("python3", "nginx", "rsync", "openssh-clients", "iproute", "shadow-utils", "policycoreutils", "dnf", "rpm"):
             check(n in req, f"the .rpm requires {n}")
         for n in ("apt", "dpkg", "ufw", "unattended-upgrades", "adduser", "python3-venv"):

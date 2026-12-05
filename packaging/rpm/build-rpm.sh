@@ -40,7 +40,8 @@ rm -rf "$TREE/etc/update-motd.d"          # Debian's login messages; Fedora does
 say "Writing the spec"
 # Fedora's names for what the .deb Depends on, Recommends and Suggests. AlmaLinux and Rocky Linux 10 have them too
 # (fail2ban and some optional ones come from EPEL there); version 9 has Python 3.9, too old, and is refused by dnf.
-REQUIRES="python3 >= 3.10, python3-pyyaml, nginx, openssl, sudo, curl, iproute, util-linux, systemd, openssh-clients, openssh-server, rsync, shadow-utils, procps-ng, kmod, rpm, dnf, tar, e2fsprogs, iputils, bind-utils, cronie, smartmontools, policycoreutils"
+# 7.9.3: the RHEL family 9 keeps Python 3.9 as python3 (its own tools need it) and has 3.11 and 3.12 beside it
+REQUIRES="(python3 >= 3.10 or python3.11 or python3.12), python3-pyyaml, nginx, openssl, sudo, curl, iproute, util-linux, systemd, openssh-clients, openssh-server, rsync, shadow-utils, procps-ng, kmod, rpm, dnf, tar, e2fsprogs, iputils, bind-utils, cronie, smartmontools, policycoreutils"
 RECOMMENDS="(dnf5-plugins or dnf-plugins-core), fail2ban, firewalld, policycoreutils-python-utils, certbot, python3-certbot-nginx, cifs-utils, nfs-utils, parted, lvm2, xfsprogs, mdadm, cryptsetup, iscsi-initiator-utils, wireguard-tools, systemd-networkd, NetworkManager, device-mapper-multipath, targetcli, dmidecode, logrotate"
 SUGGESTS="moby-engine, docker-compose, mariadb, postgresql, squid, msmtp"
 SPEC="$WORK/adminpanel.spec"

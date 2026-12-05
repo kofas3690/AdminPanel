@@ -7,9 +7,15 @@ SHARE=/usr/share/adminpanel
 
 fail() { echo "adminpanel: $*" >&2; exit 1; }
 
-if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
-    fail "Python 3.10 or newer is required (this system has $(python3 -V 2>&1))"
-fi
+# 7.9.3: the panel needs Python 3.10 or newer. AlmaLinux and Rocky Linux 9 keep 3.9 as python3, because their own
+#        tools (dnf, semanage, firewalld) are built for it, and offer python3.11 or python3.12 beside it. Use the
+#        system's python3 when it is new enough (Fedora), else the newest python3.X; never change what python3 means.
+newer() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; }
+PY=
+for c in /usr/bin/python3 $(ls /usr/bin/python3.[0-9]* 2>/dev/null | grep -E '/python3\.[0-9]+$' | sort -t. -k2 -nr); do
+    if [ -x "$c" ] && newer "$c"; then PY=$c; break; fi
+done
+[ -n "$PY" ] || fail "Python 3.10 or newer is required (this system has $(python3 -V 2>&1)). On AlmaLinux or Rocky Linux 9: sudo dnf install python3.11"
 
 # 1. the service account (no login, no password)
 if ! getent passwd adminpanel >/dev/null 2>&1; then
@@ -21,9 +27,15 @@ fi
 install -d -m 755 -o root -g root /var/lib/adminpanel
 
 # 2. the Python environment
+# 7.9.3: an environment made with a Python that is now too old (python3 pointed at 3.11 for a while, then back at 3.9)
+#        is made again with $PY
+if [ -e "$APP/.venv" ] && ! newer "$APP/.venv/bin/python"; then
+    echo "adminpanel: the Python environment uses a Python older than 3.10; making it again with $PY..."
+    rm -rf "$APP/.venv"
+fi
 if [ ! -x "$APP/.venv/bin/python" ]; then
-    echo "adminpanel: creating the Python environment..."
-    python3 -m venv "$APP/.venv" || fail "could not create a Python virtual environment"
+    echo "adminpanel: creating the Python environment ($("$PY" -V 2>&1))..."
+    "$PY" -m venv "$APP/.venv" || fail "could not create a Python virtual environment with $PY"
 fi
 PIP="$APP/.venv/bin/pip --disable-pip-version-check --no-input -q"
 : > /var/log/adminpanel-pip.log
