@@ -28,6 +28,7 @@ function draw(d) {
     if (s.root) w.append(el("div", "Folder: " + s.root, "muted m"));
     if (s.proxy) w.append(el("div", "Passes to: " + s.proxy, "muted m"));
     if (s.certificate) w.append(el("div", "Certificate: " + s.certificate, "muted m"));
+    if (s.selinux) w.append(el("div", s.selinux, "bad m"));     // 7.7.0: Fedora, a root nginx may not read
     tr.append(w, el("td", s.file, "m")); tb.append(tr);
   }
 }

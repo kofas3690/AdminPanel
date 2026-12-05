@@ -12,9 +12,7 @@ DEBIAN = {"debian", "ubuntu", "raspbian", "linuxmint", "pop"}
 FEDORA = {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"}
 
 LATER = {
-    "fedora": {
-        "/websites.html": "7.7.0",
-    },
+    "fedora": {},             # 7.7.0: every page works there now
 }
 _cache = {}
 

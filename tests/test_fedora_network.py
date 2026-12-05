@@ -132,7 +132,7 @@ check(("/usr/bin/firewall-cmd", "--permanent", "--zone=FedoraServer", "--remove-
 check(vp["firewalld"]("allow", "5432/tcp") is None, "nothing else is made")
 
 import osfamily
-check(osfamily.later("fedora") == {"/websites.html": "7.7.0"}, f"only Websites is still hidden on Fedora {osfamily.later('fedora')}")
+check(not {"/vpn.html", "/proxy.html"} & set(osfamily.later("fedora")), "VPN and Proxy are shown on Fedora")
 js = Path("static/page/network.js").read_text()
 check('$("nmonly").hidden = !d.vpn_only;' in js and '$("addbtns").hidden = !!d.vpn_only;' in js, "the Interfaces page shows, but offers no changes, on Fedora")
 check('sudo dnf install -y wireguard-tools' in Path("static/page/vpn.js").read_text() and 'id="nonetworkd"' in Path("static/vpn.html").read_text(), "the VPN page names dnf and networkd")

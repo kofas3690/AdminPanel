@@ -54,10 +54,6 @@ ok "root helpers are present and root-owned"
 
 smoke() {
     local name="$1"; shift
-    case "$FAMILY:$1" in
-        fedora:*-nginx)
-            ok "$name: its page comes to Fedora in a later version (hidden until then)"; return ;;
-    esac
     local out
     if out=$(sudo -u adminpanel sudo -n "$@" 2>&1) && printf '%s' "$out" | "$PY" -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then ok "$name answers"
     else note "$name did not answer: $(printf '%s' "$out" | head -c 100)"; fi

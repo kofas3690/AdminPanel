@@ -52,14 +52,22 @@ def parse_certs(text):
     return certs[:100]
 
 
+TIMERS = ("certbot.timer", "certbot-renew.timer")     # Debian's, and Fedora's (7.7.0)
+
+
 def timer_state():
-    r = run(SYSTEMCTL, "is-active", "certbot.timer", timeout=10)
-    s = clean(r.stdout, 20)
-    if s != "active":
-        r2 = run(SYSTEMCTL, "is-enabled", "certbot.timer", timeout=10)
+    best = ""
+    for t in TIMERS:
+        r = run(SYSTEMCTL, "is-active", t, timeout=10)
+        s = clean(r.stdout, 20)
+        if s == "active":
+            return s
+        r2 = run(SYSTEMCTL, "is-enabled", t, timeout=10)
         if clean(r2.stdout, 20) == "enabled":
             return "enabled"
-    return s or "unknown"
+        if s and s not in ("unknown",) and not best:
+            best = s
+    return best or "unknown"
 
 
 def cmd_status():

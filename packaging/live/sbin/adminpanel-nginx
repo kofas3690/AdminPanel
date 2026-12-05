@@ -2,7 +2,11 @@
 """Root helper for the Websites page: list the sites nginx serves, test its configuration, and reload it.
 
 Listing only reads the site files under /etc/nginx. Reloading first runs nginx's own test and refuses to reload if the
-test fails, so a broken file can never take the panel's own port down. Nothing here edits a configuration file."""
+test fails, so a broken file can never take the panel's own port down. Nothing here edits a configuration file.
+
+7.7.0, Fedora and the RHEL family: sites live in /etc/nginx/conf.d there (already read). With SELinux enforcing, nginx
+may read only files labelled for the web server, so each site's root is checked: a root labelled otherwise (a home
+folder, say) gets a note with the two commands that label it. Nothing is relabelled from here."""
 import json, os, re, subprocess, sys
 
 DIRS = ("/etc/nginx/sites-enabled", "/etc/nginx/conf.d")
@@ -13,6 +17,9 @@ ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 MAX_FILES = 200
 MAX_BYTES = 400_000
+SELINUX_ENFORCE = "/sys/fs/selinux/enforce"
+WEB_TYPES = ("httpd_sys_content_t", "httpd_sys_rw_content_t", "httpd_sys_ra_content_t", "httpd_sys_script_exec_t",
+             "public_content_t", "public_content_rw_t", "httpd_user_content_t")
 FIELDS = ("server_name", "listen", "root", "ssl_certificate", "proxy_pass", "return", "fastcgi_pass")
 
 
@@ -63,8 +70,38 @@ def parse_block(body):
             "proxy": (d["proxy_pass"] or [""])[0], "certificate": (d["ssl_certificate"] or [""])[0], "locations": locs}
 
 
+def selinux_enforcing():
+    try:
+        return open(SELINUX_ENFORCE).read().strip() == "1"
+    except OSError:
+        return False
+
+
+def root_label(path):
+    """The SELinux type of a site's root folder, or "" when it cannot be read."""
+    try:
+        ctx = os.getxattr(path, "security.selinux").decode("ascii", "replace").rstrip("\x00")
+    except (OSError, ValueError):
+        return ""
+    parts = ctx.split(":")
+    return parts[2] if len(parts) >= 3 else ""
+
+
+def selinux_note(root):
+    """A note when nginx may not read this root under SELinux; "" when fine or unknown."""
+    if not root or not root.startswith("/") or "$" in root:
+        return ""
+    t = root_label(root)
+    if not t or t in WEB_TYPES:
+        return ""
+    q = root.rstrip("/").replace("'", "")
+    return (f"SELinux: {q} is labelled {t}, so nginx cannot read it. Label it for the web server: "
+            f"sudo semanage fcontext -a -t httpd_sys_content_t '{q}(/.*)?' && sudo restorecon -R '{q}'")
+
+
 def cmd_list():
     sites = []
+    enforcing = selinux_enforcing()
     seen = 0
     for d in DIRS:
         try:
@@ -85,13 +122,15 @@ def cmd_list():
             for b in blocks(text):
                 info = parse_block(b)
                 info["file"] = clean(os.path.join(os.path.basename(d), n))
+                info["selinux"] = selinux_note(info["root"]) if enforcing else ""     # 7.7.0
                 sites.append(info)
     avail = 0
     try:
         avail = len(os.listdir(AVAILABLE))
     except OSError:
         pass
-    print(json.dumps({"installed": os.path.exists(NGINX), "sites": sites[:300], "available_files": avail}))
+    print(json.dumps({"installed": os.path.exists(NGINX), "sites": sites[:300], "available_files": avail,
+                      "selinux": enforcing}))
 
 
 def run(*args, timeout=30):
