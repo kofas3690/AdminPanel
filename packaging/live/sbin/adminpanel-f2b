@@ -22,7 +22,8 @@ def f2b(*args, timeout=20):
         return subprocess.run([CLIENT, *args], capture_output=True, text=True, errors="replace", env=ENV,
                               stdin=subprocess.DEVNULL, timeout=timeout)
     except FileNotFoundError:
-        die("fail2ban is not installed. Install it with: sudo apt install fail2ban", 1)
+        tool = "dnf" if any(w in open("/etc/os-release").read().lower() for w in ("fedora", "rhel")) else "apt"   # 7.4.0
+        die(f"fail2ban is not installed. Install it with: sudo {tool} install fail2ban", 1)
     except subprocess.TimeoutExpired:
         die("fail2ban did not answer in time", 1)
 

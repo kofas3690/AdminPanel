@@ -105,7 +105,9 @@ if [ -x /usr/bin/systemd-run ]; then ok "systemd-run is available (software upda
 else bad "systemd-run is missing: software updates cannot run safely"; fi
 if out=$(sudo -u adminpanel sudo -n /usr/local/sbin/adminpanel-users list 2>&1) && printf '%s' "$out" | "$PY" -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then ok "accounts helper answers"
 else note "accounts helper did not answer"; fi
-if [ "$FAMILY" = fedora ]; then ok "the Firewall page comes to Fedora in 7.4.0 (hidden until then)"
+if [ "$FAMILY" = fedora ]; then
+    if sudo -u adminpanel sudo -n /usr/local/sbin/adminpanel-ufw status >/dev/null 2>&1; then ok "firewall helper answers (firewalld)"
+    else note "firewall helper did not answer (is firewalld installed? $INSTALL firewalld)"; fi
 elif sudo -u adminpanel sudo -n /usr/local/sbin/adminpanel-ufw status >/dev/null 2>&1; then ok "firewall helper answers"
 else note "firewall helper did not answer (is ufw installed?)"; fi
 

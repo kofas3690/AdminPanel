@@ -1,4 +1,12 @@
 #!/usr/bin/python3 -I
+"""Root helper for the Firewall and Blocked addresses pages, and "Only through the VPN".
+
+On Debian and Ubuntu it runs ufw. 7.4.0, on Fedora and the RHEL family it runs firewalld instead, and speaks ufw's
+words to the rest of this file and to the panel (see fw_ufw below), so every page, check and safety rule is the same:
+  * the rules are the default zone's open ports, the ports of its services, and its rich rules that let one address
+    or network reach one port; other rich rules are shown as they are and counted as "might let it in";
+  * blocks are two ipsets (adminpanel-block, adminpanel-block6) whose addresses go to firewalld's drop zone;
+  * every change is made to the saved setup (--permanent) and, while firewalld runs, to the running one too."""
 import ipaddress, json, os, re, shlex, subprocess, sys, time
 
 UFW = "/usr/sbin/ufw"
@@ -23,6 +31,8 @@ def die(msg):
 
 
 def ufw(*args):
+    if FEDORA:                # 7.4.0: the same commands, with firewalld
+        return fw_ufw(*args)
     try:
         return subprocess.run([UFW, *args], capture_output=True, text=True,
                               env=ENV, timeout=60)
@@ -477,6 +487,221 @@ def end_stale(keep, only=None):
     return ended
 
 
+# ---- 7.4.0: firewalld, spoken to in ufw's words ------------------------------------------------------------------
+FIREWALL_CMD = "/usr/bin/firewall-cmd"
+FIREWALL_OFFLINE = "/usr/bin/firewall-offline-cmd"
+BLOCK_SETS = {4: "adminpanel-block", 6: "adminpanel-block6"}
+OS_RELEASE = "/etc/os-release"
+SYSTEMCTL_BIN = "/usr/bin/systemctl"
+RICH_SRC = re.compile(r'^rule family="(ipv4|ipv6)" source address="([^"]+)" port port="(\d{1,5})" protocol="(tcp|udp)" accept$')
+_fw = {}
+
+
+def os_family():
+    names = set()
+    try:
+        for line in open(OS_RELEASE, encoding="utf-8", errors="replace"):
+            k, _, v = line.strip().partition("=")
+            if k in ("ID", "ID_LIKE"):
+                names |= set(v.strip('"').strip("'").lower().split())
+    except OSError:
+        pass
+    if names & {"debian", "ubuntu", "raspbian", "linuxmint", "pop"}:
+        return "debian"
+    return "fedora" if names & {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"} else "other"
+
+
+def done(rc=0, out="", err=""):
+    return subprocess.CompletedProcess(["firewalld"], rc, out, err)
+
+
+def fw_running():
+    if "running" not in _fw:
+        _fw["running"] = os.path.exists(FIREWALL_CMD) and run(FIREWALL_CMD, "--state").returncode == 0
+    return _fw["running"]
+
+
+def fw_read(*args):
+    """Ask firewalld's saved setup (the one that stays after a restart)."""
+    if fw_running():
+        return run(FIREWALL_CMD, "--permanent", *args)
+    if os.path.exists(FIREWALL_OFFLINE):
+        return run(FIREWALL_OFFLINE, *args)
+    return done(1, "", "firewalld is not installed. Install it with: sudo dnf install firewalld")
+
+
+def fw_change(*args, now=True):
+    """Change the saved setup, and the running one too while firewalld runs (unless now=False: then a reload follows)."""
+    r = fw_read(*args)
+    if r.returncode == 0 and now and fw_running():
+        run(FIREWALL_CMD, *args)
+    return r
+
+
+def fw_zone():
+    if "zone" not in _fw:
+        r = run(FIREWALL_CMD, "--get-default-zone") if fw_running() else (
+            run(FIREWALL_OFFLINE, "--get-default-zone") if os.path.exists(FIREWALL_OFFLINE) else done(1))
+        z = r.stdout.strip()
+        _fw["zone"] = z if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", z) else "public"
+    return _fw["zone"]
+
+
+def fw_words(spec):
+    """'1025-65535/tcp' -> ('1025:65535', 'tcp'), as ufw writes ranges."""
+    p, _, proto = spec.partition("/")
+    return p.replace("-", ":"), proto
+
+
+def fw_rules():
+    """[(ufw line, how to undo it)] for the default zone, blocks first (they win, as ufw's prepended denies do)."""
+    z = fw_zone()
+    out = []
+    for v, name in BLOCK_SETS.items():
+        r = fw_read(f"--ipset={name}", "--get-entries")
+        if r.returncode == 0:
+            for e in r.stdout.split():
+                out.append((f"ufw prepend deny from {e} comment '{BLOCK_COMMENT}'", ("block", e)))
+    seen = set()
+    for spec in fw_read(f"--zone={z}", "--list-ports").stdout.split():
+        p, proto = fw_words(spec)
+        if proto in ("tcp", "udp") and (p, proto) not in seen:
+            seen.add((p, proto))
+            out.append((f"ufw allow {p}/{proto}", ("port", spec)))
+    for svc in fw_read(f"--zone={z}", "--list-services").stdout.split():
+        if not re.fullmatch(r"[A-Za-z0-9_.+-]{1,64}", svc):
+            continue
+        for spec in fw_read(f"--service={svc}", "--get-ports").stdout.split():
+            p, proto = fw_words(spec)
+            if proto in ("tcp", "udp") and (p, proto) not in seen:
+                seen.add((p, proto))
+                out.append((f"ufw allow {p}/{proto} comment 'service {svc}'", ("service", svc)))
+    for rule in fw_read(f"--zone={z}", "--list-rich-rules").stdout.splitlines():
+        rule = rule.strip()
+        if not rule:
+            continue
+        m = RICH_SRC.match(rule)
+        if m:
+            out.append((f"ufw allow from {m[2]} to any port {m[3]} proto {m[4]}", ("rich", rule)))
+        else:
+            out.append(("ufw firewalld rich rule: " + rule, None))      # read_rule: not understood, "might let it in"
+    return out
+
+
+def fw_status():
+    z = fw_zone()
+    t = fw_read(f"--zone={z}", "--get-target").stdout.strip()
+    deny = t not in ("ACCEPT",)
+    lines = ["Status: " + ("active" if fw_running() else "inactive"), "Logging: off",
+             f"Default: {'deny' if deny else 'allow'} (incoming), allow (outgoing), deny (routed)", "New profiles: skip", "",
+             f"Firewall: firewalld, zone {z} (target {t or 'default'})", "",
+             "To                         Action      From", "--                         ------      ----"]
+    for line, how in fw_rules():
+        if how is None:
+            lines.append(line[4:])
+            continue
+        t = shlex.split(COMMENT_TAIL.sub("", line))[1:]
+        if t[0] == "prepend":
+            lines.append(f"{'Anywhere':<27}DENY IN     {t[3]}")
+        elif "from" in t:
+            lines.append(f"{t[t.index('port') + 1] + '/' + t[-1]:<27}ALLOW IN    {t[t.index('from') + 1]}")
+        else:
+            lines.append(f"{t[1]:<27}ALLOW IN    Anywhere")
+    return "\n".join(lines) + "\n"
+
+
+def fw_target(t):
+    """What a ufw rule's words ask for: ('port', port, proto, source or None) or ('block', address)."""
+    t = [w for w in t]
+    if "comment" in t:
+        t = t[:t.index("comment")]
+    if len(t) >= 3 and t[0] == "deny" and t[1] == "from":
+        return ("block", t[2])
+    if t and t[0] == "allow":
+        t = t[1:]
+    if len(t) == 1:
+        p, _, proto = t[0].partition("/")
+        if re.fullmatch(r"\d{1,5}", p) and proto in ("tcp", "udp"):
+            return ("port", p, proto, None)
+        return None
+    w = dict(zip(t[0::2], t[1::2])) if len(t) % 2 == 0 else {}
+    if set(w) <= {"proto", "from", "to", "port"} and w.get("to", "any") == "any" and re.fullmatch(r"\d{1,5}", w.get("port", "")):
+        return ("port", w["port"], w.get("proto", "tcp"), w.get("from"))
+    return None
+
+
+def fw_rich(src, port, proto):
+    fam = "ipv6" if ipaddress.ip_network(src, strict=False).version == 6 else "ipv4"
+    return f'rule family="{fam}" source address="{src}" port port="{port}" protocol="{proto}" accept'
+
+
+def fw_blocksets():
+    """The two ipsets and their place in the drop zone, made once; firewalld must reload before they work."""
+    have = fw_read("--get-ipsets").stdout.split()
+    srcs = fw_read("--zone=drop", "--list-sources").stdout.split()
+    made = False
+    for v, name in BLOCK_SETS.items():
+        if name not in have:
+            r = fw_read(f"--new-ipset={name}", "--type=hash:net", f"--option=family={'inet' if v == 4 else 'inet6'}")
+            if r.returncode != 0:
+                return r
+            made = True
+        if f"ipset:{name}" not in srcs:
+            r = fw_read("--zone=drop", f"--add-source=ipset:{name}")
+            if r.returncode != 0:
+                return r
+            made = True
+    if made and fw_running():
+        return run(FIREWALL_CMD, "--reload")
+    return done()
+
+
+def fw_ufw(*args):
+    """ufw's commands as this file uses them, done with firewalld."""
+    a = list(args)
+    if a in (["status"], ["status", "verbose"]):
+        return done(0, fw_status())
+    if a == ["show", "added"]:
+        return done(0, "Added user rules (see 'ufw status' for running firewall):\n" + "".join(l + "\n" for l, _ in fw_rules()))
+    if a == ["--force", "enable"]:
+        r = run(SYSTEMCTL_BIN, "enable", "--now", "firewalld")
+        _fw.clear()
+        return r if r.returncode else done(0, "Firewall is active and enabled on system startup\n")
+    if a[:1] == ["app"]:
+        return done(1, "", "no application profiles with firewalld")
+    delete = a[:1] == ["delete"]
+    if delete:
+        a = a[1:]
+    if a[:1] == ["prepend"]:
+        a = a[1:]
+    want = fw_target(a)
+    if want is None:
+        return done(1, "", "This firewall rule cannot be made with firewalld from here: " + " ".join(args)[:120])
+    z = fw_zone()
+    if want[0] == "block":
+        net = ipaddress.ip_network(want[1], strict=False)
+        name = BLOCK_SETS[net.version]
+        if not delete:
+            r = fw_blocksets()
+            if r.returncode != 0:
+                return r
+        return fw_change(f"--ipset={name}", f"--{'remove' if delete else 'add'}-entry={want[1]}")
+    _, port, proto, src = want
+    if src is not None:
+        return fw_change(f"--zone={z}", f"--{'remove' if delete else 'add'}-rich-rule={fw_rich(src, port, proto)}")
+    if not delete:
+        return fw_change(f"--zone={z}", f"--add-port={port}/{proto}")
+    if f"{port}/{proto}" in fw_read(f"--zone={z}", "--list-ports").stdout.split():
+        return fw_change(f"--zone={z}", f"--remove-port={port}/{proto}")
+    for line, how in fw_rules():                    # a port that comes from a service (such as cockpit): remove the service
+        if how and how[0] == "service" and line.startswith(f"ufw allow {port}/{proto} "):
+            return fw_change(f"--zone={z}", f"--remove-service={how[1]}")
+    return done(1, "", "Could not find a matching rule")
+
+
+FEDORA = False                # set from /etc/os-release just before main() runs
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -564,4 +789,5 @@ def main():
     die("unknown or malformed command")
 
 
+FEDORA = os_family() == "fedora"
 main()

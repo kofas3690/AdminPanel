@@ -531,7 +531,7 @@ for hid, name, addr, port in rows: print(f'{hid}  {name:<20} {addr}:{port}')"
 }
 
 step_vpnonly() {
-    not_yet "\"Only through the VPN\"" 7.4.0
+    not_yet "\"Only through the VPN\"" 7.6.0
     case "${1:-show}" in
         off) /usr/local/sbin/adminpanel-ufw vpnonly-off >/dev/null || die "could not open the panel's port"
              echo "The panel's port $(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT") is open to everyone again (ufw). Open it in your cloud provider's firewall too if you closed it there." ;;

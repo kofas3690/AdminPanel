@@ -10,7 +10,7 @@
 <p id="info">loading…</p>
 <p><button id="enable" hidden>Enable firewall</button></p>
 <p id="dockernote" class="warn" hidden><b>Docker containers are not covered by these rules.</b> A port a container publishes on all addresses
-is let in by Docker's own rules before ufw sees it, so an allow or deny rule here does not change who can reach it. Only a firewall in front
+is let in by Docker's own rules before the firewall sees it, so an allow or deny rule here does not change who can reach it. Only a firewall in front
 of this server (a cloud firewall, your router) limits it. To keep a container's port to this server, publish it on <i>this machine only</i>;
 to reach it over Quick VPN, use <i>VPN only</i> on the <a href="/containers.html">Containers</a> page.</p>
 
