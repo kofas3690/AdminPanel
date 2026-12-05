@@ -431,6 +431,8 @@ async function loadConfig(forceDraft) {
   wginfo = d.wg || { available: false, public: {} };
   Object.assign(PUB, wginfo.public);
   $("nowg").hidden = wginfo.available;
+  if (d.family === "fedora") $("wginst").textContent = "sudo dnf install -y wireguard-tools";   // 7.6.0
+  $("nonetworkd").hidden = d.networkd !== false;
   const wasDirty = isDirty();
   applied = (d.state && d.state.wireguard) || {};
   if (forceDraft || !wasDirty) draft = clone(applied);

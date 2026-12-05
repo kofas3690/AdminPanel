@@ -1,4 +1,12 @@
 #!/usr/bin/python3 -I
+"""Root helper for the Network pages: interfaces, VLANs, bridges and bonds, WireGuard VPNs (systemd-networkd files,
+applied together and rolled back unless kept), and the proxy.
+
+7.6.0, Fedora and the RHEL family: NetworkManager owns the network there. This page then changes VPNs only: they still
+use systemd-networkd, which runs beside NetworkManager and touches only the interfaces it has files for (it must be
+installed and running: the page says how). Ethernet, VLANs, bridges and bonds are shown but changed with
+NetworkManager (nmcli, or Cockpit). The proxy writes dnf's setting instead of apt's. Traffic between VPN devices through
+a relay needs forwarding in firewalld's zone, which this helper does not widen on its own: it warns instead."""
 import base64, fcntl, grp, ipaddress, json, os, re, secrets, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -11,6 +19,12 @@ PENDING = STATE_DIR / "net-pending"
 LOCK_FILE = STATE_DIR / "net.lock"
 WG_DIR = STATE_DIR / "wg"
 APT_FILE = Path("/etc/apt/apt.conf.d/95adminpanel-proxy")
+DNF5_PROXY = Path("/etc/dnf/libdnf5.conf.d/90-adminpanel-proxy.conf")   # 7.6.0: dnf 5 reads drop-ins
+DNF_CONF = Path("/etc/dnf/dnf.conf")                                     # dnf 4 does not: a marked line in [main]
+DNF_MARK = "# adminpanel proxy (managed by the admin panel)"
+DNF5 = Path("/usr/bin/dnf5")
+OS_RELEASE = Path("/etc/os-release")
+FIREWALL_CMD = "/usr/bin/firewall-cmd"
 ENV_FILE = Path("/etc/environment")
 PREFIX = "05-ap-"
 HELPER = "/usr/local/sbin/adminpanel-net"
@@ -52,6 +66,29 @@ ENV_END = "# END adminpanel proxy"
 
 class Bad(Exception):
     pass
+
+
+def fedora():
+    """Fedora and the RHEL family (7.6.0), from /etc/os-release."""
+    names = set()
+    try:
+        for line in OS_RELEASE.read_text(errors="replace").splitlines():
+            k, _, v = line.strip().partition("=")
+            if k in ("ID", "ID_LIKE"):
+                names |= set(v.strip('"').strip("'").lower().split())
+    except OSError:
+        pass
+    return not (names & {"debian", "ubuntu", "raspbian", "linuxmint", "pop"}) and bool(names & {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"})
+
+
+def networkd_running():
+    return run("systemctl", "is-active", "systemd-networkd").stdout.strip() == "active"
+
+
+NM_ONLY = ("On Fedora and the RHEL family NetworkManager owns Ethernet, VLANs, bridges and bonds, so this page changes "
+           "VPNs only. Change those with nmcli, or with Cockpit (port 9090).")
+NETWORKD_NEEDED = ("The VPN uses systemd-networkd, which is not running here. It runs beside NetworkManager and touches "
+                   "only the VPN interfaces: sudo dnf install systemd-networkd && sudo systemctl enable --now systemd-networkd")
 
 
 def need(cond, msg):
@@ -651,6 +688,12 @@ def sync_relay(state):
                 f.write_text("1\n" if n in names else "0\n")
             except OSError as e:
                 warn.append(f"could not set forwarding on {n}: {e}")
+    if names and fedora() and Path(FIREWALL_CMD).exists():    # 7.6.0: firewalld's zone decides; say so, do not widen it
+        r = run(FIREWALL_CMD, "--query-forward")
+        if r.returncode != 0 and "not running" not in (r.stderr + r.stdout).lower():
+            warn.append("firewalld does not forward between this zone's interfaces, so VPN devices cannot reach each "
+                        "other through this server. To allow it (for every interface in the default zone): "
+                        "sudo firewall-cmd --permanent --add-forward && sudo firewall-cmd --reload")
     if Path(UFW).exists():   # ufw drops forwarded traffic by default
         have = set()
         for line in run(UFW, "show", "added").stdout.splitlines():
@@ -851,8 +894,11 @@ def cmd_state():
                     pub = ""
                 if pub:
                     public[kid] = pub
+    fed = fedora()
     print(json.dumps({"state": st, "pending": pending, "physical": sorted(phys_names()),
-                      "wg": {"available": have, "public": public}}))
+                      "wg": {"available": have, "public": public},
+                      "family": "fedora" if fed else "debian",                       # 7.6.0
+                      "vpn_only": fed, "networkd": networkd_running() if fed else True}))
 
 
 def cmd_apply():
@@ -875,6 +921,9 @@ def cmd_apply():
         admin_ip = ipaddress.ip_address(str(req.get("admin_ip", "")))
     except ValueError:
         admin_ip = None
+    if fedora():             # 7.6.0: NetworkManager owns the rest; the VPN needs networkd beside it
+        need(scope == "vpn" or incoming["items"] == load_state()["items"], NM_ONLY)
+        need(scope != "vpn" or not incoming["wireguard"] or networkd_running(), NETWORKD_NEEDED)
     with Lock():
         need(not PENDING.exists(), "A previous change is still waiting to be kept or reverted")
         old = load_state()
@@ -1151,6 +1200,7 @@ def cmd_proxy_get():
                     out[k] = s[k]
     except (OSError, ValueError):
         pass
+    out["tool"] = "dnf" if fedora() else "apt"      # 7.6.0: which package tool the "apt" switch sets
     print(json.dumps(out))
 
 
@@ -1177,6 +1227,45 @@ def write_env_block(lines):
     os.replace(tmp, ENV_FILE)
 
 
+def write_dnf_proxy(url):
+    """7.6.0: dnf's proxy (the page's "package tool" switch on Fedora). dnf 5 reads a drop-in file; dnf 4 reads only
+    /etc/dnf/dnf.conf, where one marked line in [main] is the panel's. A proxy someone set there by hand is left alone,
+    and the change refused, rather than having two."""
+    if DNF5.exists():
+        if url:
+            DNF5_PROXY.parent.mkdir(parents=True, exist_ok=True)
+            tmp = DNF5_PROXY.with_suffix(".tmp")
+            tmp.write_text(HEADER + f"[main]\nproxy={url}\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, DNF5_PROXY)
+        else:
+            DNF5_PROXY.unlink(missing_ok=True)
+        return
+    try:
+        lines = DNF_CONF.read_text().splitlines()
+    except FileNotFoundError:
+        lines = ["[main]"]
+    out, skip = [], False
+    for l in lines:
+        if skip:                 # the line after the marker is the panel's proxy line
+            skip = False
+            continue
+        if l.strip() == DNF_MARK:
+            skip = True
+            continue
+        out.append(l)
+    need(not any(re.match(r"\s*proxy\s*=", l) for l in out),
+         f"{DNF_CONF} already has a proxy line set by hand; remove it, or turn off the package tool switch here")
+    if url:
+        need("[main]" in [l.strip() for l in out], f"{DNF_CONF} has no [main] section")
+        i = [l.strip() for l in out].index("[main]") + 1
+        out[i:i] = [DNF_MARK, f"proxy={url}"]
+    tmp = DNF_CONF.with_name("dnf.conf.adminpanel.tmp")
+    tmp.write_text("\n".join(out) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, DNF_CONF)
+
+
 def cmd_proxy_set():
     try:
         req = json.loads(sys.stdin.read(MAX_INPUT + 1))
@@ -1196,7 +1285,9 @@ def cmd_proxy_set():
             no_proxy.append(e)
     apt, envf = bool(req.get("apt", True)), bool(req.get("environment", True))
     with Lock():
-        if enabled and apt:
+        if fedora():
+            write_dnf_proxy(https if enabled and apt else "")
+        elif enabled and apt:
             APT_FILE.write_text("// Managed by the admin panel. Changes made by hand will be overwritten.\n"
                                 f'Acquire::http::Proxy "{http}";\nAcquire::https::Proxy "{https}";\n')
             os.chmod(APT_FILE, 0o644)

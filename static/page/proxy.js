@@ -1,4 +1,5 @@
 const $ = (id) => document.getElementById(id);
+let tool = "apt";
 const JSON_H = { "Content-Type": "application/json" };
 
 async function api(path, opts) {
@@ -21,6 +22,7 @@ async function load() {
   const d = await r.json();
   $("enabled").checked = d.enabled; $("http").value = d.http; $("https").value = d.https;
   $("noproxy").value = (d.no_proxy || []).join(", "); $("apt").checked = d.apt; $("envf").checked = d.environment;
+  tool = d.tool === "dnf" ? "dnf" : "apt"; $("tooln").textContent = tool;   // 7.6.0
 }
 
 $("test").onclick = async () => {
@@ -47,7 +49,7 @@ $("test").onclick = async () => {
 $("save").onclick = async () => {
   $("msg").textContent = "Saving\u2026";
   const r = await api("/api/network/proxy", { method: "POST", headers: JSON_H, body: JSON.stringify(values()) });
-  $("msg").textContent = r.ok ? "Saved. apt and new logins use these settings now." : await errText(r);
+  $("msg").textContent = r.ok ? "Saved. " + tool + " and new logins use these settings now." : await errText(r);
   if (r.ok) load();
 };
 

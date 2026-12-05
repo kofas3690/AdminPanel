@@ -94,10 +94,37 @@ def cmd_list():
     print(json.dumps({"vpn": bool(addr), "address": addr or "", "network": net or "", "proxyd": bool(PROXYD), "ports": out}))
 
 
+FIREWALL_CMD = "/usr/bin/firewall-cmd"
+
+
 def ufw(*args):
     if os.path.exists("/usr/sbin/ufw") and "Status: active" in run("/usr/sbin/ufw", "status").stdout:
         return run("/usr/sbin/ufw", *args)
+    if os.path.exists(FIREWALL_CMD) and run(FIREWALL_CMD, "--state").returncode == 0:
+        return firewalld(*args)
     return None
+
+
+def firewalld(*args):
+    """7.6.0, Fedora: the same rule, "from NET to ADDR port PORT proto tcp", as a firewalld rich rule in the default
+    zone, saved and running."""
+    a = list(args)
+    delete = a[:1] == ["delete"]
+    a = a[1:] if delete else a
+    if "comment" in a:
+        a = a[:a.index("comment")]
+    if len(a) != 9 or a[0] != "allow" or a[1] != "from" or a[3] != "to" or a[5] != "port" or a[7] != "proto":
+        return None
+    net, addr, port, proto = a[2], a[4], a[6], a[8]
+    fam = "ipv6" if ":" in net else "ipv4"
+    rule = (f'rule family="{fam}" source address="{net}" destination address="{addr}" '
+            f'port port="{port}" protocol="{proto}" accept')
+    zone = run(FIREWALL_CMD, "--get-default-zone").stdout.strip() or "public"
+    flag = f"--{'remove' if delete else 'add'}-rich-rule={rule}"
+    r = run(FIREWALL_CMD, "--permanent", f"--zone={zone}", flag)
+    if r.returncode == 0:
+        run(FIREWALL_CMD, f"--zone={zone}", flag)
+    return r
 
 
 def cmd_add(port, by):

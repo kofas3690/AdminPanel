@@ -461,6 +461,9 @@ async function loadConfig(forceDraft) {
   $("cfgerr").textContent = "";
   const d = await r.json();
   physical = d.physical;
+  $("nmonly").hidden = !d.vpn_only;          // 7.6.0: Fedora, NetworkManager owns these
+  $("addbtns").hidden = !!d.vpn_only;
+  $("apply").disabled = !!d.vpn_only;
   const wasDirty = isDirty();
   applied = d.state;
   if (forceDraft || !wasDirty) cfg = clone(applied);

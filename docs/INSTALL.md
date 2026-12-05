@@ -100,11 +100,10 @@ sudo adminpanel-selfcheck
 
 Setup puts the panel's web site in `/etc/nginx/conf.d`. With SELinux on (keep it on), it allows the web server to reach the panel (`httpd_can_network_connect`) and makes the panel's port a web port. If firewalld is running, it opens the panel's port there and says how to close it again.
 
-Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, and Free space since 7.3.1, with dnf. Firewall, Blocked addresses and Listening ports work since 7.4.0, with firewalld. Automatic updates and the Security check work since 7.5.0. Everything else works too, except these pages, which are hidden on these systems until their version:
+Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, and Free space since 7.3.1, with dnf. Firewall, Blocked addresses and Listening ports work since 7.4.0, with firewalld. Automatic updates and the Security check work since 7.5.0. VPN and Proxy work since 7.6.0; Ethernet, VLANs, bridges and bonds are shown there but changed with NetworkManager (nmcli, or Cockpit). Everything else works too, except these pages, which are hidden on these systems until their version:
 
 | Page | Comes in |
 |---|---|
-| Changing network settings, Proxy, VPN | 7.6.0 |
 | Websites | 7.7.0 |
 
 Updates come as a new .rpm for now (`sudo dnf upgrade ./adminpanel-X.Y.Z-1.noarch.rpm`); a dnf repository comes in 7.8.0. `sudo dnf remove adminpanel` keeps the panel's data, certificate and account, and says how to remove them too.

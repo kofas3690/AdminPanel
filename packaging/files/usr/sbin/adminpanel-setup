@@ -531,11 +531,11 @@ for hid, name, addr, port in rows: print(f'{hid}  {name:<20} {addr}:{port}')"
 }
 
 step_vpnonly() {
-    not_yet "\"Only through the VPN\"" 7.6.0
+    FW=ufw; [ "$FAMILY" != fedora ] || FW=firewalld     # 7.6.0: firewalld on Fedora, through the same helper
     case "${1:-show}" in
         off) /usr/local/sbin/adminpanel-ufw vpnonly-off >/dev/null || die "could not open the panel's port"
-             echo "The panel's port $(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT") is open to everyone again (ufw). Open it in your cloud provider's firewall too if you closed it there." ;;
-        show) ufw status | grep -E "^($(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT"))(/tcp)?[[:space:]]" || echo "No firewall rule mentions the panel's port." ;;
+             echo "The panel's port $(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT") is open to everyone again ($FW). Open it in your cloud provider's firewall too if you closed it there." ;;
+        show) /usr/local/sbin/adminpanel-ufw status | grep -E "^($(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT"))(/tcp)?[[:space:]]" || echo "No firewall rule mentions the panel's port." ;;
         *) die "usage: adminpanel-setup vpnonly [show|off]" ;;
     esac
 }

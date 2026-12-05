@@ -29,7 +29,7 @@
   <label>HTTPS proxy (leave empty to use the same) <input id="https" type="text" placeholder="http://proxy.example.com:3128" autocomplete="off"></label>
   <label>Don't use the proxy for (comma or line separated; localhost, 127.0.0.1 and ::1 are always included)
     <textarea id="noproxy" placeholder=".internal.example.com, 10.0.0.0/8"></textarea></label>
-  <label><input type="checkbox" id="apt"> Software updates (apt)</label>
+  <label><input type="checkbox" id="apt"> Software updates (<span id="tooln">apt</span>)</label>
   <label><input type="checkbox" id="envf"> New login sessions and terminals (/etc/environment)</label>
   <p>
     <button id="test">Test</button>
@@ -42,7 +42,7 @@
 <div class="card">
   <h3>Good to know</h3>
   <p class="muted">Proxy addresses can't contain a user name or password, because these settings are readable by every user on the server. Supported schemes are http, https, socks5 and socks5h.</p>
-  <p class="muted">Programs that are already running keep their old settings, and services started by the system don't read /etc/environment. Only apt and new logins pick up changes straight away.</p>
+  <p class="muted">Programs that are already running keep their old settings, and services started by the system don't read /etc/environment. Only the package tool and new logins pick up changes straight away.</p>
 </div>
 
 <script src="/page/proxy.js"></script>

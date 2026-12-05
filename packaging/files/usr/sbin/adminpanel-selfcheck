@@ -55,7 +55,7 @@ ok "root helpers are present and root-owned"
 smoke() {
     local name="$1"; shift
     case "$FAMILY:$1" in
-        fedora:*-vpnports|fedora:*-nginx)
+        fedora:*-nginx)
             ok "$name: its page comes to Fedora in a later version (hidden until then)"; return ;;
     esac
     local out
@@ -239,6 +239,9 @@ fi
 # 7.3.0: the Software updates page asks dnf through the update helper, and dnf needs-restarting says whether a change
 # needs a restart
 if [ "$FAMILY" = fedora ]; then
+    # 7.6.0: the VPN uses systemd-networkd beside NetworkManager
+    if systemctl is-active --quiet systemd-networkd; then ok "systemd-networkd runs (for the VPN page)"
+    else note "systemd-networkd is not running, so the VPN page cannot make VPNs (only needed for that): $INSTALL systemd-networkd && sudo systemctl enable --now systemd-networkd"; fi
     smoke "update helper (dnf)" /usr/local/sbin/adminpanel-apt query list
     if dnf -q needs-restarting --help >/dev/null 2>&1; then ok "dnf needs-restarting works (Restart required after updates)"
     else note "dnf needs-restarting is missing, so only a new kernel counts as needing a restart: $INSTALL dnf5-plugins (or dnf-plugins-core)"; fi

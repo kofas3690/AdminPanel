@@ -190,7 +190,7 @@ check(rc == 2 and "ufw) is not installed" in err, "Debian still runs ufw")
 
 import osfamily
 L = osfamily.later("fedora")
-check(not {"/firewall.html", "/blocked.html", "/listening.html"} & set(L) and L.get("/vpn.html") == "7.6.0", f"pages shown on Fedora {L}")
+check(not {"/firewall.html", "/blocked.html", "/listening.html"} & set(L) , f"pages shown on Fedora {L}")
 f2b = Path("packaging/live/sbin/adminpanel-f2b").read_text()
 check('tool = "dnf" if' in f2b and "sudo {tool} install fail2ban" in f2b, "fail2ban's install hint names dnf on Fedora")
 sc = Path("packaging/files/usr/sbin/adminpanel-selfcheck").read_text()

@@ -68,7 +68,10 @@
   <p class="warn">All changes are applied together and revert automatically unless you confirm them.
   Keep the VM's console open the first time. A physical interface that is a VLAN parent, bridge or bond member
   is configured by this page, which then owns its IP settings.</p>
-  <p>
+  <p class="warn" id="nmonly" hidden>On Fedora and the RHEL family NetworkManager owns Ethernet, VLANs, bridges and
+  bonds, so this page shows them but does not change them: use <code>nmcli</code>, or Cockpit on port 9090. VPNs are
+  changed on the VPN page.</p>
+  <p id="addbtns">
     <button id="addeth">Manage an interface</button>
     <button id="addvlan">Add VLAN</button>
     <button id="addbridge">Add bridge</button>
