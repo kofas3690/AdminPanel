@@ -9,8 +9,8 @@ t = pathlib.Path(tempfile.mkdtemp())
 r = d.read_release(str(t/"os")); assert r["ID"]=="linuxmint" and r["NAME"]=="Linux Mint" and "VERSION_ID" not in r
 assert d.read_release("/nonexistent") == {}
 # 2. candidates: LOGO first, ids, safe names only
-c = d.candidates(r); assert c[0]=="linuxmint-logo" and "distributor-logo-ubuntu" in c and c[-1]=="distributor-logo"
-assert d.candidates({"ID":"../../etc"}) == ["distributor-logo"]
+c = d.candidates(r); assert c[0]=="linuxmint-logo" and "distributor-logo-ubuntu" in c and c[-2:]==["distributor-logo", "system-logo-icon"]
+assert d.candidates({"ID":"../../etc"}) == ["distributor-logo", "system-logo-icon"]
 # 3. find: search dirs, svg over png, rank by name, size cap, ignores other extensions
 s = t/"icons"; (s/"a/b").mkdir(parents=True)
 (s/"a/b/debian-logo.png").write_bytes(b"png"); (s/"a/b/debian-logo.svg").write_bytes(b"<svg/>"); (s/"a/b/other.svg").write_bytes(b"x"); (s/"a/b/debian-logo.txt").write_bytes(b"x")
@@ -19,6 +19,18 @@ p = d.find_logo({"ID":"debian"}, search=(str(s),), override=str(t/"ov")); assert
 # coloured beats mono
 (s/"mono").mkdir(); (s/"mono/ubuntu-logo.svg").write_bytes(b"<svg/>"); (s/"a/ubuntu-logo.svg").write_bytes(b"<svg/>")
 assert "mono" not in str(d.find_logo({"ID":"ubuntu"}, search=(str(s),), override=str(t/"ov")))
+# 7.9.4: AlmaLinux and Rocky ship the logo as PNGs only, 16x16 to 256x256: the largest is used, not the first by name
+al = t/"alma"
+for px in (16, 22, 24, 32, 36, 48, 96, 256):
+    (al/"hicolor"/f"{px}x{px}"/"apps").mkdir(parents=True)
+    (al/"hicolor"/f"{px}x{px}"/"apps"/"fedora-logo-icon.png").write_bytes(b"png")
+rel = {"ID": "almalinux", "ID_LIKE": "rhel centos fedora", "NAME": "AlmaLinux"}
+p = d.find_logo(rel, search=(str(al),), override=str(t/"none")); assert p and "256x256" in str(p), p
+p = d.find_logo(dict(rel, LOGO="fedora-logo-icon"), search=(str(al),), override=str(t/"none")); assert p and "256x256" in str(p), p
+(al/"hicolor"/"scalable"/"apps").mkdir(parents=True); (al/"hicolor"/"scalable"/"apps"/"fedora-logo-icon.svg").write_bytes(b"<svg/>")
+assert d.find_logo(rel, search=(str(al),), override=str(t/"none")).suffix == ".svg"           # an SVG still wins
+ro = t/"rocky"; (ro/"hicolor/48x48/apps").mkdir(parents=True); (ro/"hicolor/48x48/apps/system-logo-icon.png").write_bytes(b"png")
+assert d.find_logo({"ID": "rocky", "ID_LIKE": "rhel centos fedora"}, search=(str(ro),), override=str(t/"none")).name == "system-logo-icon.png"
 # 4. override wins
 (t/"ov").mkdir(); (t/"ov/debian.png").write_bytes(b"mine")
 assert d.find_logo({"ID":"debian"}, search=(str(s),), override=str(t/"ov")).parent.name=="ov"

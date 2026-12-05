@@ -51,5 +51,11 @@ sc = Path("packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
 check('/opt/adminpanel/.venv/bin/python -c "import distrologo' in sc, "the logo check uses the panel's own Python")
 check("It is in EPEL: sudo dnf install epel-release" in sc, "AlmaLinux and Rocky Linux get systemd-networkd from EPEL")
 check("(semanage: $why)" in Path("packaging/files/usr/sbin/adminpanel-setup").read_text(), "setup says why semanage failed")
+# 7.9.4: the logo, and the port check straight after setup restarts the panel
+rec = re.search(r'^RECOMMENDS="([^"]*)"', Path("packaging/rpm/build-rpm.sh").read_text(), re.M)[1]
+check("system-logos" in [x.strip() for x in rec.split(",")], "the .rpm recommends the distribution's logo package (system-logos)")
+check("fedora) echo fedora-logos ;; almalinux) echo almalinux-logos ;; rocky) echo rocky-logos" in sc, "the self-check names it")
+loop = sc[sc.index("# 7.9.4: setup restarts the panel"):sc.index('if [ -z "$listen" ]; then bad "nothing is listening')]
+check("sleep 1" in loop and "break" in loop and "is-active" in loop, "the port check waits for the panel to listen again")
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

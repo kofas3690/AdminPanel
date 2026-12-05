@@ -26,7 +26,13 @@ echo
 if systemctl is-active --quiet adminpanel.service; then ok "adminpanel.service is running"
 else bad "adminpanel.service is not running (see: journalctl -u adminpanel -n 30)"; fi
 
-listen=$(ss -H -ltn 'sport = :8000' 2>/dev/null | awk '{print $4}')
+# 7.9.4: setup restarts the panel just before this check; give it up to 15 s to listen again
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    listen=$(ss -H -ltn 'sport = :8000' 2>/dev/null | awk '{print $4}')
+    [ -n "$listen" ] && break
+    systemctl is-active --quiet adminpanel.service || break
+    sleep 1
+done
 if [ -z "$listen" ]; then bad "nothing is listening on port 8000"
 elif printf '%s\n' "$listen" | grep -qvE '^(127\.0\.0\.1|\[::1\]):8000$'; then bad "port 8000 can be reached from other machines: $listen"
 else ok "the application listens on the loopback address only"; fi
@@ -201,7 +207,9 @@ done
 if (cd /opt/adminpanel 2>/dev/null && /opt/adminpanel/.venv/bin/python -c "import distrologo,sys; sys.exit(0 if distrologo.info()['path'] else 1)") >/dev/null 2>&1; then
     ok "a logo of this distribution was found for the sign-in page"
 else
-    note "no logo of this distribution was found for the sign-in page (optional; the panel's own mark is shown). Put <id>.svg or <id>.png in /etc/adminpanel/logos to add one"
+    # 7.9.4: a minimal Fedora, AlmaLinux or Rocky Linux has no logo package; name it
+    logopkg=$( . /etc/os-release 2>/dev/null; case "${ID:-}" in fedora) echo fedora-logos ;; almalinux) echo almalinux-logos ;; rocky) echo rocky-logos ;; centos) echo centos-logos ;; esac )
+    note "no logo of this distribution was found for the sign-in page (optional; the panel's own mark is shown).${logopkg:+ Install it with: sudo dnf install $logopkg (then: sudo systemctl restart adminpanel). Or} Put <id>.svg or <id>.png in /etc/adminpanel/logos to add one"
 fi
 
 # The clock (6.65.0): sign-in codes, certificates and update signatures depend on it. Only reads.

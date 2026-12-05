@@ -44,7 +44,7 @@ def candidates(rel):
         if not NAME_RE.match(i or ""):
             continue
         names += ["distributor-logo-" + i, i + "-logo", i + "-logo-icon", "start-here-" + i, i]
-    names.append("distributor-logo")
+    names += ["distributor-logo", "system-logo-icon"]      # 7.9.4: the RHEL family's logos package has system-logo-icon
     seen, out = set(), []
     for n in names:
         if NAME_RE.match(n) and n not in seen:
@@ -86,7 +86,10 @@ def find_logo(rel=None, search=SEARCH, override=OVERRIDE_DIR):
                 if not _size_ok(p):
                     continue
                 plain = 1 if re.search(r"mono|symbolic|light|dark", str(p).lower()) else 0   # coloured artwork reads on both themes
-                key = (names.index(stem.lower()), plain, 0 if ext.lower() == ".svg" else 1, str(p))
+                # 7.9.4: of several PNG sizes the largest (AlmaLinux and Rocky ship 16x16 to 256x256 only); before, the
+                # path's alphabetical order chose 16x16
+                m = re.search(r"/(\d+)x\d+(?:@\d+)?/", str(p))
+                key = (names.index(stem.lower()), plain, 0 if ext.lower() == ".svg" else 1, -int(m[1]) if m else 0, str(p))
                 if best is None or key < best[0]:
                     best = (key, p)
     return best[1] if best else None
