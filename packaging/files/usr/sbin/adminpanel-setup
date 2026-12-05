@@ -115,7 +115,7 @@ step_ssh_local() {
     if grep -q '^Match Address .* Group ' "$f" 2>/dev/null; then
         echo "already set up and limited to a group (see: sudo adminpanel-setup ssh-restrict)"; return 0
     fi
-    eff=$($sshd -T -C user=root,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22 2>/dev/null | awk '$1=="passwordauthentication"{print $2}')
+    eff=$($sshd -T -C user=root,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22 2>/dev/null | awk 'tolower($1)=="passwordauthentication"{print tolower($2)}')
     if [ "$eff" = "yes" ]; then echo "already allowed for connections from this machine"; return 0; fi
     [ -d /etc/ssh/sshd_config.d ] || die "this SSH server has no sshd_config.d folder. Add this to /etc/ssh/sshd_config by hand: Match Address 127.0.0.1,::1 / PasswordAuthentication yes / Match all"
     cat > "$f" <<EOF
@@ -132,8 +132,8 @@ EOF
     fi
     rm -f "$chk"
     systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
-    eff=$($sshd -T -C user=root,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22 2>/dev/null | awk '$1=="passwordauthentication"{print $2}')
-    remote=$($sshd -T -C user=root,host=example,addr=192.0.2.10,laddr=192.0.2.1,lport=22 2>/dev/null | awk '$1=="passwordauthentication"{print $2}')
+    eff=$($sshd -T -C user=root,host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22 2>/dev/null | awk 'tolower($1)=="passwordauthentication"{print tolower($2)}')
+    remote=$($sshd -T -C user=root,host=example,addr=192.0.2.10,laddr=192.0.2.1,lport=22 2>/dev/null | awk 'tolower($1)=="passwordauthentication"{print tolower($2)}')
     echo "password sign-in from this machine: ${eff:-unknown}; from other machines: ${remote:-unknown}"
     echo "Linux accounts still need a password to use these tools (for example: sudo passwd YOURNAME)."
 }

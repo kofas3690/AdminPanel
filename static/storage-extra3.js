@@ -58,7 +58,7 @@
     if (!force && box.contains(document.activeElement) && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
     box.replaceChildren();
     const I = INV.iscsi || { available: false };
-    if (!I.available) { note(box, "open-iscsi isn't installed: sudo apt install -y open-iscsi", "warn"); return; }
+    if (!I.available) { note(box, apPkg("open-iscsi") + " isn't installed: " + apInstall("open-iscsi"), "warn"); return; }
     if (I.error) note(box, "Could not read the iSCSI state: " + I.error, "crit");
 
     const init = el("p"); init.append("This server's initiator name: ");
@@ -184,7 +184,7 @@
     const box = $("tab-mpath");
     box.replaceChildren();
     const M = INV.multipath || { available: false, maps: [] };
-    if (!M.available) { note(box, "multipath-tools isn't installed: sudo apt install -y multipath-tools", "warn"); return; }
+    if (!M.available) { note(box, apPkg("multipath-tools") + " isn't installed: " + apInstall("multipath-tools"), "warn"); return; }
     if (M.error) note(box, "Could not read the multipath state: " + M.error, "crit");
     const card = el("div", "vcard");
     const head = el("p");

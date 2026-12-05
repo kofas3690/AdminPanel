@@ -82,7 +82,13 @@ def search(q: str, user: str = Depends(current_user)):
     q = q.strip()
     if not TERM_RE.fullmatch(q):
         raise HTTPException(400, "Search for 2 to 40 letters, digits, spaces or . + _ -")
+    hint = ""
     if updates.tool() == "dnf":
+        import osfamily
+        alt = osfamily.FEDORA_NAMES.get(q.lower())
+        if alt:                          # 7.9.1: a Debian name: search for Fedora's, and say so
+            hint = f"On this system {q} is called {alt}."
+            q = alt
         d = updates.query("search", *q.split())
         if d.get("error"):
             raise HTTPException(400, str(d["error"])[:300])
@@ -91,7 +97,7 @@ def search(q: str, user: str = Depends(current_user)):
                 "version": have[x["name"]]["version"] if x["name"] in have else ""}
                for x in d.get("results", []) if isinstance(x, dict) and valid_name(x.get("name"))][:MAX_RESULTS]
         out.sort(key=lambda x: (q.lower() not in x["name"].lower(), x["name"]))
-        return {"results": out, "capped": bool(d.get("capped"))}
+        return {"results": out, "capped": bool(d.get("capped")), "hint": hint}
     r = run([APT_CACHE, "search", "--"] + q.split())
     have = installed_map()
     out = []

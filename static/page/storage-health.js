@@ -19,7 +19,7 @@ async function loadHealth(fresh) {
     body.replaceChildren();
     $("hwhen").textContent = d.t ? "Last read " + new Date(d.t * 1000).toLocaleTimeString([], { timeStyle: "short" }) : "";
     if (!d.installed) {
-      $("hnote").textContent = "The smartmontools package is not installed, so disk health can't be read. Install it with: sudo apt install smartmontools";
+      $("hnote").textContent = "The smartmontools package is not installed, so disk health can't be read. Install it with: " + apInstall("smartmontools");
       $("hnote").hidden = false;
     }
     if (!d.disks.length) {

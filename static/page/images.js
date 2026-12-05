@@ -111,7 +111,7 @@ function card(im) {
 
 function draw() {
   const d = data, box = $("rows"); box.replaceChildren();
-  if (!d.installed) { $("banner").textContent = "Docker is not installed on this machine. Install the package docker.io on the Packages page."; return; }
+  if (!d.installed) { $("banner").textContent = "Docker is not installed on this machine. Install the package " + apPkg("docker.io") + " on the Packages page."; return; }
   if (!d.running) { $("banner").textContent = "Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". Start the docker service on the Services page."; return; }
   $("summary").hidden = $("listbox").hidden = $("bar").hidden = false;
   $("banner").textContent = d.disk ? "Images use " + d.disk.size + " of disk; " + d.disk.reclaimable + " could be freed by removing the unused ones." : "";

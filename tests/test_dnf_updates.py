@@ -142,6 +142,10 @@ check(by["curl"] == {"name": "curl", "suite": "updates", "new": "8.9.1-3.fc43", 
 check(by["openssl-libs"]["old"] == "1:3.2.1-2.fc43" and by["openssl-libs"]["security"] and not by["kernel"]["security"], "epochs and security")
 check(by["kernel"]["old"] == "6.17.7-300.fc43", "the newest installed kernel is the old version")
 check(3590 <= u["cache_age"] <= 3700, f"cache age from the newest repomd.xml {u['cache_age']}")
+(cache / "updates-abc" / "attrs").mkdir()            # 7.9.1: dnf 5 touches this on a check that finds nothing new
+os.utime(cache / "updates-abc" / "attrs", (time.time() - 60, time.time() - 60))
+check(55 <= dnfquery.cache_age() <= 120, f"a check without new metadata still counts (dnf 5's attrs) {dnfquery.cache_age()}")
+os.utime(cache / "updates-abc" / "attrs", (time.time() - 7200, time.time() - 7200))
 check("-C" in log.read_text().splitlines()[0].split(), "list reads the cache only (-C)")
 p = dnfquery.plan("install", "htop")
 check(p["add"] == ["htop", "hwloc-libs", "lm_sensors-libs"] and p["remove"] == [] and p["error"] == "", f"plan install {p}")
@@ -167,6 +171,32 @@ check(oct(dnfquery.FLAG.stat().st_mode & 0o777) == "0o644", "everyone may read t
 (bin_ / "nr").write_text("No core libraries or services have been updated since boot-up.\n")
 fake.write_text(fake.read_text().replace("*needs-restarting*) cat {}/nr; exit 1 ;;".format(bin_), "*needs-restarting*) cat {}/nr; exit 0 ;;".format(bin_)))
 check(dnfquery.mark_reboot() == "no restart needed" and not dnfquery.FLAG.exists() and not dnfquery.PKGS.exists(), "and removes them when none is needed")
+check("--disablerepo=*" in [l for l in log.read_text().splitlines() if "needs-restarting" in l][-1].split(),
+      "7.9.1: needs-restarting is asked with every repository off, so it downloads nothing")
+# 7.9.1: dnf cannot answer (on Fedora 45 it timed out downloading ~80 MB): rpm's install times decide
+fake.write_text(fake.read_text().replace("*needs-restarting*) cat {}/nr; exit 0 ;;".format(bin_), "*needs-restarting*) exit 124 ;;"))
+boot = dnfquery.boot_time()
+check(isinstance(boot, int) and boot > 0, "the boot time is read")
+real_rpm = dnfquery.RPM
+rq = bin_ / "rpmq"
+rq.write_text(f"#!/bin/sh\nprintf 'package kernel is not installed\\nkernel-core\\t{boot + 50}\\nkernel-core\\t{boot - 9000}\\nglibc\\t{boot - 100}\\nsystemd\\t{boot + 10}\\n'\n")
+rq.chmod(0o755); dnfquery.RPM = str(rq)
+check(dnfquery.mark_reboot() == "restart needed: kernel-core, systemd" and dnfquery.PKGS.read_text() == "kernel-core\nsystemd\n",
+      "core packages installed after the start need a restart")
+rq.write_text(f"#!/bin/sh\nprintf 'kernel-core\\t{boot - 50}\\nglibc\\t{boot - 100}\\n'\n")
+check(dnfquery.mark_reboot() == "no restart needed" and not dnfquery.FLAG.exists(), "none after the start: no restart")
+rq.write_text("#!/bin/sh\nexit 1\n")
+check(dnfquery.mark_reboot() == "could not tell whether a restart is needed", "rpm cannot answer either: says so, without blaming a missing tool")
+dnfquery.RPM = real_rpm
+# 7.9.1: dnf 5 refusing to remove a protected package gives its reason on the next line
+check(dnfquery.first_error("Failed to resolve the transaction:\nProblem: The operation would result in removing the following protected packages: sudo\n")
+      == "Problem: The operation would result in removing the following protected packages: sudo", "the reason, not just the heading")
+check(dnfquery.first_error("Error: Unable to find a match: nosuch\n") == "Error: Unable to find a match: nosuch", "other errors as before")
+# 7.9.1: dnf 5 writes the size line to stderr
+fake.write_text(fake.read_text().replace('*"install -- htop"*) cat {}/tx4; exit 1 ;;'.format(bin_),
+    '*"install -- htop"*) grep -v "^Total size\\|^After this\\|^Installed size\\|^Total download" {}/tx4; echo "After this operation, 3 MiB extra will be used (install 3 MiB, remove 0 B)." >&2; exit 1 ;;'.format(bin_)))
+p = dnfquery.plan("install", "htop")
+check(p["size"].startswith("After this operation, 3 MiB extra"), f"the plan's size from stderr {p['size']!r}")
 r = subprocess.run([sys.executable, "-I", "dnfquery.py", "plan", "install"], capture_output=True, text=True)
 check(r.returncode == 2 and "usage" in r.stderr, "the command line refuses wrong arguments")
 
@@ -286,7 +316,7 @@ def make(procs, locks=()):
         f = [x.get("state", "S"), x.get("ppid", 1), x.get("pgrp", pid), 1, x.get("tty", 0), x.get("tpgid", -1)] + [0] * 13 + [int(940 * HZ)] + [0] * 5
         (dd / "stat").write_text(f"{pid} ({x['comm']}) " + " ".join(str(v) for v in f) + "\n")
         (dd / "status").write_text("Uid:\t0\t0\t0\t0\n")
-        (dd / "cmdline").write_bytes((x["comm"] + "\0").encode())
+        (dd / "cmdline").write_bytes(("\0".join(x.get("cmdline", [x["comm"]])) + "\0").encode())
         (dd / "cgroup").write_text(x.get("cgroup", "0::/user.slice") + "\n")
     st_ = os.stat(lk)
     (p / "locks").write_text("".join(f"1: POSIX  ADVISORY  WRITE {pid} {os.major(st_.st_dev):02x}:{os.minor(st_.st_dev):02x}:{st_.st_ino} 0 EOF\n" for pid in locks))
@@ -295,12 +325,23 @@ def make(procs, locks=()):
 pts = (136 << 8) | 3
 r = make({1: dict(comm="systemd"), 10: dict(comm="bash", tty=pts, tpgid=11), 11: dict(comm="dnf", ppid=10, tty=pts, tpgid=11, pgrp=11)})
 check(len(r) == 1 and r[0]["program"] == "dnf" and r[0]["kind"] == "waiting" and r[0]["tty"] == "pts/3", f"dnf waiting for an answer {r}")
+check('"Is this ok [y/N]:"' in r[0]["hint"] and "[Y/n]" not in r[0]["hint"], f"7.9.1: the hint quotes dnf's question {r[0]['hint']}")
+r = make({1: dict(comm="systemd"), 16: dict(comm="dnf", ppid=1, cmdline=["/usr/bin/dnf", "-q", "-C", "check-update"])})
+check(r == [], "7.9.1: dnf reading only its cache (the panel's own list) is not busy")
+r = make({1: dict(comm="systemd"), 16: dict(comm="dnf", ppid=1, cmdline=["/usr/bin/dnf", "-C", "install", "x"])}, locks=[16])
+check(len(r) == 1 and r[0]["kind"] == "installing", "but with a lock it is")
 r = make({1: dict(comm="systemd"), 11: dict(comm="dnf5", ppid=1)}, locks=[11])
 check(len(r) == 1 and r[0]["kind"] == "installing" and r[0]["locks"] == ["rpm database"], f"dnf holding the rpm lock is installing {r}")
 r = make({1: dict(comm="systemd"), 12: dict(comm="dnf-automatic", ppid=1, cgroup="0::/system.slice/dnf-automatic.service")})
 check(len(r) == 1 and r[0]["kind"] == "automatic", "dnf-automatic is automatic updates")
 r = make({1: dict(comm="systemd"), 13: dict(comm="dnf", ppid=1, cgroup="0::/system.slice/adminpanel-apt-job.service")})
 check(r[0]["kind"] == "panel", "the panel's own job")
+r = make({1: dict(comm="systemd"), 15: dict(comm="packagekitd", ppid=1, cgroup="0::/system.slice/packagekit.service")})
+check(r == [], "7.9.1: an idle PackageKit daemon (always running on a desktop) is not busy")
+r = make({1: dict(comm="systemd"), 15: dict(comm="packagekitd", ppid=1, cgroup="0::/system.slice/packagekit.service")}, locks=[15])
+check(len(r) == 1 and r[0]["kind"] == "automatic", "but holding the rpm lock it is: automatic updates")
+check('ok "network settings are shown; changing them from the panel comes to Fedora in 7.6.0"' not in Path("packaging/files/usr/sbin/adminpanel-selfcheck").read_text(),
+      "7.9.1: the self-check no longer says interfaces come in 7.6.0")
 r = make({1: dict(comm="systemd"), 14: dict(comm="apt", ppid=1)})
 check(r == [], "apt is not looked for on Fedora")
 import actions

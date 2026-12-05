@@ -131,6 +131,34 @@ vp["firewalld"]("delete", "allow", "from", "10.77.0.0/24", "to", "10.77.0.1", "p
 check(("/usr/bin/firewall-cmd", "--permanent", "--zone=FedoraServer", "--remove-rich-rule=" + rule) in calls, "and closed again")
 check(vp["firewalld"]("allow", "5432/tcp") is None, "nothing else is made")
 
+# 7.9.1, found on Fedora 45 with SELinux enforcing: networkd may not read keys labelled var_lib_t
+wg = state_dir / "wg"; wg.mkdir(exist_ok=True)
+seen = []
+net["run"] = lambda *a: (seen.append(a), subprocess.CompletedProcess(a, 0, "", ""))[1]
+net["SELINUX_ENFORCE"] = d / "no-selinux"
+net["label_keys"]()
+check(seen == [], "no SELinux: nothing is labelled")
+net["SELINUX_ENFORCE"] = osr; net["CHCON"] = sys.executable
+net["label_keys"]()
+check(seen == [(sys.executable, "-R", "-t", "etc_t", str(wg))], f"SELinux: the key folder gets networkd's label {seen}")
+check("label_keys()" in Path("packaging/live/sbin/adminpanel-net").read_text().split("def fix_key_modes")[1].split("\ndef ")[0],
+      "every time the keys are made ready for networkd")
+post = Path("packaging/rpm/post.sh").read_text()
+check("semanage fcontext -a -t etc_t '/var/lib/adminpanel/wg(/.*)?'" in post and "restorecon -R /var/lib/adminpanel/wg" in post,
+      "the .rpm adds a lasting rule")
+journal = ("adminvpn: netdev ready\nadminvpn: Failed to read private key from '/var/lib/adminpanel/wg/adminvpn.f5064f07.key', "
+           "ignoring network device: Permission denied\nenp1s0: Gained carrier\n")
+net["run"] = lambda *a: subprocess.CompletedProcess(a, 0, journal if a[0] == "journalctl" else "", "")
+why = net["networkd_reason"]({"adminvpn"})
+check(why.startswith("adminvpn: Failed to read private key") and "Permission denied" in why, f"networkd's own reason is found {why!r}")
+check(net["networkd_reason"]({"wg1"}) == "", "and only for the interfaces asked about")
+def no_journal(*a):
+    raise FileNotFoundError(a[0])
+net["run"] = no_journal
+check(net["networkd_reason"]({"adminvpn"}) == "", "no journal: no reason, and no error")
+net["run"] = fake_run
+check("systemd-networkd said:" in Path("packaging/live/sbin/adminpanel-net").read_text(), "the error says it instead of blaming the module")
+
 import osfamily
 check(not {"/vpn.html", "/proxy.html"} & set(osfamily.later("fedora")), "VPN and Proxy are shown on Fedora")
 js = Path("static/page/network.js").read_text()
@@ -139,6 +167,19 @@ check('sudo dnf install -y wireguard-tools' in Path("static/page/vpn.js").read_t
 check("systemd-networkd" in Path("packaging/rpm/build-rpm.sh").read_text(), "the .rpm recommends systemd-networkd")
 setup = Path("packaging/files/usr/sbin/adminpanel-setup").read_text()
 check("not_yet \"\\\"Only through the VPN\\\"\"" not in setup and "/usr/local/sbin/adminpanel-ufw status | grep" in setup, "Only through the VPN works on Fedora")
+
+# 7.9.1, from the Fedora 45 test round
+check(setup.count("tolower($1)==\"passwordauthentication\"") == 3 and '$1=="passwordauthentication"' not in setup,
+      "setup reads sshd -T whatever the case (OpenSSH 10.6 prints PasswordAuthentication)")
+r = subprocess.run(["awk", 'tolower($1)=="passwordauthentication"{print tolower($2)}'], input="PasswordAuthentication yes\nPermitRootLogin no\n",
+                   capture_output=True, text=True)
+check(r.stdout == "yes\n", "and finds the value")
+check('if [ "$1" -ge 2 ]; then' in post and "adminpanel: updated. To check it:  sudo adminpanel-selfcheck" in post,
+      "an update or downgrade does not say to run setup again")
+sc = Path("packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
+check("elif rpm -q systemd-networkd" in sc and "VPNs (only needed for that): sudo systemctl enable --now systemd-networkd\"" in sc,
+      "systemd-networkd installed but off: only the command to start it")
+check("fedoraproject.org/static/hotspot.txt" in Path("network.py").read_text(), "the proxy test asks Fedora's servers on Fedora")
 
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

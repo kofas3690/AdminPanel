@@ -899,6 +899,15 @@ def nm_restore():
         was = []
     NMDIR.mkdir(parents=True, exist_ok=True)
     before = {p.name for p in d.glob(NM_PREFIX + "*.nmconnection")}
+    def text(p):
+        try:
+            return p.read_bytes()
+        except OSError:
+            return None
+    # 7.9.1: the connections whose saved settings the change altered. NetworkManager keeps running a connection's
+    # applied settings until it is activated again, so putting the file back is not enough when the UUID is the same.
+    changed = {f[:-len(".nmconnection")] for f in before | {p.name for p in NMDIR.glob(NM_PREFIX + "*.nmconnection")}
+               if text(d / f) != text(NMDIR / f)}
     for p in NMDIR.glob(NM_PREFIX + "*.nmconnection"):
         if p.name not in before:
             p.unlink()
@@ -908,7 +917,7 @@ def nm_restore():
     run(NMCLI, "connection", "reload")
     now = {a["device"]: a["uuid"] for a in nm_active()}
     for a in was:                        # each device back on the connection it had, the machine's own or the panel's
-        if a["device"] != "lo" and now.get(a["device"]) != a["uuid"]:
+        if a["device"] != "lo" and (now.get(a["device"]) != a["uuid"] or a["name"] in changed):
             run(NMCLI, "--wait", "30", "connection", "up", "uuid", a["uuid"])
     for a in nm_active():               # a device the panel made that was not there before
         if a["name"].startswith(NM_PREFIX) and a["device"] not in {w["device"] for w in was} \
@@ -1150,8 +1159,11 @@ def cmd_apply():
             fix_key_modes()
             reload_and_reconfigure(all_names(old) | all_names(new))
             missing = wait_for_devices(virtual_names(new))
-            need(not missing, "these interfaces were not created: " + ", ".join(sorted(missing))
-                 + (" (is the WireGuard kernel module available?)" if missing & set(new["wireguard"]) else ""))
+            if missing:                  # 7.9.1: say networkd's own reason when it gave one
+                why = networkd_reason(missing)
+                raise Bad("these interfaces were not created: " + ", ".join(sorted(missing))
+                          + (f" (systemd-networkd said: {why})" if why
+                             else " (is the WireGuard kernel module available?)" if missing & set(new["wireguard"]) else ""))
             live_sync(peers_only)
             warnings = sync_relay(new)
         except Exception as e:
@@ -1182,7 +1194,9 @@ def cmd_revert():
 
 
 def cmd_rollback():
-    do_rollback()
+    # 7.9.1: say in the journal what the timer did (journalctl -u adminpanel-net-rollback)
+    print("the change was not kept in time: the earlier network settings were put back" if do_rollback()
+          else "nothing was waiting to be put back")
 
 
 def cmd_connections():
@@ -1255,6 +1269,34 @@ def fix_key_modes():
             if st.st_gid != gid or (st.st_mode & 0o777) != 0o640:
                 os.chown(f, 0, gid)
                 os.chmod(f, 0o640)
+    label_keys()
+
+
+SELINUX_ENFORCE = Path("/sys/fs/selinux/enforce")
+CHCON = "/usr/bin/chcon"
+
+
+def label_keys():
+    """7.9.1: with SELinux on (Fedora, the RHEL family), systemd-networkd may not read a file labelled var_lib_t, and
+    the VPN is never created ("Failed to read private key ... Permission denied"). Give the key folder the label of
+    networkd's own key files in /etc/systemd/network. The .rpm also adds a lasting rule for it (packaging/rpm/post.sh)."""
+    if not (SELINUX_ENFORCE.exists() and os.path.exists(CHCON) and WG_DIR.is_dir()):
+        return
+    try:
+        run(CHCON, "-R", "-t", "etc_t", str(WG_DIR))
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def networkd_reason(names):
+    """systemd-networkd's own words about why an interface was not made, from its last minute of journal."""
+    try:
+        out = run("journalctl", "-u", "systemd-networkd", "--since", "-2min", "-o", "cat", "--no-pager").stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    said = [line.strip() for line in out.splitlines()
+            if any(line.strip().startswith(n + ":") for n in names) and ("Failed" in line or "ignoring" in line)]
+    return said[-1][:240] if said else ""
 
 
 def cmd_wg_key():

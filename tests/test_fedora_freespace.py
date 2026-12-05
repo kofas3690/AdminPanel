@@ -137,5 +137,15 @@ osfamily.family = real_family
 doc = open("docs/mobile-api-v1.md").read()
 check("## 41. Fedora and the RHEL family (since 7.3.1)" in doc and "package_tool" in doc, "the contract has section 41")
 
+# 7.9.1, found on Fedora 45's btrfs: free space read straight after removing packages was even smaller than before
+seq = iter([100, 90, 500, 1100, 1100, 1100])
+ns["free_now"] = lambda: next(seq)
+import json as _json
+ns["settled_free"].__defaults__ = (5.0, 0.01)
+out.clear()
+ns["done"]("Removed 62 unused packages.", 100)
+got = _json.loads(out[-1])
+check(got["freed_bytes"] == 1000 and got["free"] == 1100, f"the figure is read once the file system has caught up {got}")
+
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

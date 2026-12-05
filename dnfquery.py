@@ -12,7 +12,10 @@ writes the restart flag after a job. Standard library only, so `python3 -I /opt/
   check install|remove NAME exit 0 if the change may start; else exit 4 and the reason (used by adminpanel-apt)
   self                      JSON: the newest AdminPanel the adminpanel repository offers (7.8.0), from dnf's cache
   mark-reboot               after a job: dnf needs-restarting -r; writes /run/reboot-required(.pkgs) as Ubuntu does,
-                            so every page that knows Ubuntu's flag sees it, or removes them when no restart is needed
+                            so every page that knows Ubuntu's flag sees it, or removes them when no restart is needed.
+                            7.9.1: dnf is asked with every repository off (on first use dnf 5 otherwise downloads
+                            ~80 MB of metadata it does not need, and timed out); if it cannot answer, the same check
+                            is made with rpm: a core package installed after the machine started.
 
 The flag files are Debian's convention; nothing else writes them on Fedora, so the panel owns them there."""
 import json, os, re, subprocess, sys, time
@@ -40,6 +43,9 @@ HEADER = re.compile(r"^(installing|upgrading|updating|reinstalling|removing|eras
                     r"( (dependencies|weak dependencies|dependent packages|unused dependencies|group/module packages))?$")
 SECTION = {"installing": "add", "upgrading": "upgrade", "updating": "upgrade", "reinstalling": "upgrade",
            "removing": "remove", "erasing": "remove", "downgrading": "downgrade"}
+# 7.9.1: the packages after whose update dnf's needs-restarting -r says to restart (dnf 4 and 5 use this list)
+NEED_REBOOT = ("kernel", "kernel-core", "kernel-rt", "glibc", "linux-firmware", "systemd", "dbus", "dbus-broker",
+               "dbus-daemon", "microcode_ctl", "zlib", "zlib-ng-compat")
 SIZE = re.compile(r"^(After this operation|Installed size|Freed space|Total size|Total download size)\b")
 
 
@@ -156,10 +162,12 @@ def _run(args, timeout=180):
 
 
 def cache_age(now=None):
+    """Seconds since dnf last fetched or checked its package lists. 7.9.1: dnf 5 rewrites repomd.xml only when the
+    repository changed; each check updates the repository's attrs folder instead."""
     newest = 0
     for c in CACHES:
         try:
-            for p in c.glob("*/repodata/repomd.xml"):
+            for p in list(c.glob("*/repodata/repomd.xml")) + list(c.glob("*/attrs")) + list(c.glob("*/attrs/*")):
                 newest = max(newest, p.stat().st_mtime)
         except OSError:
             continue
@@ -180,9 +188,12 @@ def installed_versions(names):
 
 
 def first_error(text):
-    for l in text.splitlines():
-        s = l.strip()
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    for i, s in enumerate(lines):
         if s.startswith(("Error", "No match", "Failed to resolve", "Problem", "No package", "Cannot", "Argument")):
+            # 7.9.1: dnf 5 says "Failed to resolve the transaction:" and gives the reason on the next line
+            if s.endswith(":") and i + 1 < len(lines) and lines[i + 1].startswith("Problem"):
+                return lines[i + 1][:300]
             return s[:300]
     return ""
 
@@ -222,6 +233,8 @@ def plan(action, name):
         return {"error": "That is not a valid package name"}
     r = _run([DNF, "-C", "--assumeno", action, "--", name])
     t = parse_transaction(r.stdout)
+    if not t["size"]:                    # 7.9.1: dnf 5 writes "After this operation, ..." to stderr
+        t["size"] = next((l.strip()[:120] for l in r.stderr.splitlines() if SIZE.match(l.strip())), "")
     if not any(t[k] for k in ("add", "upgrade", "remove", "downgrade")):
         text = r.stdout + "\n" + r.stderr
         if "Nothing to do" in text or "already installed" in text:
@@ -254,24 +267,55 @@ def own_candidate():
     return {"candidate": vs[-1] if vs else ""}
 
 
+def boot_time():
+    try:
+        for line in open("/proc/stat"):
+            if line.startswith("btime "):
+                return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def rpm_needs_restart():
+    """7.9.1: needs-restarting -r without dnf: (1, [names]) when a core package was installed after the machine
+    started, (0, []) when none was, or (None, []) when it cannot be told."""
+    boot = boot_time()
+    if boot is None:
+        return None, []
+    r = _run([RPM, "-q", "--qf", "%{NAME}\t%{INSTALLTIME}\n", "--"] + list(NEED_REBOOT), 60)
+    seen, newer = False, set()
+    for line in r.stdout.splitlines():
+        p = line.split("\t")
+        if len(p) == 2 and p[0] in NEED_REBOOT and p[1].isdigit():
+            seen = True
+            if int(p[1]) > boot:
+                newer.add(p[0])
+    if not seen:
+        return None, []
+    return (1, sorted(newer)) if newer else (0, [])
+
+
 def mark_reboot():
-    r = _run([DNF, "-q", "needs-restarting", "-r"], 120)
-    if r.returncode == 1:
-        pkgs = parse_needs_restarting(r.stdout)
+    r = _run([DNF, "-q", "--disablerepo=*", "needs-restarting", "-r"], 60)
+    rc, pkgs = r.returncode, parse_needs_restarting(r.stdout)
+    if rc not in (0, 1):
+        rc, pkgs = rpm_needs_restart()
+    if rc == 1:
         if not FLAG.exists():
             FLAG.write_text("*** System restart required ***\n")
         PKGS.write_text("".join(p + "\n" for p in pkgs))
         for p in (FLAG, PKGS):
             os.chmod(p, 0o644)
         return "restart needed: " + (", ".join(pkgs) or "yes")
-    if r.returncode == 0:
+    if rc == 0:
         for p in (FLAG, PKGS):
             try:
                 p.unlink()
             except OSError:
                 pass
         return "no restart needed"
-    return "could not tell (dnf needs-restarting is missing)"
+    return "could not tell whether a restart is needed"
 
 
 def main(argv):

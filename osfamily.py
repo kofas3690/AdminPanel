@@ -47,3 +47,26 @@ def later(fam=None):
 
 def install_command(fam=None):
     return "sudo dnf install" if (fam or family()) == "fedora" else "sudo apt install"
+
+
+# 7.9.1: Debian's package names that Fedora and the RHEL family call something else. Pages and messages name the
+# Debian package; on Fedora they show this name instead, and searching the Packages page for the Debian name finds it.
+FEDORA_NAMES = {
+    "docker.io": "moby-engine", "docker-compose-v2": "docker-compose", "docker-compose-plugin": "docker-compose",
+    "nfs-common": "nfs-utils", "open-iscsi": "iscsi-initiator-utils", "multipath-tools": "device-mapper-multipath",
+    "msmtp-mta": "msmtp", "util-linux-extra": "util-linux", "openssh-client": "openssh-clients",
+    "iproute2": "iproute", "dnsutils": "bind-utils", "procps": "procps-ng", "apache2-utils": "httpd-tools",
+    "python3-venv": "python3", "network-manager": "NetworkManager", "postgresql-client": "postgresql",
+    "mariadb-client": "mariadb", "default-mysql-client": "mariadb",
+}
+
+
+def package_name(name, fam=None):
+    """This family's name for a Debian package name."""
+    return FEDORA_NAMES.get(name, name) if (fam or family()) == "fedora" else name
+
+
+def install_hint(*names, fam=None):
+    """"sudo apt install -y a b", or the dnf command with Fedora's names."""
+    fam = fam or family()
+    return install_command(fam) + " -y " + " ".join(package_name(n, fam) for n in names)

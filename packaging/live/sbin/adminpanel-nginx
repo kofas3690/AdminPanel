@@ -6,7 +6,10 @@ test fails, so a broken file can never take the panel's own port down. Nothing h
 
 7.7.0, Fedora and the RHEL family: sites live in /etc/nginx/conf.d there (already read). With SELinux enforcing, nginx
 may read only files labelled for the web server, so each site's root is checked: a root labelled otherwise (a home
-folder, say) gets a note with the two commands that label it. Nothing is relabelled from here."""
+folder, say) gets a note with the two commands that label it. Nothing is relabelled from here.
+
+7.9.1: each site's ports are checked too (nginx may listen only on ports labelled for the web server; 8081, say, is
+not), and a reload that nginx could not carry out (it keeps its old settings and logs "[emerg]") is reported as failed."""
 import json, os, re, subprocess, sys
 
 DIRS = ("/etc/nginx/sites-enabled", "/etc/nginx/conf.d")
@@ -20,6 +23,9 @@ MAX_BYTES = 400_000
 SELINUX_ENFORCE = "/sys/fs/selinux/enforce"
 WEB_TYPES = ("httpd_sys_content_t", "httpd_sys_rw_content_t", "httpd_sys_ra_content_t", "httpd_sys_script_exec_t",
              "public_content_t", "public_content_rw_t", "httpd_user_content_t")
+SEMANAGE = "/usr/sbin/semanage"
+ERROR_LOG = "/var/log/nginx/error.log"
+WEB_PORT_TYPES = ("http_port_t", "http_cache_port_t")
 FIELDS = ("server_name", "listen", "root", "ssl_certificate", "proxy_pass", "return", "fastcgi_pass")
 
 
@@ -99,9 +105,66 @@ def selinux_note(root):
             f"sudo semanage fcontext -a -t httpd_sys_content_t '{q}(/.*)?' && sudo restorecon -R '{q}'")
 
 
+def port_labels():
+    """{tcp port: SELinux type} from semanage, or None when it cannot be read."""
+    if not os.path.exists(SEMANAGE):
+        return None
+    try:
+        r = subprocess.run([SEMANAGE, "port", "-l"], capture_output=True, text=True, errors="replace", env=ENV,
+                           stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    out = {}
+    for line in r.stdout.splitlines():
+        w = line.split(None, 2)
+        if len(w) != 3 or w[1] != "tcp":
+            continue
+        for part in w[2].split(","):
+            part = part.strip()
+            m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+            if not m:
+                continue
+            lo, hi = int(m[1]), int(m[2] or m[1])
+            if hi - lo > 2000:
+                continue
+            for p in range(lo, hi + 1):
+                out.setdefault(p, w[0])
+    return out
+
+
+def listen_port(spec):
+    """The TCP port of a listen value ("8081", "[::]:8443", "127.0.0.1:80"), or None (a unix socket)."""
+    if spec.startswith("unix:"):
+        return None
+    m = re.search(r"(?:^|:)(\d{1,5})$", spec)
+    if m:
+        return int(m[1])
+    return 80 if not re.search(r"\d", spec) or spec.startswith("[") or re.fullmatch(r"[\d.]+", spec) else None
+
+
+def port_note(ports, labels):
+    """7.9.1: a note for the ports nginx may not listen on under SELinux; "" when fine or unknown."""
+    if labels is None:
+        return ""
+    bad = []
+    for spec in ports:
+        p = listen_port(spec)
+        if p is not None and labels.get(p, "unreserved_port_t" if p >= 1024 else "reserved_port_t") not in WEB_PORT_TYPES:
+            if p not in [b[0] for b in bad]:
+                bad.append((p, labels.get(p, "")))
+    if not bad:
+        return ""
+    words = ", ".join(f"{p} ({t})" if t else str(p) for p, t in bad)
+    cmds = " && ".join(f"sudo semanage port -a -t http_port_t -p tcp {p}" for p, _ in bad)
+    return f"SELinux: nginx may not listen on port {words}. Label it for the web server, then press Reload: {cmds}"
+
+
 def cmd_list():
     sites = []
     enforcing = selinux_enforcing()
+    labels = port_labels() if enforcing else None
     seen = 0
     for d in DIRS:
         try:
@@ -122,7 +185,8 @@ def cmd_list():
             for b in blocks(text):
                 info = parse_block(b)
                 info["file"] = clean(os.path.join(os.path.basename(d), n))
-                info["selinux"] = selinux_note(info["root"]) if enforcing else ""     # 7.7.0
+                notes = [selinux_note(info["root"]), port_note(info["listen"], labels)] if enforcing else []   # 7.7.0, 7.9.1
+                info["selinux"] = " ".join(x for x in notes if x)
                 sites.append(info)
     avail = 0
     try:
@@ -162,10 +226,43 @@ def cmd_reload():
     ok, text = test()
     if not ok:
         die("The configuration has an error, so nginx was NOT reloaded: " + text[:400], 1)
+    try:
+        start = os.path.getsize(ERROR_LOG)
+    except OSError:
+        start = None
     r = run(SYSTEMCTL, "reload", "nginx")
     if r.returncode != 0:
         die("The reload failed: " + clean((r.stderr or r.stdout), 300), 1)
+    bad = reload_errors(start)
+    if bad:
+        hint = ""
+        m = re.search(r"bind\(\) to \S*?:?(\d+) failed \(13: Permission denied\)", bad)
+        if m and selinux_enforcing():
+            hint = f" SELinux does not let nginx use port {m[1]}: sudo semanage port -a -t http_port_t -p tcp {m[1]}"
+        die("nginx could not use the new settings and keeps running the old ones: " + clean(bad, 300) + hint, 1)
     print(json.dumps({"ok": True, "output": text}))
+
+
+def reload_errors(start, wait=2.0):
+    """7.9.1: systemd reports a reload as done once nginx has the signal; if nginx then cannot use the new settings it
+    keeps the old ones and only says so in its error log. Read what it wrote since the reload, for up to `wait` s."""
+    if start is None:
+        return ""
+    import time
+    deadline = time.time() + wait
+    while True:
+        try:
+            with open(ERROR_LOG, "rb") as f:
+                f.seek(start if os.path.getsize(ERROR_LOG) >= start else 0)
+                new = f.read(65536).decode("utf-8", "replace")
+        except OSError:
+            return ""
+        emerg = [line.split("] ", 1)[-1] for line in new.splitlines() if "[emerg]" in line]
+        if emerg:
+            return emerg[-1]
+        if time.time() >= deadline:
+            return ""
+        time.sleep(0.25)
 
 
 def main():

@@ -113,7 +113,7 @@ async function loadInv() {
   if (!INV.tools.lvm) missing.push("lvm2");
   if (!INV.tools.mkfs_xfs) missing.push("xfsprogs");
   $("toolwarn").hidden = !missing.length;
-  $("toolwarn").textContent = missing.length ? "Some tools are missing: sudo apt install -y " + missing.join(" ") : "";
+  $("toolwarn").textContent = missing.length ? "Some tools are missing: " + apInstall.apply(null, missing) : "";
   renderDisks(); renderLvm();
 }
 setInterval(() => {
@@ -364,7 +364,7 @@ function renderLvm() {
   $("vgcreate").disabled = !INV.tools.lvm;
   if (!INV.vgs.length) {
     const p = document.createElement("p"); p.className = "muted";
-    p.textContent = INV.tools.lvm ? "There are no volume groups yet." : "LVM isn't installed: sudo apt install -y lvm2";
+    p.textContent = INV.tools.lvm ? "There are no volume groups yet." : "LVM isn't installed: " + apInstall("lvm2");
     box.appendChild(p);
   }
   for (const vg of INV.vgs) {

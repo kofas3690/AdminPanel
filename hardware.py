@@ -34,7 +34,8 @@ def run(cmd, timeout=10):
 
 def note(tool, why):
     if why == "missing":
-        return f"{tool} is not installed (sudo apt install {PACKAGE_OF.get(tool, tool)})"
+        import osfamily
+        return f"{tool} is not installed ({osfamily.install_hint(PACKAGE_OF.get(tool, tool))})"
     return f"{tool}: {why}"
 
 
@@ -83,7 +84,7 @@ def memory():
     out, why = run(["sudo", "-n", "/usr/sbin/dmidecode", "-t", "memory"], timeout=15)
     if out is None:
         if why == "missing":
-            res["note"] = "dmidecode is not installed (sudo apt install dmidecode), so the memory modules cannot be listed."
+            res["note"] = "dmidecode is not installed (" + __import__("osfamily").install_hint("dmidecode") + "), so the memory modules cannot be listed."
         elif "password" in (why or "") or "not allowed" in (why or "") or "may not run" in (why or ""):
             res["note"] = "Memory module details need a sudo rule that is installed with the package. Upgrade or reinstall the adminpanel package."
         elif "No SMBIOS" in (why or "") or "DMI" in (why or ""):

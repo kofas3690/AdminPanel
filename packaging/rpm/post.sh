@@ -98,6 +98,19 @@ fi
 # 4c. the APT repository's key (7.2.1): where this server uses the AdminPanel APT repository, its key gets the signing
 #     subkey (packaging/debian/postinst). These systems use dnf, not apt, so there is nothing to do here.
 
+# 4d. SELinux (7.9.1): systemd-networkd may not read files labelled var_lib_t, so the VPN keys in /var/lib/adminpanel/wg
+#     get etc_t, the label its own key files in /etc/systemd/network have. The rule keeps the label through a relabel;
+#     the network helper also sets it each time it uses the keys. The rule stays on removal, like the keys themselves.
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+    if command -v semanage >/dev/null 2>&1; then
+        semanage fcontext -a -t etc_t '/var/lib/adminpanel/wg(/.*)?' >/dev/null 2>&1 \
+            || semanage fcontext -m -t etc_t '/var/lib/adminpanel/wg(/.*)?' >/dev/null 2>&1 || true
+    fi
+    if [ -d /var/lib/adminpanel/wg ] && command -v restorecon >/dev/null 2>&1; then
+        restorecon -R /var/lib/adminpanel/wg >/dev/null 2>&1 || true
+    fi
+fi
+
 # 5. services
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
@@ -112,5 +125,9 @@ if [ -d /run/systemd/system ]; then
 fi
 
 echo
-echo "adminpanel: installed. Next step:  sudo adminpanel-setup"
+if [ "$1" -ge 2 ]; then              # 7.9.1: an update (or a downgrade) needs no setup
+    echo "adminpanel: updated. To check it:  sudo adminpanel-selfcheck"
+else
+    echo "adminpanel: installed. Next step:  sudo adminpanel-setup"
+fi
 exit 0

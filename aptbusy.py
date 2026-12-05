@@ -179,6 +179,15 @@ def scan(me=None):
         return b"unattended-upgrade-shutdown" in _bytes(pid, "cmdline", 400)
 
     for pid, st in procs.items():
+        # PackageKit's daemon (behind GNOME Software and Discover) runs all the time on a desktop: it counts only while
+        # it holds the rpm database's lock, that is, while it really changes packages (7.9.1)
+        if rpm and st[0] == "packagekitd" and pid not in holders:
+            continue
+        # 7.9.1: dnf asked only to read its cache (-C, as the panel's own update list does) changes nothing and waits
+        # for no one; it counts only if it holds a lock after all
+        if rpm and st[0] in ("dnf", "dnf5") and pid not in holders \
+                and {b"-C", b"--cacheonly"} & set(_bytes(pid, "cmdline", 1024).split(b"\0")):
+            continue
         if st[0] in watch and not (st[0] == "unattended-upgr" and pid not in holders and idle_shutdown_waiter(pid)):
             t = top(pid)
             roots.setdefault(t, [])
@@ -250,7 +259,8 @@ def scan(me=None):
                       "command": cmd, "user": _uid_name(pid), "started_by": _uid_name(by) if tty else "",
                       "tty": tname, "seconds": max(0, int(up - start / hz)) if up is not None else None,
                       "locks": locks, "kind": kind, "stopped": stopped,
-                      "hint": HINT[kind].format(tty=tname or "?", pid=pid)})
+                      "hint": (HINT[kind].replace('"Do you want to continue? [Y/n]"', '"Is this ok [y/N]:"')   # dnf's question (7.9.1)
+                               if rpm else HINT[kind]).format(tty=tname or "?", pid=pid)})
     return sorted(found, key=lambda x: (x["seconds"] is None, -(x["seconds"] or 0), x["pid"]))
 
 

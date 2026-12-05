@@ -338,7 +338,7 @@ function offDraw() {
   $("osetup").textContent = off.public_key ? [
     "# on the other server, once:",
     `sudo adduser --disabled-password --gecos "" ${u}      # if the user is not there yet`,
-    "sudo apt install rsync                                 # brings rrsync",
+    (apInstall("rsync") + "                              ").slice(0, 55) + "# brings rrsync",
     `sudo -u ${u} mkdir -p ${f} ~${u}/.ssh`,
     `echo '${c.rrsync ? `command="rrsync -wo ${f}",restrict` : "restrict"} ${off.public_key}' | sudo -u ${u} tee -a ~${u}/.ssh/authorized_keys`,
   ].join("\n") : "";

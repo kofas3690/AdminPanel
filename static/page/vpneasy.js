@@ -126,7 +126,7 @@
     const kids = [];
     if (!d.available) {
       kids.push(h("p", { class: "big", text: "WireGuard isn't installed" }),
-        h("p", {}, "Run ", h("code", { text: "sudo apt install -y wireguard-tools" }), " on the server, then reload this page."));
+        h("p", {}, "Run ", h("code", { text: apInstall("wireguard-tools") }), " on the server, then reload this page."));
       box.replaceChildren(...kids);
       return;
     }

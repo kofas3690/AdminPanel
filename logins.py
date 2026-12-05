@@ -14,6 +14,8 @@ import journal
 LAST = None            # normally found on the system path; tests may set a full path
 LAST_HINT = ("The 'last' command is not installed, so past sign-ins can't be listed. Install it with: "
              "sudo apt install util-linux-extra   (on older Ubuntu: sudo apt install util-linux)")
+LAST_HINT_FEDORA = ("The 'last' command is not installed, so past sign-ins can't be listed. Install it with: "
+                    "sudo dnf install -y util-linux")      # 7.9.1
 
 
 def find_last():
@@ -69,12 +71,12 @@ def sessions(limit: int = 200, user: str = Depends(current_user)):
     now = [{"user": u.name, "tty": u.terminal or "", "host": u.host or "", "start": int(u.started)} for u in psutil.users()]
     last = find_last()
     if not last:
-        return {"now": now, "history": [], "note": LAST_HINT}
+        return {"now": now, "history": [], "note": LAST_HINT_FEDORA if __import__("osfamily").family() == "fedora" else LAST_HINT}
     try:
         r = subprocess.run([last, "-w", "-F", "--time-format", "iso", "-n", str(limit)], capture_output=True,
                            encoding="utf-8", errors="replace", timeout=15, env=journal.ENV, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
-        return {"now": now, "history": [], "note": LAST_HINT}
+        return {"now": now, "history": [], "note": LAST_HINT_FEDORA if __import__("osfamily").family() == "fedora" else LAST_HINT}
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "Reading the login record took too long")
     if r.returncode != 0 and not r.stdout:

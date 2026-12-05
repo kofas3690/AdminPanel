@@ -49,8 +49,8 @@ about are listed. Administrators can also write new projects here as <b>stacks</
   publish it on this machine only (<code>"127.0.0.1:3001:3001"</code>) and list it at the top of the file:
   <code>x-adminpanel: {vpn: [3001]}</code>. It goes on the VPN after each deploy, and off when the stack is deleted.</p>
   <p id="nocompose" class="warn" hidden><b>Docker Compose is not installed on this server</b>, so stacks cannot be checked or deployed yet.
-  Install it, then reload this page: <code>sudo apt install docker-compose-v2</code> (Ubuntu), <code>docker-compose</code> (Debian 13)
-  or <code>docker-compose-plugin</code> (Docker's own packages).</p>
+  Install it, then reload this page: <span id="composehow"><code>sudo apt install docker-compose-v2</code> (Ubuntu), <code>docker-compose</code> (Debian 13)
+  or <code>docker-compose-plugin</code> (Docker's own packages)</span>.</p>
   <p><button id="snew" type="button">New stack</button></p>
   <section id="stackform" class="dkform" hidden>
     <h2 id="sftitle">New stack</h2>

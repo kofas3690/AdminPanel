@@ -1,5 +1,5 @@
 import psutil
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from auth import router as auth_router, current_user
 from sshkeys import router as sshkeys_router
@@ -235,6 +235,23 @@ def stats(user: str = Depends(current_user)):
         "mem": psutil.virtual_memory().percent,
         "disk": psutil.disk_usage("/").percent,
     }
+
+
+@app.get("/theme.js", include_in_schema=False)
+def theme_js(request: Request):
+    """7.9.1: the static theme.js, plus this machine's family and package names for a signed-in browser."""
+    import json as _json, osfamily
+    from pathlib import Path as _Path
+    text = (_Path(__file__).parent / "static" / "theme.js").read_text()
+    try:
+        current_user(request)
+        fam = osfamily.family()
+    except Exception:
+        fam = ""
+    if fam:
+        names = osfamily.FEDORA_NAMES if fam == "fedora" else {}
+        text += "\nwindow.AP_PKG = " + _json.dumps({"family": fam, "names": names}) + ";\n"
+    return Response(text, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 
 app.mount("/", NoCacheStatic(directory="static", html=True), name="static")

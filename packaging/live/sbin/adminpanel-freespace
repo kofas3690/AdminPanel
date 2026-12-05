@@ -200,8 +200,27 @@ def free_now():
     return shutil.disk_usage("/").free
 
 
+def settled_free(wait=5.0, step=0.5):
+    """7.9.1: free space once the file system has caught up. On btrfs (Fedora's default) space freed by deleting
+    files shows only after the next commit, so read straight away it could even look smaller. Write everything out,
+    then read until the figure stops changing (at most `wait` seconds)."""
+    import time
+    try:
+        os.sync()
+    except OSError:
+        pass
+    last, end = free_now(), time.time() + wait
+    while time.time() < end:
+        time.sleep(step)
+        now = free_now()
+        if now == last:
+            return now
+        last = now
+    return last
+
+
 def done(what, before, extra=None):
-    after = free_now()
+    after = settled_free()
     d = {"result": what, "freed_bytes": max(0, after - before), "free": after}
     if extra:
         d.update(extra)

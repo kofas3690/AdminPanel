@@ -216,8 +216,10 @@ def proxy_test(body: ProxyTest, user: str = Depends(current_user)):
     if not m or len(m["host"]) > 253 or (m["port"] and not 1 <= int(m["port"]) <= 65535):
         raise HTTPException(400, "A proxy address looks like http://host:3128 (no user name or password)")
     results = []
-    for label, target in (("HTTP", "http://connectivity-check.ubuntu.com/"),
-                          ("HTTPS", "https://archive.ubuntu.com/")):
+    targets = ((("HTTP", "http://fedoraproject.org/static/hotspot.txt"), ("HTTPS", "https://fedoraproject.org/"))
+               if __import__("osfamily").family() == "fedora"            # 7.9.1: the servers dnf itself uses
+               else (("HTTP", "http://connectivity-check.ubuntu.com/"), ("HTTPS", "https://archive.ubuntu.com/")))
+    for label, target in targets:
         try:
             r = subprocess.run(["/usr/bin/curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
                                 "--max-time", "10", "-x", url, target],
@@ -537,7 +539,7 @@ def easy_enable(body: EasyEnable, request: Request, user: str = Depends(current_
     with _easy_lock:
         d = net_state()
         if not d["wg"]["available"]:
-            raise HTTPException(400, "WireGuard is not installed. Run: sudo apt install -y wireguard-tools")
+            raise HTTPException(400, "WireGuard is not installed. Run: " + __import__("osfamily").install_hint("wireguard-tools"))
         if d.get("pending"):
             raise HTTPException(400, WAITING)
         wg = copy.deepcopy(d["state"].get("wireguard", {}))
@@ -781,7 +783,7 @@ def easy_join(body: EasyJoin, request: Request, user: str = Depends(current_user
     with _easy_lock:
         d = net_state()
         if not d["wg"]["available"]:
-            raise HTTPException(400, "WireGuard is not installed. Run: sudo apt install -y wireguard-tools")
+            raise HTTPException(400, "WireGuard is not installed. Run: " + __import__("osfamily").install_hint("wireguard-tools"))
         if d.get("pending"):
             raise HTTPException(400, WAITING)
         wg = copy.deepcopy(d["state"].get("wireguard", {}))

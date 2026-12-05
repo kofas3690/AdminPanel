@@ -1,3 +1,16 @@
+/* 7.9.1: AP_PKG.family and the helpers apPkg(name) / apInstall(name...) give each page this machine's package names
+   and install command (dnf on Fedora and the RHEL family). The server adds window.AP_PKG at the end of this file for a
+   signed-in browser; without it, Debian's names are used, as before. */
+window.apPkg = function (name) {
+  var p = window.AP_PKG || {};
+  return (p.names && p.names[name]) || name;
+};
+window.apInstall = function () {
+  var p = window.AP_PKG || {};
+  var names = Array.prototype.slice.call(arguments).map(window.apPkg);
+  return (p.family === "fedora" ? "sudo dnf install -y " : "sudo apt install -y ") + names.join(" ");
+};
+
 /* Dark / Light theme.
    Loaded first on every page (no "defer"), so the theme is set before anything is drawn.
    The choice is kept in this browser only (localStorage). Dark is the default. */

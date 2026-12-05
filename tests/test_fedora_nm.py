@@ -142,6 +142,32 @@ finally:
 check((nmdir / "adminpanel-eth0.nmconnection").read_text() == kept and not (nmdir / "adminpanel-eth0.30.nmconnection").exists(),
       "reverted to the kept connection, the new VLAN gone")
 
+# 7.9.1, found on Fedora 45: the kept connection is active and only its address changes. The UUID stays the same, so
+# the revert must activate it again, or NetworkManager keeps running the new address.
+active[0] = {"name": "adminpanel-eth0", "uuid": net["nm_uuid"]("eth0"), "device": "eth0"}
+err, out = apply({"items": {"eth0": {"kind": "ethernet", "dhcp4": False, "addresses": ["192.0.2.51/24"]}}, "wireguard": {}})
+check(err is None and "192.0.2.51/24" in (nmdir / "adminpanel-eth0.nmconnection").read_text(), "a new address on the same connection")
+calls.clear()
+real_out = sys.stdout; sys.stdout = io.StringIO()
+try:
+    net["do_rollback"]()                     # what the timer runs when Keep is not pressed
+finally:
+    sys.stdout = real_out
+ups = [c[-1] for c in calls if c[:5] == (sys.executable, "--wait", "30", "connection", "up")]
+check((nmdir / "adminpanel-eth0.nmconnection").read_text() == kept and ups == [net["nm_uuid"]("eth0")],
+      f"the timeout puts the file back and activates the same connection again {ups}")
+calls.clear()
+err, out = apply({"items": {"eth0": {"kind": "ethernet", "dhcp4": True}, "eth0.40": {"kind": "vlan", "link": "eth0", "id": 40, "dhcp4": True}}, "wireguard": {}})
+calls.clear()
+real_out = sys.stdout; sys.stdout = io.StringIO()
+try:
+    net["do_rollback"]()
+finally:
+    sys.stdout = real_out
+ups = [c[-1] for c in calls if c[:5] == (sys.executable, "--wait", "30", "connection", "up")]
+check(ups == [], f"a connection whose file did not change is not taken down and up again {ups}")
+active[0] = {"name": "Wired connection 1", "uuid": "11111111-1111-1111-1111-111111111111", "device": "eth0"}
+
 # NetworkManager not running: refused as before; the VPN path unchanged
 net["nm_running"] = lambda: False
 err, out = apply({"items": {"eth0": {"kind": "ethernet", "dhcp4": False}}, "wireguard": {}})

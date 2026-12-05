@@ -71,6 +71,7 @@ async function search() {
   try {
     const d = await api("/api/packages/search?q=" + encodeURIComponent(q));
     const b = $("results"); b.textContent = "";
+    if (d.hint) row(b, [d.hint, "", ""]);                       // 7.9.1: a Debian name on Fedora
     if (!d.results.length) { row(b, ["No packages found.", "", ""]); return; }
     for (const x of d.results) {
       const act = x.installed ? (() => { const s = document.createElement("span"); s.className = "pill"; s.textContent = "Installed " + x.version; return s; })() : btn("Install…", () => showPlan("install", x.name));

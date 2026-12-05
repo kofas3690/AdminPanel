@@ -161,7 +161,6 @@ else note "no panel administrator yet. Run: sudo adminpanel-setup user"; fi
 
 # ---- optional features ----
 if [ "$FAMILY" = fedora ]; then
-    ok "network settings are shown; changing them from the panel comes to Fedora in 7.6.0"
     # SELinux and firewalld, as Fedora ships them: the panel needs one boolean, a web port, and its port open
     if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" != Disabled ]; then
         if [ "$(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $NF}')" = on ]; then ok "SELinux ($(getenforce)) lets the web server reach the panel"
@@ -240,10 +239,12 @@ if [ "$FAMILY" = fedora ]; then
     if systemctl is-active --quiet NetworkManager; then ok "NetworkManager runs (the Network page changes interfaces through it)"
     else note "NetworkManager is not running, so the Network page only shows interfaces: sudo systemctl enable --now NetworkManager"; fi
     if systemctl is-active --quiet systemd-networkd; then ok "systemd-networkd runs (for the VPN page)"
+    elif rpm -q systemd-networkd >/dev/null 2>&1; then    # 7.9.1: Fedora ships it, turned off
+        note "systemd-networkd is not running, so the VPN page cannot make VPNs (only needed for that): sudo systemctl enable --now systemd-networkd"
     else note "systemd-networkd is not running, so the VPN page cannot make VPNs (only needed for that): $INSTALL systemd-networkd && sudo systemctl enable --now systemd-networkd"; fi
     smoke "update helper (dnf)" /usr/local/sbin/adminpanel-apt query list
     if dnf -q needs-restarting --help >/dev/null 2>&1; then ok "dnf needs-restarting works (Restart required after updates)"
-    else note "dnf needs-restarting is missing, so only a new kernel counts as needing a restart: $INSTALL dnf5-plugins (or dnf-plugins-core)"; fi
+    else note "dnf needs-restarting is missing, so the panel tells a needed restart from the install times of the core packages (7.9.1); for dnf's own check: $INSTALL dnf5-plugins (or dnf-plugins-core)"; fi
 fi
 echo
 echo "$fails failed, $warns warnings"
