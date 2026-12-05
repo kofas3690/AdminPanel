@@ -394,7 +394,6 @@ step_remote_enable() {
 # "update" (refresh the package lists) or "upgrade" (install the updates). Off until switched on here.
 REMOTE_APT_RULE=/etc/sudoers.d/adminpanel-remote-apt
 step_remote_updates() {
-    not_yet "Running this machine's updates from another panel" 7.3.0
     local tmp
     case "${1:-show}" in
         on)

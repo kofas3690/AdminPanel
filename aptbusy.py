@@ -18,7 +18,10 @@ it seems to be doing:
               (such as "Do you want to continue? [Y/n]")
   busy        anything else
 With sudo, apt often gets a terminal of its own; the terminal shown is the one the person typed in.
-On a machine that hides other users' processes (/proc mounted with hidepid), a lock holder may show only its number."""
+On a machine that hides other users' processes (/proc mounted with hidepid), a lock holder may show only its number.
+
+7.3.0, Fedora and the RHEL family: it looks for dnf, dnf5, yum, rpm, dnf-automatic and PackageKit instead, and for
+whatever holds the rpm database's lock. "installing" there means holding that lock (dnf changes packages itself)."""
 import os, pwd, sys
 from pathlib import Path
 
@@ -27,6 +30,21 @@ WATCH = {"apt", "apt-get", "aptitude", "dpkg", "unattended-upgr"}
 METHODS = {"http", "https", "store", "gpgv", "copy", "file", "rred", "cdrom", "mirror", "ftp", "tor+http", "tor+https"}
 LOCKS = {"/var/lib/dpkg/lock-frontend": "dpkg frontend", "/var/lib/dpkg/lock": "dpkg",
          "/var/lib/apt/lists/lock": "package lists", "/var/cache/apt/archives/lock": "downloads"}
+RPM_WATCH = {"dnf", "dnf5", "yum", "rpm", "dnf-automatic", "dnf5-automatic", "packagekitd"}
+RPM_LOCKS = {"/usr/lib/sysimage/rpm/.rpm.lock": "rpm database", "/var/lib/rpm/.rpm.lock": "rpm database"}
+RPM_AUTO = {"dnf-automatic", "dnf5-automatic", "packagekitd"}
+
+
+def _fedora():
+    try:
+        try:
+            import osfamily
+        except ImportError:               # run on its own (python3 -I /opt/adminpanel/aptbusy.py): it sits beside this file
+            sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+            import osfamily
+        return osfamily.family() == "fedora"
+    except Exception:
+        return False
 HINT = {
     "panel": "The panel's own update job. Follow it on the Software updates page; it ends by itself.",
     "automatic": "Automatic updates are running. Wait for them to finish, usually a few minutes.",
@@ -79,10 +97,10 @@ def _uid_name(pid):
     return "?"
 
 
-def lock_holders():
-    """{pid: [lock names]} from /proc/locks, for apt's lock files."""
+def lock_holders(locks=None):
+    """{pid: [lock names]} from /proc/locks, for apt's lock files (or the rpm database's, on Fedora)."""
     want = {}
-    for path, name in LOCKS.items():
+    for path, name in (locks or LOCKS).items():
         try:
             st = os.stat(path)
         except OSError:
@@ -143,12 +161,14 @@ def scan(me=None):
         return out
 
     mine = set(chain(me) + [me]) if me else set()
-    holders = lock_holders()
+    rpm = _fedora()
+    watch = RPM_WATCH if rpm else WATCH
+    holders = lock_holders(RPM_LOCKS if rpm else LOCKS)
 
     def top(pid):                         # the outermost apt program this pid belongs to
-        t = pid if pid in procs and procs[pid][0] in WATCH else None
+        t = pid if pid in procs and procs[pid][0] in watch else None
         for a in chain(pid):
-            if procs[a][0] in WATCH:
+            if procs[a][0] in watch:
                 t = a
         return t
 
@@ -159,7 +179,7 @@ def scan(me=None):
         return b"unattended-upgrade-shutdown" in _bytes(pid, "cmdline", 400)
 
     for pid, st in procs.items():
-        if st[0] in WATCH and not (st[0] == "unattended-upgr" and pid not in holders and idle_shutdown_waiter(pid)):
+        if st[0] in watch and not (st[0] == "unattended-upgr" and pid not in holders and idle_shutdown_waiter(pid)):
             t = top(pid)
             roots.setdefault(t, [])
     for pid, names_ in holders.items():
@@ -198,6 +218,18 @@ def scan(me=None):
             tty, by = procs[a][4], a
         if "adminpanel-apt-job" in cgroup:
             kind = "panel"
+        elif rpm:
+            if comm in RPM_AUTO or "dnf-automatic" in cgroup or "dnf5-automatic" in cgroup or "packagekit" in cgroup \
+                    or any(procs[a][0] in RPM_AUTO for a in anc):
+                kind = "automatic"
+            elif stopped:
+                kind = "stopped"
+            elif locks or comm == "rpm" or "rpm" in sub:
+                kind = "installing"
+            elif ttynr and tpgid == pgrp:
+                kind = "waiting"
+            else:
+                kind = "busy"
         elif comm == "unattended-upgr" or "apt-daily" in cgroup or "unattended-upgrades" in cgroup \
                 or any(procs[a][0] in ("unattended-upgr", "apt.systemd.dai") for a in anc):
             kind = "automatic"

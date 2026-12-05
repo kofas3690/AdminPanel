@@ -126,6 +126,8 @@ def classify(a):
 def security_names():
     """Names of packages with a pending security update (a few seconds of work, so it runs every 10 minutes)."""
     import updates
+    if updates.tool() == "dnf":           # 7.3.0
+        return sorted({p["name"] for p in updates.upgradable()[0] if p.get("security")})
     r = updates.subprocess.run(["/usr/bin/apt", "list", "--upgradable"], capture_output=True, text=True, timeout=60, env=updates.ENV)
     out = []
     for line in r.stdout.splitlines():

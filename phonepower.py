@@ -87,7 +87,7 @@ def state(request: Request, user: str = Depends(current_user)):
     c = _caps(request, user)
     return reply(request, {"host": socket.gethostname(), "allowed": enabled(), "can_now": bool(c.get("power_now")),
                            "can_request": bool(c.get("approval_request")), "update_running": actions.update_running() or "",
-                           "reboot_required": Path("/run/reboot-required").exists(), "pending": _pending()})
+                           "reboot_required": __import__("reboot").required(), "pending": _pending()})
 
 
 class PowerAsk(BaseModel):

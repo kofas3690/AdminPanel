@@ -13,7 +13,7 @@ FEDORA = {"fedora", "rhel", "centos", "almalinux", "rocky", "ol"}
 
 LATER = {
     "fedora": {
-        "/updates.html": "7.3.0", "/packages.html": "7.3.0", "/schedule.html": "7.3.0", "/freespace.html": "7.3.0",
+        "/freespace.html": "7.3.1",
         "/firewall.html": "7.4.0", "/blocked.html": "7.4.0", "/listening.html": "7.4.0", "/vpn.html": "7.4.0",
         "/autoupdates.html": "7.5.0", "/seccheck.html": "7.5.0",
         "/proxy.html": "7.6.0",

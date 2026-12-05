@@ -4,6 +4,9 @@ Looking is unprivileged. `plan` runs apt's own dry run (`apt-get -s`) as the pan
 change would add or take away, so the person sees the consequences before confirming. The change itself is done
 by `adminpanel-apt install|remove NAME`, which re-checks the name and refuses removals that would take out
 something the machine needs. The job, its log and its progress are the ones the Software updates page already uses.
+
+7.3.0, Fedora and the RHEL family: the installed list comes from rpm; searching and the dry run go through the helper
+(`adminpanel-apt query search|plan`, dnfquery.py), since dnf reads root's cache; the answers have the same shapes.
 """
 import re, subprocess
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -18,7 +21,9 @@ router = APIRouter(prefix="/api/packages")
 APT_CACHE = "/usr/bin/apt-cache"
 APT_GET = "/usr/bin/apt-get"
 DPKG_QUERY = "/usr/bin/dpkg-query"
+RPM = "/usr/bin/rpm"
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{1,99}")
+RPM_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]{1,99}")      # 7.3.0: rpm names may have capitals and _
 TERM_RE = re.compile(r"[A-Za-z0-9 .+_-]{2,40}")
 MAX_RESULTS = 60
 PLAN_LINE = re.compile(r"^(Inst|Remv) (\S+) (?:\[([^\]]+)\] )?\(?([^ )]*)")
@@ -32,7 +37,13 @@ def run(args, timeout=60):
         raise HTTPException(504, "The package system took too long to answer")
 
 
+def valid_name(name):
+    return bool((RPM_NAME_RE if updates.tool() == "dnf" else NAME_RE).fullmatch(name or ""))
+
+
 def installed_map():
+    if updates.tool() == "dnf":
+        return rpm_installed()
     r = run([DPKG_QUERY, "-W", "-f", "${binary:Package}\t${Version}\t${db:Status-Status}\t${Essential}\t${Priority}\t${binary:Summary}\n"])
     out = {}
     for line in r.stdout.splitlines():
@@ -40,6 +51,21 @@ def installed_map():
         if len(p) >= 6 and p[2] == "installed":
             out[p[0].split(":")[0]] = {"name": p[0].split(":")[0], "version": p[1], "essential": p[3] == "yes",
                                        "priority": p[4], "summary": p[5][:160]}
+    return out
+
+
+def rpm_installed():
+    """{name: {...}} from the rpm database (anyone may read it). "locked": the ones dnfquery.PROTECTED keeps."""
+    import dnfquery
+    r = run([RPM, "-qa", "--qf", "%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{SUMMARY}\n"])
+    out = {}
+    for line in r.stdout.splitlines():
+        p = line.split("\t")
+        if len(p) >= 3 and p[0] and p[0] != "gpg-pubkey":
+            v = p[1][2:] if p[1].startswith("0:") else p[1]
+            locked = bool(dnfquery.PROTECTED.match(p[0]))
+            out[p[0]] = {"name": p[0], "version": v, "essential": locked, "priority": "required" if locked else "",
+                         "summary": p[2][:160]}
     return out
 
 
@@ -56,6 +82,16 @@ def search(q: str, user: str = Depends(current_user)):
     q = q.strip()
     if not TERM_RE.fullmatch(q):
         raise HTTPException(400, "Search for 2 to 40 letters, digits, spaces or . + _ -")
+    if updates.tool() == "dnf":
+        d = updates.query("search", *q.split())
+        if d.get("error"):
+            raise HTTPException(400, str(d["error"])[:300])
+        have = installed_map()
+        out = [{"name": x["name"], "summary": str(x.get("summary", ""))[:160], "installed": x["name"] in have,
+                "version": have[x["name"]]["version"] if x["name"] in have else ""}
+               for x in d.get("results", []) if isinstance(x, dict) and valid_name(x.get("name"))][:MAX_RESULTS]
+        out.sort(key=lambda x: (q.lower() not in x["name"].lower(), x["name"]))
+        return {"results": out, "capped": bool(d.get("capped"))}
     r = run([APT_CACHE, "search", "--"] + q.split())
     have = installed_map()
     out = []
@@ -74,8 +110,14 @@ def search(q: str, user: str = Depends(current_user)):
 
 @router.get("/plan")
 def plan(action: Literal["install", "remove"], name: str, user: str = Depends(current_user)):
-    if not NAME_RE.fullmatch(name):
+    if not valid_name(name):
         raise HTTPException(400, "That is not a valid package name")
+    if updates.tool() == "dnf":
+        d = updates.query("plan", action, name)
+        if d.get("error"):
+            raise HTTPException(400, str(d["error"])[:300])
+        return {"action": action, "name": name, "add": list(d.get("add", []))[:100],
+                "remove": list(d.get("remove", []))[:100], "size": str(d.get("size") or "")[:120]}
     r = run([APT_GET, "-s", "-y", "-o", "Debug::NoLocking=1", action, "--", name], timeout=90)
     if r.returncode != 0:
         msg = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("E:")]
@@ -116,7 +158,7 @@ class Change(BaseModel):
 
 @router.post("/run")
 def run_change(body: Change, request: Request, user: str = Depends(current_user)):
-    if not NAME_RE.fullmatch(body.name):
+    if not valid_name(body.name):
         raise HTTPException(400, "That is not a valid package name")
     with updates.start_lock:
         r = run([updates.SUDO, "-n", updates.HELPER, body.action, body.name], timeout=60)

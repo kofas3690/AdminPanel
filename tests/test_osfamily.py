@@ -30,7 +30,7 @@ for k, text in REL.items():
 check(osfamily.family(os.path.join(d, "missing")) == "other", "no os-release: other (treated as before)")
 check(osfamily.later("debian") == {} and osfamily.later("other") == {}, "nothing hidden on Debian or others")
 L = osfamily.later("fedora")
-check(L["/updates.html"] == "7.3.0" and L["/firewall.html"] == "7.4.0" and L["/proxy.html"] == "7.6.0" and L["/websites.html"] == "7.7.0", f"later {L}")
+check("/updates.html" not in L and "/packages.html" not in L and "/schedule.html" not in L and L["/freespace.html"] == "7.3.1" and L["/firewall.html"] == "7.4.0" and L["/proxy.html"] == "7.6.0" and L["/websites.html"] == "7.7.0", f"later {L}")
 for page in L:
     check(os.path.exists("static" + page), f"{page} is a page")
 for page in ("/index.html", "/units.html", "/containers.html", "/backups.html", "/logs.html", "/files.html", "/terminal.html", "/users.html", "/storage.html", "/network.html"):
@@ -64,7 +64,7 @@ for k in ("ubuntu", "fedora", "alma"):
         check(out == "debian|/etc/nginx/sites-available/adminpanel.conf|/etc/nginx/sites-enabled/adminpanel.conf|sudo apt install|openssh-client", f"setup on {k}: {out}")
     else:
         check(out == "fedora|/etc/nginx/conf.d/adminpanel.conf||sudo dnf install|openssh-clients", f"setup on {k}: {out}")
-check('not_yet "Running this machine\'s updates from another panel" 7.3.0' in setup and 'not_yet "\\"Only through the VPN\\"" 7.4.0' in setup, "Debian-only steps say when they come")
+check('updates from another panel" 7.3.0' not in setup and 'not_yet "\\"Only through the VPN\\"" 7.4.0' in setup, "Debian-only steps say when they come")
 check("setsebool -P httpd_can_network_connect 1" in setup and "semanage port -a -t http_port_t -p tcp" in setup and "SELinux stays on" in setup, "SELinux: allowed for this only")
 check("firewall-cmd --permanent --add-port=\"$port/tcp\"" in setup, "firewalld: the panel's port opened")
 check("hostname -I" not in setup.replace("myips() { hostname -I", ""), "no bare `hostname` call left (minimal Fedora has none)")
@@ -90,7 +90,7 @@ for name in ("apt", "dpkg", "ufw", "unattended-upgrades", "iputils-ping", "bind9
 deb = sc.split('needed="')[1].split('"')[0]
 check("apt-get:apt" in deb and "ufw:ufw" in deb and "unattended-upgrade:unattended-upgrades" in deb, "Debian's list unchanged")
 check("httpd_can_network_connect" in sc and "firewall-cmd --query-port" in sc, "SELinux and firewalld checked on Fedora")
-check('if [ "$FAMILY" != fedora ] && [ -f /opt/adminpanel/aptbusy.py ]' in sc, "no apt check on Fedora")
+check('PKGTOOL=dnf' in sc and 'smoke "update helper (dnf)"' in sc, "7.3.0: the busy check names dnf on Fedora, and the dnf queries are tried")
 
 # the .rpm's install scripts: the .deb's steps with Fedora's commands
 post, pi = open("packaging/rpm/post.sh").read(), open("packaging/debian/postinst").read()

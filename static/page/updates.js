@@ -1,4 +1,4 @@
-let jobId = "", since = 0, timer = null, wasRunning = false;
+let jobId = "", since = 0, timer = null, wasRunning = false, tool = "apt";
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -16,9 +16,10 @@ function fmtAge(s) {
 async function loadOverview() {
   const d = await (await api("/api/updates")).json();
   const info = document.getElementById("info");
+  tool = d.tool || "apt";                 // 7.3.0: dnf on Fedora and the RHEL family
   info.textContent = `Package lists refreshed: ${fmtAge(d.cache_age)}. ` +
     `${d.packages.length} package(s) can be upgraded.` +
-    (d.reboot_required ? " A reboot is required." : "");
+    (d.reboot_required ? " A reboot is required." : "") + (d.error ? " " + d.error : "");
   info.className = d.reboot_required ? "warn" : "";
   const upg = document.getElementById("upg");
   upg.textContent = `Upgrade all (${d.packages.length})`;
@@ -104,8 +105,8 @@ async function loadBusy() {
   el.hidden = list.length === 0;
   if (!list.length) return;
   const h = document.createElement("p");
-  h.textContent = list.length === 1 ? "Another program is using apt, so updates here have to wait for it:"
-                                    : "Other programs are using apt, so updates here have to wait for them:";
+  h.textContent = list.length === 1 ? `Another program is using ${tool}, so updates here have to wait for it:`
+                                    : `Other programs are using ${tool}, so updates here have to wait for them:`;
   el.appendChild(h);
   const ul = document.createElement("ul");
   for (const x of list) {

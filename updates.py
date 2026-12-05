@@ -3,7 +3,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from auth import current_user
 from audit import audit
-import aptbusy
+import aptbusy, osfamily
 
 router = APIRouter(prefix="/api/updates")
 
@@ -23,8 +23,34 @@ started = {}                            # who started the job we know about (los
 LINE = re.compile(r"^([^/\s]+)/(\S+) (\S+) (\S+) \[upgradable from: ([^\]]+)\]")
 
 
-@router.get("")
-def overview(user: str = Depends(current_user)):
+def tool():
+    """The package tool the pages name: apt, or dnf on Fedora and the RHEL family (7.3.0)."""
+    return "dnf" if osfamily.family() == "fedora" else "apt"
+
+
+def query(*args, timeout=180):
+    """7.3.0, Fedora: ask dnf through the helper (dnfquery.py, as root, read only). The answer as a dict."""
+    import json
+    try:
+        r = subprocess.run([SUDO, "-n", HELPER, "query", *args], capture_output=True, text=True, timeout=timeout,
+                           env=ENV, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "dnf took too long to answer")
+    try:
+        d = json.loads(r.stdout)
+        if isinstance(d, dict):
+            return d
+    except ValueError:
+        pass
+    raise HTTPException(500, (r.stderr or r.stdout).strip()[:300] or "dnf did not answer")
+
+
+def upgradable():
+    """(packages, cache_age, error): what can be upgraded, as {name, suite, new, old, security}."""
+    if tool() == "dnf":
+        d = query("list")
+        pk = [p for p in d.get("packages", []) if isinstance(p, dict)]
+        return pk, d.get("cache_age"), str(d.get("error") or "")[:300]
     r = subprocess.run(["/usr/bin/apt", "list", "--upgradable"],
                        capture_output=True, text=True, timeout=60, env=ENV)
     packages = []
@@ -36,10 +62,19 @@ def overview(user: str = Depends(current_user)):
                 "old": m[5], "security": "-security" in m[2],
             })
     age = int(time.time() - STAMP.stat().st_mtime) if STAMP.exists() else None
+    return packages, age, ""
+
+
+@router.get("")
+def overview(user: str = Depends(current_user)):
+    import reboot
+    packages, age, error = upgradable()
     return {
         "packages": packages,
         "cache_age": age,
-        "reboot_required": Path("/run/reboot-required").exists(),
+        "reboot_required": reboot.required(),
+        "tool": tool(),                   # 7.3.0: apt or dnf, for the page's words
+        "error": error,
     }
 
 

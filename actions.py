@@ -21,7 +21,7 @@ BOOT_ACTIONS = ("enable", "disable")
 
 # Reboot and shut down. Only these two, with these exact arguments (the sudo rule names them too).
 POWER_ACTIONS = {"reboot": "reboot", "poweroff": "poweroff"}
-BUSY = {"apt", "apt-get", "dpkg", "unattended-upgr"}      # process names that mean a software update is running
+BUSY = {"apt", "apt-get", "dpkg", "unattended-upgr", "dnf", "dnf5", "yum", "rpm", "dnf-automatic"}   # 7.3.0: and Fedora's      # process names that mean a software update is running
 # Ubuntu keeps "unattended-upgrade-shutdown" running all the time, waiting for a shutdown signal. It has the
 # same short process name as a real unattended upgrade but is not an update, so it is told apart by its command line.
 IDLE_DAEMON = "unattended-upgrade-shutdown"

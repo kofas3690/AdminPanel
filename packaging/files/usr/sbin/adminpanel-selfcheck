@@ -223,15 +223,23 @@ else
     ok "the panel runs from the package's own unit"
 fi
 
-# Another program using apt (6.56.0): which one, in which terminal, and what to do. Only reads /proc.
-if [ "$FAMILY" != fedora ] && [ -f /opt/adminpanel/aptbusy.py ]; then
+# Another program using apt (6.56.0; dnf on Fedora, 7.3.0): which one, in which terminal, and what to do. Only reads /proc.
+PKGTOOL=apt; [ "$FAMILY" != fedora ] || PKGTOOL=dnf
+if [ -f /opt/adminpanel/aptbusy.py ]; then
     aptlines=$(python3 -I /opt/adminpanel/aptbusy.py 2>/dev/null)
     if [ -n "$aptlines" ]; then
-        while IFS= read -r l; do note "apt is busy: $l"; done <<EOT
+        while IFS= read -r l; do note "$PKGTOOL is busy: $l"; done <<EOT
 $aptlines
 EOT
-        note "never delete apt's lock files to get past a busy apt: it can break the package database"
-    else ok "no other program is using apt"; fi
+        note "never delete $PKGTOOL's lock files to get past a busy $PKGTOOL: it can break the package database"
+    else ok "no other program is using $PKGTOOL"; fi
+fi
+# 7.3.0: the Software updates page asks dnf through the update helper, and dnf needs-restarting says whether a change
+# needs a restart
+if [ "$FAMILY" = fedora ]; then
+    smoke "update helper (dnf)" /usr/local/sbin/adminpanel-apt query list
+    if dnf -q needs-restarting --help >/dev/null 2>&1; then ok "dnf needs-restarting works (Restart required after updates)"
+    else note "dnf needs-restarting is missing, so only a new kernel counts as needing a restart: $INSTALL dnf5-plugins (or dnf-plugins-core)"; fi
 fi
 echo
 echo "$fails failed, $warns warnings"

@@ -151,7 +151,7 @@ check("fastapi" not in src and "import auth" not in src, "aptbusy.py uses only t
 out = subprocess.run([sys.executable, "-I", "aptbusy.py"], capture_output=True, text=True, timeout=30)
 check(out.returncode == 0, f"python3 -I aptbusy.py runs: {out.stderr[-300:]}")
 sc = open("packaging/files/usr/sbin/adminpanel-selfcheck").read()
-check("python3 -I /opt/adminpanel/aptbusy.py" in sc and "no other program is using apt" in sc, "the self-check uses it")
+check("python3 -I /opt/adminpanel/aptbusy.py" in sc and "no other program is using $PKGTOOL" in sc and "PKGTOOL=apt" in sc, "the self-check uses it")
 check("aptbusy" in open("packaging/build.sh").read().split("MODULES=(")[1].split(")")[0], "aptbusy is in the package's module list")
 js = open("static/page/updates.js").read()
 check("/api/updates/busy" in js and "LOCK_RE" in js and "textContent" in js and "innerHTML" not in js, "the Software updates page shows it, as text")

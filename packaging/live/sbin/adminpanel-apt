@@ -1,5 +1,7 @@
 #!/bin/sh
 # Root helper for the Software updates page: "update", "upgrade", and (3.2.0) "install NAME" / "remove NAME".
+# 7.3.0: on Fedora and the RHEL family the same four run dnf, and "query ..." answers the pages' questions with dnf
+# (read only; see /opt/adminpanel/dnfquery.py). The name stays adminpanel-apt so sudo rules and other panels work.
 #
 # The job runs as its own transient systemd unit (adminpanel-apt-job.service), NOT as a
 # child of the panel. Restarting or crashing the panel therefore cannot kill apt halfway
@@ -12,6 +14,20 @@ set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 STATE=/var/lib/adminpanel
 UNIT=adminpanel-apt-job
+DNFQUERY="/usr/bin/python3 -I /opt/adminpanel/dnfquery.py"
+
+os_family() {
+    names=" $(. /etc/os-release 2>/dev/null; echo "${ID:-} ${ID_LIKE:-}" | tr '[:upper:]' '[:lower:]') "
+    case "$names" in
+        *" debian "*|*" ubuntu "*|*" raspbian "*|*" linuxmint "*|*" pop "*) echo debian ;;
+        *" fedora "*|*" rhel "*|*" centos "*|*" almalinux "*|*" rocky "*|*" ol "*) echo fedora ;;
+        *) echo other ;;
+    esac
+}
+FAMILY=$(os_family)
+TOOL=apt
+AFTER=
+[ "$FAMILY" = fedora ] && TOOL=dnf
 
 start_job() {
     kind="$1"; shift
@@ -30,13 +46,15 @@ start_job() {
     echo "$kind" > "$STATE/apt-job.kind"
     date +%s%N > "$STATE/apt-job.id"
     chmod 644 "$STATE/apt-job.log" "$STATE/apt-job.kind" "$STATE/apt-job.id"
-    systemd-run --quiet --collect --unit="$UNIT" --description="AdminPanel: apt $kind" \
+    systemd-run --quiet --collect --unit="$UNIT" --description="AdminPanel: $TOOL $kind" \
         --setenv=DEBIAN_FRONTEND=noninteractive --setenv=NEEDRESTART_MODE=l --setenv=LC_ALL=C \
+        --setenv=AP_AFTER="$AFTER" \
         -p "StandardOutput=append:$STATE/apt-job.log" \
         -p "StandardError=append:$STATE/apt-job.log" \
         /bin/sh -c 'kind=$1; shift
                     logger -t adminpanel-apt "$kind started"
                     "$@"; rc=$?
+                    [ -z "$AP_AFTER" ] || $AP_AFTER || true
                     echo "$rc" > /var/lib/adminpanel/apt-job.rc
                     logger -t adminpanel-apt "$kind finished, exit status $rc"
                     exit "$rc"' sh "$kind" "$@"
@@ -51,6 +69,13 @@ PROTECTED_RE='^(adminpanel|sudo|openssh-server|openssh-client|nginx|nginx-common
 valid_name() {
     case "$1" in
         ''|-*|*[!a-z0-9+.-]*) return 1 ;;
+    esac
+    [ "${#1}" -ge 2 ] && [ "${#1}" -le 100 ]
+}
+
+valid_rpm_name() {
+    case "$1" in
+        ''|-*|*[!A-Za-z0-9+._-]*) return 1 ;;
     esac
     [ "${#1}" -ge 2 ] && [ "${#1}" -le 100 ]
 }
@@ -81,6 +106,34 @@ check_remove() {
         esac
     done
 }
+
+if [ "$FAMILY" = fedora ]; then
+    AFTER="$DNFQUERY mark-reboot"      # writes /run/reboot-required when the change needs a restart
+    case "${1:-}" in
+      query)
+        shift
+        exec $DNFQUERY "$@"
+        ;;
+      install|remove)
+        valid_rpm_name "${2:-}" || { echo "That is not a valid package name" >&2; exit 2; }
+        [ "$#" -eq 2 ] || { echo "usage: $0 $1 NAME" >&2; exit 2; }
+        $DNFQUERY check "$1" "$2" || exit 4
+        start_job "$1 $2" /usr/bin/dnf -y "$1" -- "$2"
+        ;;
+      update)
+        AFTER=
+        start_job update /usr/bin/dnf -y makecache --refresh
+        ;;
+      upgrade)
+        start_job upgrade /usr/bin/dnf -y upgrade
+        ;;
+      *)
+        echo "usage: $0 update|upgrade|install NAME|remove NAME|query ..." >&2
+        exit 2
+        ;;
+    esac
+    exit 0
+fi
 
 case "${1:-}" in
   install)

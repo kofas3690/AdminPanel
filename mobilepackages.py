@@ -93,7 +93,7 @@ class Change(BaseModel):
 @router.post("/packages/run")
 def run(body: Change, request: Request, user: str = Depends(current_user)):
     gate(request, user)
-    if not packages.NAME_RE.fullmatch(body.name):
+    if not packages.valid_name(body.name):
         raise HTTPException(400, "That is not a valid package name")
 
     def make():

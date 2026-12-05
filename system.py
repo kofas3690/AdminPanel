@@ -59,7 +59,7 @@ def system(user: str = Depends(current_user)):
         "server_time": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
         "ips": ips,
         "users": len(psutil.users()),
-        "reboot_required": Path("/run/reboot-required").exists(),
+        "reboot_required": __import__("reboot").required(),   # 7.3.0: also on Fedora
         "panel_user": user,
         "panel_role": __import__("roles").role_of(__import__("auth").load_users().get(user)),
         "os_family": osfamily.family(),          # 7.2.0: debian, fedora (with the RHEL family) or other
