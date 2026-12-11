@@ -1,6 +1,6 @@
 # AdminPanel: installation and setup guide
 
-This guide takes you from a fresh Ubuntu, Debian, Fedora, AlmaLinux or Rocky Linux machine to a working, signed-in panel. Version 7.9.6.
+This guide takes you from a fresh Ubuntu, Debian, Fedora, AlmaLinux or Rocky Linux machine to a working, signed-in panel. Version 7.9.7.
 
 - [ Requirements](#1-requirements)
 - [ Install the package](#2-install-the-package)
@@ -88,7 +88,7 @@ curl -fLO "https://github.com/kofas3690/AdminPanel/releases/download/v$VER/admin
 sudo apt install ./adminpanel_${VER}_all.deb
 ```
 
-Use `apt install ./file` (not `dpkg -i`): it installs the programs the panel needs as well. apt may note that the download is "performed unsandboxed as root"; that is harmless for a file in your own folder. The current version is `adminpanel_7.9.6_all.deb`.
+Use `apt install ./file` (not `dpkg -i`): it installs the programs the panel needs as well. apt may note that the download is "performed unsandboxed as root"; that is harmless for a file in your own folder. The current version is `adminpanel_7.9.7_all.deb`.
 
 ### 2.2 Fedora
 
@@ -141,7 +141,7 @@ adminpanel: installed. Next step:  sudo adminpanel-setup
 
 If the Python packages fail to install, read `/var/log/adminpanel-pip.log`. The usual cause is no internet access from the server.
 
-On a remote server without direct internet access, download the file on your computer and copy it over first, for example `scp adminpanel_7.9.6_all.deb YOURUSER@SERVER:/tmp/`, then install it from `/tmp` as in B.
+On a remote server without direct internet access, download the file on your computer and copy it over first, for example `scp adminpanel_7.9.7_all.deb YOURUSER@SERVER:/tmp/`, then install it from `/tmp` as in B.
 
 ## 3. First-run setup
 
