@@ -35,6 +35,7 @@ say "Unpacking the .deb"
 TREE="$WORK/tree"
 dpkg-deb -x "$DEB" "$TREE"
 rm -rf "$TREE/etc/update-motd.d"          # Debian's login messages; Fedora does not use them
+rm -rf "$TREE/etc/apt"                    # 7.9.6: apt's update stamp hook
 [ -z "$(find "$TREE" -name '*.pyc' -o -name __pycache__ -o -name users.json -o -name '*.key' | head -1)" ] || die "the .deb holds files that must never be shipped"
 
 say "Writing the spec"

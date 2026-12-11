@@ -135,6 +135,14 @@ def plan(action: Literal["install", "remove"], name: str, user: str = Depends(cu
             (add if m.group(1) == "Inst" else remove).append(m.group(2))
         elif line.startswith("After this operation,"):
             size = line.strip()[:120]
+    if not size:
+        # 7.9.6: apt-get -s (simulate) never prints the size; --assume-no prints the whole summary and then stops,
+        # changing nothing (and with NoLocking, waiting for no one)
+        try:
+            r2 = run([APT_GET, "--assume-no", "-o", "Debug::NoLocking=1", action, "--", name], timeout=90)
+            size = next((l.strip()[:120] for l in r2.stdout.splitlines() if l.startswith("After this operation,")), "")
+        except Exception:
+            size = ""
     return {"action": action, "name": name, "add": add[:100], "remove": remove[:100], "size": size}
 
 

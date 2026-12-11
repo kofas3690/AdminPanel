@@ -237,7 +237,14 @@ step_tls() {
     [ "$FAMILY" != fedora ] || selinux_web "$port"
     chk=$(mktemp)
     if ! nginx -t >"$chk" 2>&1; then
-        rm -f "${SITE_EN:-$SITE_AV}"; cat "$chk" >&2; rm -f "$chk"
+        rm -f "${SITE_EN:-$SITE_AV}"; cat "$chk" >&2
+        # 7.9.6: a server without IPv6, where another site (Ubuntu's own "default") still listens on [::]
+        if grep -q "Address family not supported" "$chk" && [ ! -e /proc/net/if_inet6 ]; then
+            v6=$(grep -lsE '^[[:space:]]*listen[[:space:]]+\[::' /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | tr '\n' ' ' || true); v6=${v6% }
+            echo "This server has no IPv6, but ${v6:-another site} listens on an IPv6 address ([::]), so nginx cannot start." >&2
+            echo "Remove the 'listen [::]...' lines there (or that site, if you do not use it), then run sudo adminpanel-setup again." >&2
+        fi
+        rm -f "$chk"
         die "the web server rejected the configuration (shown above). The panel site was not enabled."
     fi
     rm -f "$chk"

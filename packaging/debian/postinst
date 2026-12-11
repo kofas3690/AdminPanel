@@ -126,7 +126,11 @@ configure)
     fi
 
     echo
-    echo "adminpanel: installed. Next step:  sudo adminpanel-setup"
+    if [ -n "$2" ]; then                 # 7.9.6: an upgrade ("configure" with the old version) needs no setup
+        echo "adminpanel: updated. To check it:  sudo adminpanel-selfcheck"
+    else
+        echo "adminpanel: installed. Next step:  sudo adminpanel-setup"
+    fi
     ;;
 esac
 exit 0

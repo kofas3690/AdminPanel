@@ -1172,9 +1172,11 @@ def cmd_apply():
             missing = wait_for_devices(virtual_names(new))
             if missing:                  # 7.9.1: say networkd's own reason when it gave one
                 why = networkd_reason(missing)
+                wgmiss = missing & set(new["wireguard"])
                 raise Bad("these interfaces were not created: " + ", ".join(sorted(missing))
-                          + (f" (systemd-networkd said: {why})" if why
-                             else " (is the WireGuard kernel module available?)" if missing & set(new["wireguard"]) else ""))
+                          + (f" (systemd-networkd said: {why})" if why else "")
+                          + (" (is the WireGuard kernel module available?)"       # 7.9.6: also when networkd says why
+                             if wgmiss and (not why or "not supported" in why.lower()) else ""))
             live_sync(peers_only)
             warnings = sync_relay(new)
         except Exception as e:
@@ -1306,7 +1308,8 @@ def networkd_reason(names):
     except (OSError, subprocess.SubprocessError):
         return ""
     said = [line.strip() for line in out.splitlines()
-            if any(line.strip().startswith(n + ":") for n in names) and ("Failed" in line or "ignoring" in line)]
+            if any(line.strip().startswith(n + ":") for n in names)
+            and ("Failed" in line or "ignoring" in line or "could not" in line)]     # 7.9.6: "netdev could not be created"
     return said[-1][:240] if said else ""
 
 

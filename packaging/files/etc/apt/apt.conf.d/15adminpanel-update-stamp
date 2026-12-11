@@ -1,0 +1,4 @@
+// AdminPanel (7.9.6): note when the package lists were last fetched, so the Software updates page can say how old
+// they are. Ubuntu's update-notifier-common keeps such a stamp, but Debian and minimal Ubuntu images do not have it.
+// apt runs this with umask 000: keep the stamp root-writable only
+APT::Update::Post-Invoke-Success {"umask 022; touch /var/lib/adminpanel/apt-update-stamp 2>/dev/null && chmod 644 /var/lib/adminpanel/apt-update-stamp 2>/dev/null || true";};

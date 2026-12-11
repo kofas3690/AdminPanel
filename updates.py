@@ -11,7 +11,9 @@ SUDO = "/usr/bin/sudo"
 HELPER = "/usr/local/sbin/adminpanel-apt"
 SYSTEMCTL = "/usr/bin/systemctl"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
-STAMP = Path("/var/lib/apt/periodic/update-success-stamp")
+STAMP = Path("/var/lib/apt/periodic/update-success-stamp")    # Ubuntu's update-notifier-common
+# 7.9.6: the .deb's own apt hook (/etc/apt/apt.conf.d/15adminpanel-update-stamp), for Debian and minimal Ubuntu images
+STAMPS = (STAMP, Path("/var/lib/adminpanel/apt-update-stamp"))
 STATE = Path("/var/lib/adminpanel")     # where the helper's job leaves its log and exit status
 UNIT = "adminpanel-apt-job.service"
 MAX_BYTES = 2_000_000                   # the page shows at most this much output
@@ -61,7 +63,8 @@ def upgradable():
                 "name": m[1], "suite": m[2], "new": m[3],
                 "old": m[5], "security": "-security" in m[2],
             })
-    age = int(time.time() - STAMP.stat().st_mtime) if STAMP.exists() else None
+    times = [p.stat().st_mtime for p in STAMPS if p.exists()]
+    age = int(time.time() - max(times)) if times else None
     return packages, age, ""
 
 
