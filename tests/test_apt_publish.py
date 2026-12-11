@@ -76,8 +76,8 @@ if shutil.which("apt-get") and shutil.which("apt-cache"):
     subprocess.run(["gpg", "--dearmor", "-o", str(c / "k.gpg"), str(repo / "key.asc")], env=env, check=True)
     (c / "sources.list").write_text(f"deb [signed-by={c}/k.gpg] file:{repo} stable main\n")
     inst = (ROOT / "docs/INSTALL.md").read_text()
-    sec = inst[inst.index("### Or: install from the APT repository"): inst.index("Package: *")]
-    check(sec.index("apt install -y gnupg curl") < sec.index("gpg --dearmor"), "the instructions install gpg and curl before using them")
+    sec = inst[inst.index("**A. From the APT repository**"): inst.index("Package: *")]
+    check(sec.index("apt install -y curl gnupg") < sec.index("gpg --dearmor"), "the instructions install gpg and curl before using them")
     pin = inst[inst.index("Package: *"): inst.index("EOF", inst.index("Package: *"))].replace("kofas3690.github.io", "")
     (c / "pref/adminpanel").write_text(pin)
     A = [f"-oDir::State={c}/state", f"-oDir::State::status={c}/status", f"-oDir::Cache={c}/cache", f"-oDir::Etc::SourceList={c}/sources.list",

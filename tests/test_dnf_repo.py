@@ -149,7 +149,7 @@ check(["-C", "repoquery", "--repo", "adminpanel"] == dnfquery_calls[0][2:6], "as
 import mobileselfupdate
 check("updatecheck.dnf_repo_set_up()" in (ROOT / "mobileselfupdate.py").read_text(), "a phone may update a Fedora server once the repository is set up")
 doc = (ROOT / "docs/INSTALL.md").read_text()
-check("### Install with dnf (7.8.0)" in doc and "https://kofas3690.github.io/apt/rpm/adminpanel.repo" in doc, "the install guide")
+check("### 2.2 Fedora" in doc and "sudo dnf install adminpanel" in doc and "https://kofas3690.github.io/apt/rpm/adminpanel.repo" in doc, "the install guide")
 
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)
