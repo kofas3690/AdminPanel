@@ -74,9 +74,10 @@ assert js("history")[-1]["cancelled"] is True and js("history")[-1]["ok"] is Fal
 assert len([n for n in os.listdir(D) if n.endswith(".tar.gz")]) == 2, "finished copies are untouched"
 # --- cancelling a run that systemd does not own (started in a terminal) is refused, and nothing is touched
 assert not os.path.exists(T + "/unit_active")  # the fake systemctl stop removed it
+if os.path.exists(T + "/tar.pid"): os.remove(T + "/tar.pid")
 p = subprocess.Popen([sys.executable, H, "run"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-for _ in range(50):
-    if js("status")["running"]: break
+for _ in range(300):  # up to 30 seconds: a busy server can be slow to start it (7.9.8)
+    if os.path.exists(T + "/tar.pid") and js("status")["running"]: break
     time.sleep(0.1)
 r = run("cancel"); assert r.returncode == 4 and "terminal" in r.stderr, (r.returncode, r.stderr)
 assert js("status")["running"] is True

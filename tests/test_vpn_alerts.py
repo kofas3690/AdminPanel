@@ -94,7 +94,8 @@ network.easy_view = orig
 
 # ---- the Alerts page, email and chat see them; a crash in here never hides the others
 import alerts
-for name in ("disk_alerts", "memory_alerts", "failed_alerts", "smart_alerts", "cert_alerts", "reboot_alerts", "backup_alerts"):
+# every source but the VPN's is switched off, so a real alert on the machine running the tests cannot get in (7.9.8)
+for name in [n for n in dir(alerts) if n.endswith("_alerts") and n != "vpn_alerts" and callable(getattr(alerts, n))]:
     setattr(alerts, name, lambda cfg: [])
 V.alerts = lambda now=None: [{"id": "vpn-down", "severity": "critical", "kind": "vpn", "title": "The VPN is not running", "detail": "x", "link": "/vpn.html"}]
 check([a["id"] for a in alerts.scan()[1]] == ["vpn-down"], "alerts.scan includes VPN alerts")
