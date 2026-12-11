@@ -17,6 +17,7 @@
 #   sudo adminpanel-setup list-hosts               show the listed machines
 #   sudo adminpanel-setup ipallow [show|off]       show, or switch off, the list of addresses allowed to reach the panel
 #   sudo adminpanel-setup vpnonly [show|off]       show, or undo, "only through the VPN" (opens the panel's port to everyone again)
+#   sudo adminpanel-setup swap [MB|show|off]       add a swap file (default 1024 MB), show memory and swap, or remove the panel's swap file
 set -euo pipefail
 # `su` without the dash keeps a PATH that lacks /usr/sbin, where nginx and other system programs live.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -566,9 +567,88 @@ print('This machine itself (127.0.0.1) is always allowed. Switch off with: sudo 
     esac
 }
 
+# 7.9.9: a server with little memory and no swap. dnf (and sometimes apt) loads the whole package lists into memory, and
+# the kernel kills it ("Killed") on a 512 MB or 1 GB cloud server. A swap file fixes it. Only a file the panel made
+# (its path is kept in $STATE/swapfile) is ever removed again.
+SWAPFILE=/swapfile
+FSTAB=/etc/fstab
+MEMINFO=/proc/meminfo
+PROCSWAPS=/proc/swaps
+mem_mb()  { awk '/^MemTotal:/ { print int($2 / 1024) }' "$MEMINFO"; }
+swap_mb() { awk 'NR > 1 { s += $3 } END { print int(s / 1024) }' "$PROCSWAPS"; }
+low_memory() { [ "$(mem_mb)" -lt 2000 ] && [ "$(swap_mb)" -eq 0 ]; }
+
+step_swap() {
+    local arg="${1:-1024}" mb dir free fs
+    case "$arg" in
+        show)
+            echo "Memory: $(mem_mb) MB. Swap: $(swap_mb) MB."
+            awk 'NR > 1 { printf "  %s (%s, %d MB)\n", $1, $2, $3 / 1024 }' "$PROCSWAPS"
+            [ -f "$STATE/swapfile" ] && echo "The panel made $(cat "$STATE/swapfile"). Remove it with: sudo adminpanel-setup swap off"
+            return 0 ;;
+        off)
+            [ -f "$STATE/swapfile" ] || die "the panel made no swap file here, so it removes none (yours stay as they are)"
+            local f; f=$(cat "$STATE/swapfile")
+            say "Removing the swap file $f"
+            if awk -v f="$f" 'NR > 1 && $1 == f { found = 1 } END { exit !found }' "$PROCSWAPS"; then
+                swapoff "$f" || die "could not stop using $f (is memory too full to take its contents back?). Nothing was removed."
+            fi
+            sed -i "\|^$f[[:space:]]|d" "$FSTAB"
+            rm -f "$f" "$STATE/swapfile"
+            echo "Done. Memory: $(mem_mb) MB. Swap: $(swap_mb) MB."
+            return 0 ;;
+        *[!0-9]*|"") die "usage: adminpanel-setup swap [MB|show|off]   (MB from 256 to 16384, default 1024)" ;;
+    esac
+    mb=$arg
+    [ "$mb" -ge 256 ] && [ "$mb" -le 16384 ] || die "the size is in MB, from 256 to 16384 (default 1024)"
+    if [ "$(swap_mb)" -gt 0 ]; then
+        echo "This server already has $(swap_mb) MB of swap, so nothing was added. (sudo adminpanel-setup swap show)"
+        return 0
+    fi
+    [ ! -e "$SWAPFILE" ] || die "$SWAPFILE already exists but is not in use. Look at it first; to use it: sudo swapon $SWAPFILE"
+    dir=$(dirname "$SWAPFILE")
+    free=$(df -Pm "$dir" | awk 'NR == 2 { print $4 }')
+    [ "${free:-0}" -ge $((mb + 512)) ] || die "$dir has ${free:-0} MB free; a $mb MB swap file needs $((mb + 512)) MB (the file and some room to spare)"
+    say "Adding a $mb MB swap file at $SWAPFILE (memory: $(mem_mb) MB)"
+    fs=$(df -PT "$dir" | awk 'NR == 2 { print $2 }')
+    if [ "$fs" = btrfs ]; then
+        # Btrfs (Fedora's default) needs a file with copy-on-write and compression off
+        if btrfs filesystem mkswapfile --help >/dev/null 2>&1; then
+            btrfs filesystem mkswapfile --size "${mb}m" "$SWAPFILE" >/dev/null
+        else
+            truncate -s 0 "$SWAPFILE"; chattr +C "$SWAPFILE"
+            dd if=/dev/zero of="$SWAPFILE" bs=1M count="$mb" status=none
+        fi
+    else
+        dd if=/dev/zero of="$SWAPFILE" bs=1M count="$mb" status=none   # not fallocate: some file systems refuse its files
+    fi
+    chmod 600 "$SWAPFILE"
+    [ "$fs" = btrfs ] || mkswap "$SWAPFILE" >/dev/null
+    command -v restorecon >/dev/null 2>&1 && restorecon "$SWAPFILE" 2>/dev/null || true   # SELinux: the swapfile_t label
+    if ! swapon "$SWAPFILE"; then rm -f "$SWAPFILE"; die "the kernel refused to use $SWAPFILE as swap; it was removed again"; fi
+    grep -q "^$SWAPFILE[[:space:]]" "$FSTAB" || printf '%s none swap defaults 0 0\n' "$SWAPFILE" >> "$FSTAB"
+    mkdir -p "$STATE"; echo "$SWAPFILE" > "$STATE/swapfile"
+    echo "Done: $(swap_mb) MB of swap, kept after a restart. Remove it with: sudo adminpanel-setup swap off"
+}
+
+# the full setup offers it, once, on a small server with no swap
+offer_swap() {
+    low_memory || return 0
+    say "Memory"
+    echo "This server has $(mem_mb) MB of memory and no swap. Installing and updating software can then run out of memory"
+    echo "and be killed (dnf and apt print \"Killed\")."
+    if [ -t 0 ]; then
+        local a; read -r -p "Add a 1 GB swap file at $SWAPFILE now? [Y/n] " a || a=n
+        case "$a" in [nN]*) echo "Left as it is. Add one later with: sudo adminpanel-setup swap" ;; *) ( step_swap 1024 ) || echo "No swap file was added; the rest of the setup goes on." ;; esac   # die must not end the setup
+    else
+        echo "Add one with: sudo adminpanel-setup swap"
+    fi
+}
+
 cmd="${1:-all}"; [ $# -gt 0 ] && shift || true
 case "$cmd" in
     all)
+        offer_swap
         step_ssh
         step_ssh_local
         step_tls "$@"
@@ -592,5 +672,6 @@ case "$cmd" in
     list-hosts)     step_list_hosts ;;
     ipallow)        step_ipallow "$@" ;;
     vpnonly)        step_vpnonly "$@" ;;
-    *)          sed -n '2,20p' "$0"; exit 2 ;;
+    swap)           step_swap "$@" ;;
+    *)          sed -n '2,21p' "$0"; exit 2 ;;
 esac

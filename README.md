@@ -44,7 +44,7 @@
 
 ## 🚀 Quick start
 
-Requirements: Ubuntu 22.04+, Debian 12+ (or a derivative), Fedora 43+, or AlmaLinux or Rocky Linux 9 or 10, with systemd, and internet access during install.
+Requirements: Ubuntu 22.04+, Debian 12+ (or a derivative), Fedora 43+, or AlmaLinux or Rocky Linux 9 or 10, with systemd, and internet access during install. On a small cloud server (1 to 2 GB of memory, no swap), [add swap first](docs/INSTALL.md#small-servers-add-swap-first), or the install can be killed for lack of memory.
 
 **Ubuntu and Debian** (the newest release file; or the [APT repository](docs/INSTALL.md#21-ubuntu-and-debian), which updates with `apt upgrade`):
 

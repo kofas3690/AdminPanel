@@ -228,6 +228,15 @@ else
     ok "the panel runs from the package's own unit"
 fi
 
+# 7.9.9: little memory and no swap: installing and updating software can be killed
+memmb=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+swapmb=$(awk 'NR > 1 { s += $3 } END { print int(s / 1024) }' /proc/swaps 2>/dev/null)
+if [ -n "$memmb" ] && [ "$memmb" -lt 2000 ] && [ "${swapmb:-0}" -eq 0 ]; then
+    note "$memmb MB of memory and no swap: installing and updating software can run out of memory and be killed. Add a swap file: sudo adminpanel-setup swap"
+elif [ -n "$memmb" ]; then
+    ok "memory: $memmb MB, swap: ${swapmb:-0} MB"
+fi
+
 # 7.9.7: with "no new privileges" set on the panel, sudo cannot become root and every page that changes the system
 # fails. systemd before 254 sets it for the unit's hardening; the package adds a drop-in there that turns those off.
 appid=$(systemctl show -p MainPID --value adminpanel 2>/dev/null || true)

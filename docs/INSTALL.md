@@ -25,6 +25,7 @@ This guide takes you from a fresh Ubuntu, Debian, Fedora, AlmaLinux or Rocky Lin
 | **Access** | A user with `sudo` |
 | **Internet** | Needed during install (Python packages are downloaded from PyPI) |
 | **Architecture** | Any (the package is `all`) |
+| **Memory** | 1 GB is enough to run the panel. With 2 GB or less and no swap, add a swap file **before** installing: dnf, and sometimes apt, can run out of memory and be killed (see [Small servers](#small-servers-add-swap-first)) |
 
 Installed automatically as dependencies (the programs the pages call; on Fedora, AlmaLinux and Rocky Linux the .rpm lists the same programs under their own names): `python3-venv`, `nginx`, `openssl`, `sudo`, `curl`, `iproute2`, `util-linux`, `systemd`, `openssh-client`, `openssh-server`, `passwd`, `procps`, `kmod`, `apt`, `dpkg`, `tar`, `e2fsprogs`, `iputils-ping`, `iputils-tracepath`, `bind9-dnsutils`, `cron`, `ufw`, `fail2ban`, `smartmontools`, `unattended-upgrades`.
 
@@ -44,6 +45,26 @@ There are two ways for each system:
 - **B. One release file.** For a quick try, or a machine that cannot reach the repository. Updates are then by hand.
 
 The commands can be pasted as they are. In B, the first two lines find the newest release on GitHub; to install a particular version instead, set it yourself, for example `VER=7.9.6`.
+
+### Small servers: add swap first
+
+On a cloud server with 1 GB of memory or less (a small Lightsail, EC2 or DigitalOcean plan, for example), dnf loads the full package lists into memory and the kernel can stop it: the install ends with just `Killed`. Check first:
+
+```bash
+free -h
+```
+
+If the `Swap:` line says `0B`, add a 1 GB swap file, kept after a restart:
+
+```bash
+sudo dd if=/dev/zero of=/swapfile bs=1M count=1024
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap defaults 0 0' | sudo tee -a /etc/fstab
+```
+
+On Fedora with Btrfs (its default), use `sudo btrfs filesystem mkswapfile --size 1g /swapfile` instead of the first three lines. (Fedora usually has swap already, in memory, so `free -h` shows some.) Once the panel is installed, `sudo adminpanel-setup swap` does all of this for you, and the setup offers it on a small server with no swap.
 
 ### 2.1 Ubuntu and Debian
 
@@ -338,6 +359,7 @@ Purging leaves settings the panel made for the machine: network files `/etc/syst
 | "Port 8443 is already used" | `sudo adminpanel-setup tls --port 9443` |
 | Install fails installing Python packages | The server needs internet; see `/var/log/adminpanel-pip.log`. On unusual CPUs install `build-essential python3-dev libffi-dev` |
 | "Python 3.10 or newer is required" | Use Ubuntu 22.04+ or Debian 12+ |
+| The install or an update stops with just `Killed` | The server ran out of memory. Add swap (see [Small servers](#small-servers-add-swap-first)), or once the panel is installed: `sudo adminpanel-setup swap`. Then run the install again |
 | 2FA code is always wrong | The server clock is off: `timedatectl`, enable NTP (`sudo timedatectl set-ntp true`) |
 | Login says too many attempts (429) | Wait a minute; login is rate limited |
 | Terminal/File manager: "host key" or cannot connect | `sudo apt install openssh-server`, `sudo adminpanel-setup ssh` |
