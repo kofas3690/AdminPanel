@@ -1,6 +1,6 @@
 # AdminPanel: installation and setup guide
 
-This guide takes you from a fresh Ubuntu or Debian machine to a working, signed-in panel. Version 7.9.6.
+This guide takes you from a fresh Ubuntu, Debian, Fedora, AlmaLinux or Rocky Linux machine to a working, signed-in panel. Version 7.9.6.
 
 - [ Requirements](#1-requirements)
 - [ Install the package](#2-install-the-package)
@@ -20,13 +20,13 @@ This guide takes you from a fresh Ubuntu or Debian machine to a working, signed-
 
 | | |
 |---|---|
-| **OS** | Ubuntu or Debian (or a derivative) with **systemd**. Developed and tested on Ubuntu |
-| **Python** | 3.10 or newer (the installer checks) |
+| **OS** | Ubuntu 22.04+, Debian 12+ (or a derivative), Fedora 43+, AlmaLinux or Rocky Linux 9 or 10, with **systemd**. Developed on Ubuntu; tested on Ubuntu 24.04, Fedora 45 and AlmaLinux 9 |
+| **Python** | 3.10 or newer (the installer checks; on AlmaLinux and Rocky Linux 9, dnf adds `python3.11`) |
 | **Access** | A user with `sudo` |
 | **Internet** | Needed during install (Python packages are downloaded from PyPI) |
 | **Architecture** | Any (the package is `all`) |
 
-Installed automatically as dependencies (the programs the pages call): `python3-venv`, `nginx`, `openssl`, `sudo`, `curl`, `iproute2`, `util-linux`, `systemd`, `openssh-client`, `openssh-server`, `passwd`, `procps`, `kmod`, `apt`, `dpkg`, `tar`, `e2fsprogs`, `iputils-ping`, `iputils-tracepath`, `bind9-dnsutils`, `cron`, `ufw`, `fail2ban`, `smartmontools`, `unattended-upgrades`.
+Installed automatically as dependencies (the programs the pages call; on Fedora, AlmaLinux and Rocky Linux the .rpm lists the same programs under their own names): `python3-venv`, `nginx`, `openssl`, `sudo`, `curl`, `iproute2`, `util-linux`, `systemd`, `openssh-client`, `openssh-server`, `passwd`, `procps`, `kmod`, `apt`, `dpkg`, `tar`, `e2fsprogs`, `iputils-ping`, `iputils-tracepath`, `bind9-dnsutils`, `cron`, `ufw`, `fail2ban`, `smartmontools`, `unattended-upgrades`.
 
 Recommended (installed with the package unless you disable recommends): `certbot`, `python3-certbot-nginx`, `cifs-utils`, `nfs-common`, `parted`, `lvm2`, `xfsprogs`, `mdadm`, `cryptsetup`, `open-iscsi`, `wireguard-tools`, `multipath-tools`, `targetcli-fb`, `dmidecode`. Without one of these, only the matching page is limited.
 
@@ -36,17 +36,104 @@ Suggested (not installed automatically, because they are large or change the ser
 
 ## 2. Install the package
 
-1. Download `adminpanel_7.9.6_all.deb` from the [Releases](https://github.com/kofas3690/AdminPanel/releases) page, or build it yourself (see the README).
-2. Install it. Using `apt` (not `dpkg -i`) resolves dependencies:
+Pick your system below. Every way ends the same: run the first-run setup (section 3), then the self-check.
+
+There are two ways for each system:
+
+- **A. The repository (recommended).** Signed, limited to AdminPanel, and new versions come with your system's own updates (`apt upgrade` or `dnf upgrade`).
+- **B. One release file.** For a quick try, or a machine that cannot reach the repository. Updates are then by hand.
+
+The commands can be pasted as they are. In B, the first two lines find the newest release on GitHub; to install a particular version instead, set it yourself, for example `VER=7.9.6`.
+
+### 2.1 Ubuntu and Debian
+
+Ubuntu 22.04 or newer, Debian 12 or newer, or a distribution based on them.
+
+**A. From the APT repository**
 
 ```bash
-sudo apt update
-sudo apt install ./adminpanel_7.9.6_all.deb
+# A minimal Debian or Ubuntu has no curl or gpg yet
+sudo apt update && sudo apt install -y curl gnupg ca-certificates
+
+# The signing key. The fingerprint shown must be 824670AEDF4D6E09B9DBCA583C5046BCCA01F9F7: if it is not, stop here.
+curl -fsSL https://kofas3690.github.io/apt/key.asc | sudo gpg --dearmor -o /usr/share/keyrings/adminpanel.gpg
+gpg --show-keys /usr/share/keyrings/adminpanel.gpg
+
+# The repository, trusted with this key only
+echo "deb [signed-by=/usr/share/keyrings/adminpanel.gpg] https://kofas3690.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/adminpanel.list
+
+# Only AdminPanel may come from it, never a package that shares a system package's name
+sudo tee /etc/apt/preferences.d/adminpanel >/dev/null <<'EOF'
+Package: *
+Pin: origin kofas3690.github.io
+Pin-Priority: 1
+
+Package: adminpanel
+Pin: origin kofas3690.github.io
+Pin-Priority: 500
+EOF
+
+sudo apt update && sudo apt install -y adminpanel
+apt policy adminpanel        # shows that it came from kofas3690.github.io
 ```
 
-On a remote server, copy the file first: `scp adminpanel_7.9.6_all.deb YOURUSER@SERVER:/tmp/`, then install from `/tmp`.
+To remove the repository later: `sudo rm /etc/apt/sources.list.d/adminpanel.list /etc/apt/preferences.d/adminpanel /usr/share/keyrings/adminpanel.gpg`.
 
-The installer creates the `adminpanel` service account, a Python environment in `/opt/adminpanel/.venv`, the sudo rules and root helpers, and starts `adminpanel.service`. It ends with:
+**B. One release file**
+
+```bash
+sudo apt update && sudo apt install -y curl
+VER=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/kofas3690/AdminPanel/releases/latest); VER=${VER##*/v}
+curl -fLO "https://github.com/kofas3690/AdminPanel/releases/download/v$VER/adminpanel_${VER}_all.deb"
+sudo apt install ./adminpanel_${VER}_all.deb
+```
+
+Use `apt install ./file` (not `dpkg -i`): it installs the programs the panel needs as well. apt may note that the download is "performed unsandboxed as root"; that is harmless for a file in your own folder. The current version is `adminpanel_7.9.6_all.deb`.
+
+### 2.2 Fedora
+
+Fedora 43 or newer: Server, Cloud or Workstation.
+
+**A. From the dnf repository**
+
+```bash
+sudo curl -fsSL -o /etc/yum.repos.d/adminpanel.repo https://kofas3690.github.io/apt/rpm/adminpanel.repo
+sudo dnf install adminpanel
+```
+
+The first time, dnf shows the signing key's fingerprint and asks whether to import it. Answer yes only if it is `824670AEDF4D6E09B9DBCA583C5046BCCA01F9F7`. The repository offers only AdminPanel (`includepkgs=adminpanel`), and both the package and its index are signed. To remove it later: `sudo rm /etc/yum.repos.d/adminpanel.repo`.
+
+**B. One release file**
+
+```bash
+VER=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/kofas3690/AdminPanel/releases/latest); VER=${VER##*/v}
+curl -fLO "https://github.com/kofas3690/AdminPanel/releases/download/v$VER/adminpanel-${VER}-1.noarch.rpm"
+sudo dnf install ./adminpanel-${VER}-1.noarch.rpm
+```
+
+On Fedora:
+
+- **SELinux** stays on. Setup lets the web server reach the panel (`httpd_can_network_connect`), makes the panel's port a web port, and the Websites page tells you when a site's folder or port needs a label.
+- **The firewall** is firewalld. When it is running, setup opens the panel's port in it and says how to close it again.
+- **The Network page** changes interfaces as NetworkManager connections named `adminpanel-NAME`; your own connections are left as they are.
+- **The VPN** needs systemd-networkd running beside NetworkManager. dnf installs it with the panel; start it once: `sudo systemctl enable --now systemd-networkd`.
+- **dnf also installs** Fedora's logo (for the sign-in page), firewalld and the other optional programs the panel recommends.
+
+### 2.3 AlmaLinux and Rocky Linux
+
+Version 9 or 10. First add EPEL, where some optional programs live (systemd-networkd for the VPN, fail2ban, certbot):
+
+```bash
+sudo dnf install -y epel-release
+```
+
+Then install exactly as on Fedora, with **A** (the dnf repository) or **B** (one release file) from section 2.2. Everything in the Fedora notes applies here too.
+
+On version 9, `python3` is Python 3.9, which is too old for the panel. dnf installs `python3.11` beside it by itself, and the panel uses that (since 7.9.3). Do not point `python3` at a newer Python: the system's own tools (dnf, semanage, firewalld) are built for 3.9.
+
+### What the installer does
+
+On every system it creates the `adminpanel` service account, a Python environment in `/opt/adminpanel/.venv`, the sudo rules and root helpers, and starts `adminpanel.service`. It ends with:
 
 ```
 adminpanel: installed. Next step:  sudo adminpanel-setup
@@ -54,68 +141,7 @@ adminpanel: installed. Next step:  sudo adminpanel-setup
 
 If the Python packages fail to install, read `/var/log/adminpanel-pip.log`. The usual cause is no internet access from the server.
 
-### Or: install from the APT repository (updates with `apt upgrade`)
-
-AdminPanel is also published as a signed APT repository. Add it once; after that `sudo apt upgrade` brings new versions like any other package.
-
-1. Get the signing key, then check its fingerprint against the one in the [README](https://github.com/kofas3690/AdminPanel#apt-signing-key). If they differ, stop. (A minimal Debian or Ubuntu has no `gpg` or `curl`: the first line installs them.)
-   ```bash
-   sudo apt update && sudo apt install -y gnupg curl ca-certificates
-   curl -fsSL https://kofas3690.github.io/apt/key.asc | sudo gpg --dearmor -o /usr/share/keyrings/adminpanel.gpg
-   gpg --show-keys /usr/share/keyrings/adminpanel.gpg
-   ```
-2. Add the repository. `signed-by` means this key is trusted for this repository only:
-   ```bash
-   echo "deb [signed-by=/usr/share/keyrings/adminpanel.gpg] https://kofas3690.github.io/apt stable main" | sudo tee /etc/apt/sources.list.d/adminpanel.list
-   ```
-3. Limit the repository to AdminPanel. Then nothing else is ever installed from it, even a package with the name of a system package:
-   ```bash
-   sudo tee /etc/apt/preferences.d/adminpanel >/dev/null <<'EOF'
-   Package: *
-   Pin: origin kofas3690.github.io
-   Pin-Priority: 1
-
-   Package: adminpanel
-   Pin: origin kofas3690.github.io
-   Pin-Priority: 500
-   EOF
-   ```
-4. Install, and check where it comes from:
-   ```bash
-   sudo apt update && sudo apt install adminpanel
-   apt policy adminpanel
-   ```
-
-Packages are installed as root, so add the repository only on servers where you trust its releases. To remove it: `sudo rm /etc/apt/sources.list.d/adminpanel.list /etc/apt/preferences.d/adminpanel /usr/share/keyrings/adminpanel.gpg`.
-
-### Or: Fedora, AlmaLinux and Rocky Linux (preview, since 7.2.0)
-
-Each release also comes as `adminpanel-X.Y.Z-1.noarch.rpm`, with the same files as the .deb and Fedora's package names. It needs Fedora 43 or newer, or AlmaLinux or Rocky Linux 9 or 10. Version 9 keeps Python 3.9 as `python3`, which is too old for the panel; since 7.9.3 dnf installs `python3.11` beside it by itself, and the panel uses that. Do not point `python3` at a newer Python there: dnf, semanage and firewalld are built for 3.9. On version 9 some optional programs (systemd-networkd for the VPN, fail2ban, certbot) are in EPEL: `sudo dnf install epel-release` first.
-
-```bash
-sudo dnf install ./adminpanel-X.Y.Z-1.noarch.rpm
-sudo adminpanel-setup
-sudo adminpanel-selfcheck
-```
-
-Setup puts the panel's web site in `/etc/nginx/conf.d`. With SELinux on (keep it on), it allows the web server to reach the panel (`httpd_can_network_connect`) and makes the panel's port a web port. If firewalld is running, it opens the panel's port there and says how to close it again.
-
-Support comes one area at a time. Software updates, Packages and Scheduled reboot work since 7.3.0, and Free space since 7.3.1, with dnf. Firewall, Blocked addresses and Listening ports work since 7.4.0, with firewalld. Automatic updates and the Security check work since 7.5.0. VPN and Proxy work since 7.6.0. Since 7.9.0 the Network page changes Ethernet, VLANs, bridges and bonds there too, as NetworkManager connections named `adminpanel-NAME` (the machine's own connections are left as they are), with the same automatic rollback. Websites works since 7.7.0 (sites in `/etc/nginx/conf.d`; with SELinux on, it says when a site's folder is not labelled for the web server, and how to label it). Every page now works on these systems.
-
-### Install with dnf (7.8.0)
-
-AdminPanel has a signed dnf repository, beside the APT one. Add it once, then install and update with dnf:
-
-```bash
-sudo curl -fsSL -o /etc/yum.repos.d/adminpanel.repo https://kofas3690.github.io/apt/rpm/adminpanel.repo
-sudo dnf install adminpanel
-sudo adminpanel-setup
-```
-
-The first time, dnf shows the key's fingerprint and asks to import it. It must be the one in the README; answer no if it is not. The repository offers only AdminPanel (`includepkgs=adminpanel`), and both the packages and the index are signed.
-
-From then on `sudo dnf upgrade` (or Upgrade all on the Software updates page, or a phone's "Update this server") brings new versions. Without the repository, a release's .rpm still works: `sudo dnf upgrade ./adminpanel-X.Y.Z-1.noarch.rpm`. `sudo dnf remove adminpanel` keeps the panel's data, certificate and account, and says how to remove them too.
-
+On a remote server without direct internet access, download the file on your computer and copy it over first, for example `scp adminpanel_7.9.6_all.deb YOURUSER@SERVER:/tmp/`, then install it from `/tmp` as in B.
 
 ## 3. First-run setup
 
@@ -273,10 +299,19 @@ sudo systemctl restart adminpanel        # logs everyone out
 
 The panel tells you when a newer version is out (6.51.0): a line on the Overview, the details and the exact command under **Software updates, AdminPanel itself**, and one alert that phones see too. It asks apt (no network) and GitHub's latest release; an administrator can switch the GitHub part off there. It never updates itself.
 
-From the APT repository: `sudo apt update && sudo apt upgrade`, then `sudo adminpanel-selfcheck`. From a downloaded file:
+From a repository, update as you update the rest of the system, then check:
 
 ```bash
-sudo apt install ./adminpanel_NEW_VERSION_all.deb
+sudo apt update && sudo apt upgrade          # Ubuntu and Debian
+sudo dnf upgrade --refresh                   # Fedora, AlmaLinux and Rocky Linux
+sudo adminpanel-selfcheck
+```
+
+Or press **Upgrade all** on the Software updates page. From a release file, download the new one as in section 2 (B), then:
+
+```bash
+sudo apt install ./adminpanel_${VER}_all.deb             # Ubuntu and Debian
+sudo dnf upgrade ./adminpanel-${VER}-1.noarch.rpm        # Fedora, AlmaLinux and Rocky Linux
 sudo adminpanel-selfcheck
 ```
 
@@ -285,8 +320,9 @@ Your administrator account, certificate, port and settings are kept. The service
 ## 9. Uninstalling
 
 ```bash
-sudo apt remove adminpanel     # keeps your data and settings
-sudo apt purge adminpanel      # deletes /opt/adminpanel, the certificate, the service account
+sudo apt remove adminpanel     # Ubuntu and Debian: keeps your data and settings
+sudo apt purge adminpanel      # Ubuntu and Debian: deletes /opt/adminpanel, the certificate, the service account
+sudo dnf remove adminpanel     # Fedora, AlmaLinux and Rocky Linux: keeps your data, certificate and account, and says how to remove them too
 ```
 
 Purging leaves settings the panel made for the machine: network files `/etc/systemd/network/05-ap-*`, lines marked `adminpanel` in `/etc/fstab` and `/etc/crypttab`, and RAID, VPN and disk-job data in `/var/lib/adminpanel`. Remove them by hand if you want them gone.

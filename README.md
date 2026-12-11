@@ -44,18 +44,31 @@
 
 ## 🚀 Quick start
 
-Requirements: Ubuntu or Debian (or a derivative) with systemd, Python 3.10 or newer, and internet access during install. Fedora, AlmaLinux and Rocky Linux 10: a preview `.rpm` since 7.2.0, most pages working ([install guide](docs/INSTALL.md)).
+Requirements: Ubuntu 22.04+, Debian 12+ (or a derivative), Fedora 43+, or AlmaLinux or Rocky Linux 9 or 10, with systemd, and internet access during install.
+
+**Ubuntu and Debian** (the newest release file; or the [APT repository](docs/INSTALL.md#21-ubuntu-and-debian), which updates with `apt upgrade`):
 
 ```bash
-# 1. Download the latest adminpanel_X.Y.Z_all.deb from the Releases page, then:
-sudo apt update
-sudo apt install ./adminpanel_7.9.6_all.deb
+sudo apt update && sudo apt install -y curl
+VER=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/kofas3690/AdminPanel/releases/latest); VER=${VER##*/v}
+curl -fLO "https://github.com/kofas3690/AdminPanel/releases/download/v$VER/adminpanel_${VER}_all.deb"
+sudo apt install ./adminpanel_${VER}_all.deb
+```
 
-# 2. First-run setup: certificate, web server, administrator account, two-step verification
-sudo adminpanel-setup
+**Fedora** (the signed dnf repository, which updates with `dnf upgrade`; the first time, check that dnf shows the key fingerprint below):
 
-# 3. Verify
-sudo adminpanel-selfcheck
+```bash
+sudo curl -fsSL -o /etc/yum.repos.d/adminpanel.repo https://kofas3690.github.io/apt/rpm/adminpanel.repo
+sudo dnf install adminpanel
+```
+
+**AlmaLinux and Rocky Linux 9 or 10:** as Fedora, after `sudo dnf install -y epel-release`.
+
+**Then, on every system:**
+
+```bash
+sudo adminpanel-setup        # certificate, web server, administrator account, two-step verification
+sudo adminpanel-selfcheck    # checks the installation
 ```
 
 Then open **`https://YOUR-SERVER-IP:8443`** and sign in. The certificate is self-signed, so the browser warns the first time.
@@ -71,11 +84,11 @@ ssh -L 8443:127.0.0.1:8443 YOURUSER@YOUR-SERVER-IP
 
 ---
 
-### Or install with apt
+### Signed repositories
 
-AdminPanel is also a signed APT repository, so `sudo apt upgrade` keeps it up to date. Setup (four commands, limited to AdminPanel only): [docs/INSTALL.md, "Install from the APT repository"](docs/INSTALL.md#or-install-from-the-apt-repository-updates-with-apt-upgrade).
+AdminPanel is a signed APT repository and a signed dnf repository, limited to AdminPanel only, so `sudo apt upgrade` or `sudo dnf upgrade` keeps it up to date. Every command, for every system, is in [docs/INSTALL.md, section 2](docs/INSTALL.md#2-install-the-package).
 
-<a id="apt-signing-key"></a>**APT signing key** fingerprint: `824670AEDF4D6E09B9DBCA583C5046BCCA01F9F7`
+<a id="apt-signing-key"></a>**Signing key** fingerprint (APT and dnf): `824670AEDF4D6E09B9DBCA583C5046BCCA01F9F7`
 
 ## 📚 Documentation
 
