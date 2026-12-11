@@ -112,6 +112,32 @@ configure)
         rm -rf "$GH"
     fi
 
+    # 7.9.7: systemd before 254 (AlmaLinux and Rocky Linux 9, Debian 12, Ubuntu 22.04) can only apply the unit's
+    # hardening to a service that runs as its own user by also setting "no new privileges", and then sudo cannot become
+    # root, so every page that changes the system fails. There a drop-in turns those options off; newer systemd keeps them.
+    SDV=$(systemctl --version 2>/dev/null | sed -n '1s/^systemd \([0-9][0-9]*\).*/\1/p')
+    OLDSD=/etc/systemd/system/adminpanel.service.d/40-adminpanel-older-systemd.conf
+    if [ -n "$SDV" ] && [ "$SDV" -lt 254 ]; then
+        mkdir -p /etc/systemd/system/adminpanel.service.d
+        cat > "$OLDSD" <<'EOF'
+# Made by the adminpanel package (7.9.7) because this systemd is older than 254: it would set "no new privileges"
+# for these options, and sudo could not work. Removed by the package when systemd is 254 or newer, and on removal.
+[Service]
+LockPersonality=no
+RestrictRealtime=no
+ProtectKernelModules=no
+ProtectKernelLogs=no
+ProtectClock=no
+ProtectHostname=no
+RestrictNamespaces=no
+SystemCallArchitectures=
+EOF
+        chmod 644 "$OLDSD"
+    elif [ -n "$SDV" ]; then
+        rm -f "$OLDSD"
+        rmdir /etc/systemd/system/adminpanel.service.d 2>/dev/null || true
+    fi
+
     # 5. services
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true

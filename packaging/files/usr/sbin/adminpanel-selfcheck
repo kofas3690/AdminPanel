@@ -228,6 +228,22 @@ else
     ok "the panel runs from the package's own unit"
 fi
 
+# 7.9.7: with "no new privileges" set on the panel, sudo cannot become root and every page that changes the system
+# fails. systemd before 254 sets it for the unit's hardening; the package adds a drop-in there that turns those off.
+appid=$(systemctl show -p MainPID --value adminpanel 2>/dev/null || true)
+if [ -n "$appid" ] && [ "$appid" != 0 ] && [ -r "/proc/$appid/status" ]; then
+    if grep -q '^NoNewPrivs:[[:space:]]*1' "/proc/$appid/status"; then
+        sdv=$(systemctl --version 2>/dev/null | sed -n '1s/^systemd \([0-9][0-9]*\).*/\1/p')
+        if [ -n "$sdv" ] && [ "$sdv" -lt 254 ] && [ ! -f /etc/systemd/system/adminpanel.service.d/40-adminpanel-older-systemd.conf ]; then
+            bad "the panel runs with \"no new privileges\" set (systemd $sdv), so sudo cannot work and the pages that change the system fail. Reinstall the package to add its drop-in for this systemd ($( [ "$FAMILY" = fedora ] && echo 'sudo dnf reinstall adminpanel' || echo 'sudo apt install --reinstall adminpanel' )), then: sudo systemctl restart adminpanel"
+        else
+            bad "the panel runs with \"no new privileges\" set, so sudo cannot work and the pages that change the system fail. Look for NoNewPrivileges=yes or extra hardening in: systemctl cat adminpanel"
+        fi
+    else
+        ok "the panel can use sudo (\"no new privileges\" is not set)"
+    fi
+fi
+
 # Another program using apt (6.56.0; dnf on Fedora, 7.3.0): which one, in which terminal, and what to do. Only reads /proc.
 PKGTOOL=apt; [ "$FAMILY" != fedora ] || PKGTOOL=dnf
 if [ -f /opt/adminpanel/aptbusy.py ]; then
