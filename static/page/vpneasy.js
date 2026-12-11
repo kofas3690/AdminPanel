@@ -126,7 +126,7 @@
     const kids = [];
     if (!d.available) {
       kids.push(h("p", { class: "big", text: "WireGuard isn't installed" }),
-        h("p", {}, "Run ", h("code", { text: apInstall("wireguard-tools") }), " on the server, then reload this page."));
+        h("p", {}, apInstallBtn("wireguard-tools")));                                // 7.9.8
       box.replaceChildren(...kids);
       return;
     }

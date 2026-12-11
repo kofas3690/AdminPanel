@@ -163,7 +163,7 @@ import osfamily
 check(not {"/vpn.html", "/proxy.html"} & set(osfamily.later("fedora")), "VPN and Proxy are shown on Fedora")
 js = Path("static/page/network.js").read_text()
 check('$("nmonly").hidden = !d.vpn_only;' in js and '$("addbtns").hidden = !!d.vpn_only;' in js, "the Interfaces page shows, but offers no changes, on Fedora")
-check('sudo dnf install -y wireguard-tools' in Path("static/page/vpn.js").read_text() and 'id="nonetworkd"' in Path("static/vpn.html").read_text(), "the VPN page names dnf and networkd")
+check('apInstallBtn("wireguard-tools")' in Path("static/page/vpn.js").read_text() and 'id="nonetworkd"' in Path("static/vpn.html").read_text(), "the VPN page names dnf and networkd (7.9.8: Install buttons, apInstall gives dnf)")
 check("systemd-networkd" in Path("packaging/rpm/build-rpm.sh").read_text(), "the .rpm recommends systemd-networkd")
 setup = Path("packaging/files/usr/sbin/adminpanel-setup").read_text()
 check("not_yet \"\\\"Only through the VPN\\\"\"" not in setup and "/usr/local/sbin/adminpanel-ufw status | grep" in setup, "Only through the VPN works on Fedora")

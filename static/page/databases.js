@@ -20,7 +20,9 @@ function span(s) {
 function card(title, e, hint) {
   const c = el("div", undefined, "eng");
   c.append(el("h2", title));
-  if (!e.installed) { c.append(el("p", "Not installed." + (hint ? " " + hint : ""), "muted")); return c; }
+  if (!e.installed) {                                       // 7.9.8: hint is a node (an Install button) or text
+    const p = el("p", "Not installed. ", "muted"); if (hint) p.append(hint); c.append(p); return c;
+  }
   if (!e.running) { c.append(el("p", "Installed, but the server is not answering" + (e.error ? " (" + e.error + ")" : "") + ". Start it on the Services page.", "bad")); return c; }
   const f = el("p", undefined, "facts");
   f.append(el("span", "Running", "ok"), el("span", "Version " + e.version), el("span", "Up " + span(e.uptime)), el("span", (e.connections ?? "–") + " connection" + (e.connections === 1 ? "" : "s")));
@@ -43,6 +45,10 @@ function card(title, e, hint) {
   const r = await api("/api/databases");
   if (!r.ok) { $("err").textContent = await errText(r); return; }
   const d = await r.json(), box = $("engines");
-  box.append(card("MariaDB / MySQL", d.mysql, "Install the package mariadb-server on the Packages page."));
-  box.append(card("PostgreSQL", d.postgres, "Install the package postgresql on the Packages page."));
+  const fedora = (window.AP_PKG || {}).family === "fedora";
+  box.append(card("MariaDB / MySQL", d.mysql, apInstallBtn("mariadb-server", { start: "mariadb.service" })));
+  // Fedora's PostgreSQL server needs its data folder made first (postgresql-setup --initdb), so there it stays a command
+  box.append(card("PostgreSQL", d.postgres, fedora
+    ? "Install it with: sudo dnf install -y postgresql-server && sudo postgresql-setup --initdb && sudo systemctl enable --now postgresql"
+    : apInstallBtn("postgresql")));
 })();

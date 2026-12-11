@@ -42,13 +42,13 @@
 
 <div id="nowg" class="card" hidden>
   <h3>WireGuard isn't installed</h3>
-  <p>Run <code id="wginst">sudo apt install -y wireguard-tools</code> on the server, then reload this page.</p>
+  <p id="wginst"></p>
 </div>
 <div id="nonetworkd" class="card" hidden>
   <h3>systemd-networkd isn't running</h3>
   <p>On Fedora and the RHEL family the VPN uses systemd-networkd beside NetworkManager. It touches only the VPN's own
-  interfaces. Run <code>sudo dnf install systemd-networkd &amp;&amp; sudo systemctl enable --now systemd-networkd</code>,
-  then reload this page.</p>
+  interfaces.</p>
+  <p id="ndinst"></p>
 </div>
 
 <div id="pending" hidden>

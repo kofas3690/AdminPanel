@@ -1,4 +1,10 @@
 const $ = (id) => document.getElementById(id);
+// 7.9.8: a note from the server that a tool is not installed, with its install command, becomes the text and an Install button
+function hwNote(id, text) {
+  const m = /^(.*? is not installed) \(sudo (?:apt|dnf) install -y ([A-Za-z0-9.+_-]+)\)(.*)$/.exec(text || "");
+  if (!m) { $(id).textContent = text || ""; return; }
+  $(id).replaceChildren(m[1] + m[3] + " ", apInstallBtn(m[2]));
+}
 let HW = null;
 
 async function api(path) {
@@ -20,7 +26,7 @@ function empty(tb, cols, text) { tb.replaceChildren(); const tr = document.creat
 
 function drawDisks(d) {
   const tb = $("disks"); tb.replaceChildren();
-  $("disknote").textContent = d.note || "";
+  hwNote("disknote", d.note || "");
   if (!d.rows.length) { empty(tb, 7, d.note ? "" : "No disks found."); return; }
   for (const r of d.rows) {
     const tr = document.createElement("tr");
@@ -50,22 +56,22 @@ function drawPci() {
   const rows = HW.pci.rows.filter((r) => !f || (r.slot + " " + r.class + " " + r.vendor + " " + r.device).toLowerCase().includes(f));
   const tb = $("pci"); tb.replaceChildren();
   $("pcicount").textContent = "(" + rows.length + (f ? " of " + HW.pci.rows.length : "") + ")";
-  $("pcinote").textContent = HW.pci.note || (HW.pci.rows.length ? "" : "No PCI devices found.");
+  hwNote("pcinote", HW.pci.note || (HW.pci.rows.length ? "" : "No PCI devices found."));
   for (const r of rows) { const tr = document.createElement("tr"); cell(tr, r.slot, "tmp"); cell(tr, r.class); cell(tr, r.vendor); cell(tr, r.device); tb.appendChild(tr); }
 }
 function draw() {
   kv("machine", HW.machine);
-  kv("cpu", HW.cpu.rows); $("cpunote").textContent = HW.cpu.note;
+  kv("cpu", HW.cpu.rows); hwNote("cpunote", HW.cpu.note);
   const m = HW.memory;
   kv("mem", [["Total", fmtBytes(m.total)], ["Available now", fmtBytes(m.available)], ["Swap", m.swap ? fmtBytes(m.swap) : "none"]]);
   $("modtable").hidden = !m.modules.length;
   const tb = $("modules"); tb.replaceChildren();
   for (const r of m.modules) { const tr = document.createElement("tr"); cell(tr, r.slot); cell(tr, r.size, "num"); cell(tr, r.type); cell(tr, r.speed); cell(tr, r.maker); cell(tr, r.form); tb.appendChild(tr); }
-  $("memnote").textContent = m.note;
+  hwNote("memnote", m.note);
   drawDisks(HW.disks); drawSensors(HW.sensors); drawPci();
   const u = HW.usb, ub = $("usb"); ub.replaceChildren();
   $("usbcount").textContent = "(" + u.rows.length + ")";
-  $("usbnote").textContent = u.note || (u.rows.length ? "" : "No USB devices found.");
+  hwNote("usbnote", u.note || (u.rows.length ? "" : "No USB devices found."));
   for (const r of u.rows) { const tr = document.createElement("tr"); cell(tr, r.bus + ":" + r.device, "tmp"); cell(tr, r.id, "tmp"); cell(tr, r.name); ub.appendChild(tr); }
 }
 async function load() {

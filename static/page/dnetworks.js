@@ -53,8 +53,8 @@ function card(n) {
 }
 function draw() {
   const d = data, box = $("rows"); box.replaceChildren();
-  if (!d.installed) { $("banner").textContent = "Docker is not installed on this machine. Install the package " + apPkg("docker.io") + " on the Packages page."; return; }
-  if (!d.running) { $("banner").textContent = "Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". Start the docker service on the Services page."; return; }
+  if (!d.installed) { apBanner("Docker is not installed on this machine. ", apInstallBtn("docker.io", { start: "docker.service" })); return; }
+  if (!d.running) { apBanner("Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". ", apStartBtn("docker.service")); return; }
   $("summary").hidden = $("listbox").hidden = $("bar").hidden = false;
   const ns = d.networks;
   DK.summary($("summary"), [["all", "Total", "", ns.length], ["used", "In use", "g", ns.filter((n) => n.container_count).length],

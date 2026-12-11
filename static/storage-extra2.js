@@ -147,7 +147,7 @@
       ? `On. Events are recorded here and in the system log${al.email ? ", and e-mailed to " + al.email : " (no e-mail address set)"}. Monitor service: ${al.monitor || "unknown"}.`
       : "Off. Failed disks and rebuilds are not reported anywhere until you turn this on.");
     card.appendChild(p);
-    if (al.enabled && al.email && !al.sendmail) card.appendChild(el("p", "warn", "This server has no mail program, so e-mails can't be sent. Install one, for example: " + apInstall("msmtp-mta")));
+    if (al.enabled && al.email && !al.sendmail) { const p = el("p", "warn", "This server has no mail program, so e-mails can't be sent. Install one, for example: "); p.append(apInstallBtn("msmtp-mta")); card.appendChild(p); }
     const bar = el("p");
     bar.append(btn(al.enabled ? "Change\u2026" : "Turn on\u2026", () => openOp({ title: "RAID alerts", op: "raid-alerts",
       intro: "Events are always recorded in the panel and the system log. An e-mail address is optional and needs a mail program on this server.",

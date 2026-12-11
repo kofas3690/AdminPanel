@@ -19,6 +19,9 @@ PROTECTED = ("adminpanel*", "dbus*", "systemd-journald*", "systemd-logind*",
 # Units that may be started or restarted but never stopped or disabled
 # (doing so from the web would cut off the way back in).
 NO_STOP = ("ssh.service", "sshd.service", "ssh.socket", "sshd.socket", "nginx.service")
+# 7.9.8: protected units that may only be turned on (the VPN page's "Start systemd-networkd" on Fedora and the RHEL
+# family, where it runs beside NetworkManager). Never stopped, disabled or restarted from the web.
+START_ONLY = ("systemd-networkd.service",)
 
 
 class Bad(Exception):
@@ -43,6 +46,8 @@ def policy(name):
     kind = name.rsplit(".", 1)[1]
     if kind == "target":
         return [], "Targets can be viewed but not controlled from the web"
+    if name in START_ONLY:
+        return ["start", "enable"], "Protected: it can be started and enabled here, but not stopped. Use the console."
     if match(name, PROTECTED):
         return [], "Protected: stopping this could break the panel or the machine. Use the console."
     acts = list(ACTIONS)

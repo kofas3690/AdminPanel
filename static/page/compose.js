@@ -58,9 +58,9 @@ function draw(d) {
   if ((window.AP_PKG || {}).family === "fedora" && $("composehow")) {     // 7.9.1
     $("composehow").replaceChildren(); const c = document.createElement("code"); c.textContent = apInstall("docker-compose-v2"); $("composehow").append(c);
   }
-  if (!d.installed) $("banner").textContent = "Docker is not installed on this machine. Install the package " + apPkg("docker.io") + " on the Packages page.";
-  else if (!d.running) $("banner").textContent = "Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". Start the docker service on the Services page.";
-  else if (d.compose === false) $("banner").textContent = "Docker is running but the Compose plugin is missing. Install the package " + apPkg("docker-compose-v2") + " on the Packages page.";
+  if (!d.installed) apBanner("Docker is not installed on this machine. ", apInstallBtn("docker.io", { start: "docker.service" }));
+  else if (!d.running) apBanner("Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". ", apStartBtn("docker.service"));
+  else if (d.compose === false) apBanner("Docker is running but the Compose plugin is missing. ", apInstallBtn("docker-compose-v2"));
   else $("banner").textContent = "Compose " + d.version + ": " + d.projects.length + " project" + (d.projects.length === 1 ? "" : "s") + ".";
   if (d.compose && !d.projects.length) box.append(el("p", "No Compose projects found. A project appears here after it has been started once with docker compose on the command line.", "muted"));
   for (const p of d.projects) {

@@ -30,8 +30,8 @@ async function unban(jail, ip, btn) {
 
 function draw(d) {
   const box = $("jails"); box.replaceChildren();
-  if (!d.installed) { $("banner").textContent = "fail2ban is not installed on this machine. Install the package fail2ban on the Packages page to have repeated failed sign-ins blocked automatically."; return; }
-  if (!d.running) { $("banner").textContent = "fail2ban is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". Start the fail2ban service on the Services page."; return; }
+  if (!d.installed) { apBanner("fail2ban is not installed on this machine. Install it to have repeated failed sign-ins blocked automatically. ", apInstallBtn("fail2ban", { start: "fail2ban.service" })); return; }
+  if (!d.running) { apBanner("fail2ban is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". ", apStartBtn("fail2ban.service")); return; }
   const total = d.jails.reduce((a, j) => a + j.ips.length, 0);
   $("banner").textContent = d.jails.length + " jail" + (d.jails.length === 1 ? "" : "s") + ", " + total + " address" + (total === 1 ? "" : "es") + " blocked right now.";
   for (const j of d.jails) {

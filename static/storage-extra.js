@@ -80,7 +80,7 @@
       title: "Assemble RAID arrays", op: "raid-assemble",
       intro: "Starts any arrays found on the connected disks that aren't running.", fields: [], build: () => ({}) })));
     box.appendChild(bar);
-    if (!R.available) note(box, "mdadm isn't installed: " + apInstall("mdadm"), "warn");
+    if (!R.available) note(box, "mdadm isn't installed. ", "warn").append(apInstallBtn("mdadm"));
     else if (!R.arrays.length) note(box, "There are no RAID arrays yet.");
     for (const a of R.arrays) {
       const card = document.createElement("div"); card.className = "vcard";
@@ -165,7 +165,7 @@
     const box = $("tab-crypt");
     box.replaceChildren();
     const L = INV.luks || { available: false, containers: [] };
-    if (!L.available) note(box, "cryptsetup isn't installed: " + apInstall("cryptsetup"), "warn");
+    if (!L.available) note(box, "cryptsetup isn't installed. ", "warn").append(apInstallBtn("cryptsetup"));
     const h1 = document.createElement("h2"); h1.textContent = "Encrypted volumes"; box.appendChild(h1);
     const tb = table(box, ["Device", "Size", "State", "Passphrases", ""]);
     if (!L.containers.length) { const tr = document.createElement("tr"); cell(tr, "No encrypted volumes found.", "muted"); tb.appendChild(tr); }
@@ -244,7 +244,7 @@
     const box = $("tab-iscsi");
     box.replaceChildren();
     const I = INV.iscsi || { available: false, nodes: [], sessions: [] };
-    if (!I.available) { note(box, apPkg("open-iscsi") + " isn't installed: " + apInstall("open-iscsi"), "warn"); return; }
+    if (!I.available) { note(box, apPkg("open-iscsi") + " isn't installed. ", "warn").append(apInstallBtn("open-iscsi")); return; }
     const init = document.createElement("p");
     init.append("This server's initiator name: ");
     const code = document.createElement("code"); code.textContent = I.initiator || "unknown"; init.append(code, " ");

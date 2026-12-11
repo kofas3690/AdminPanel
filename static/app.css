@@ -330,3 +330,9 @@ pre.updtail { max-height: 14em; overflow: auto; font-size: .85em; white-space: p
 .schedbox { margin: .4em 0 .8em; }
 .schedbox > summary { cursor: pointer; }
 .schedbox .row { display: flex; flex-wrap: wrap; gap: .6em 1em; align-items: center; }
+/* 7.9.8: Install and Start buttons for optional programs (theme.js: apInstallBtn, apStartBtn) */
+.apinst { display: inline; }
+.apinst > button { margin-right: .3em; }
+.apinst code { font-size: .9em; }
+.apinst-plan { margin-left: .4em; }
+.apinst-msg { margin-left: .4em; }

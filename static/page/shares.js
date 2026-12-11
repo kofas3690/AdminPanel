@@ -5,6 +5,12 @@ async function api(path, opts) {
   if (r.status === 401) { location.href = "/login.html"; throw new Error("not logged in"); }
   return r;
 }
+// 7.9.8: "SMB support is not installed. Install the package cifs-utils ..." gets an Install button
+function showErr(t) {
+  const m = /^(.*? is not installed)\. Install the package ([A-Za-z0-9.+_-]+)/.exec(t || "");
+  if (!m) { $("err").textContent = t; return; }
+  $("err").replaceChildren(m[1] + ". ", apInstallBtn(m[2], { done: () => { $("err").textContent = "Installed. Try again."; } }));
+}
 async function errText(r) {
   try { const j = await r.json(); if (typeof j.detail === "string") return j.detail; } catch (e) {}
   return "Request failed (" + r.status + ")";
@@ -21,7 +27,7 @@ async function act(verb, s, btn, label) {
   $("err").textContent = "";
   const old = btn.textContent; btn.disabled = true; btn.textContent = label;
   const r = await send("POST", "/api/shares/" + verb, { name: s.name });
-  if (!r.ok) { $("err").textContent = s.name + ": " + await errText(r); }
+  if (!r.ok) { showErr(s.name + ": " + await errText(r)); }
   else if (verb === "test") {
     const j = await r.json();
     $("err").textContent = "";
@@ -63,7 +69,7 @@ function draw(d) {
 
 async function load() {
   const r = await api("/api/shares");
-  if (!r.ok) { $("err").textContent = await errText(r); return; }
+  if (!r.ok) { showErr(await errText(r)); return; }
   draw(await r.json());
 }
 
@@ -72,7 +78,7 @@ $("form").addEventListener("submit", async (e) => {
   const body = { protocol: $("protocol").value, name: $("name").value.trim(), server: $("server").value.trim(), share: $("share").value.trim(), user: $("user").value.trim(),
     password: $("password").value, domain: $("domain").value.trim(), vers: $("vers").value, access: $("access").value };
   const r = await send("POST", "/api/shares", body);
-  if (!r.ok) { $("err").textContent = await errText(r); return; }
+  if (!r.ok) { showErr(await errText(r)); return; }
   $("password").value = "";
   $("addmsg").textContent = "Added. Use Test to check it.";
   $("form").reset(); proto();

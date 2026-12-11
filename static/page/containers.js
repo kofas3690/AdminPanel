@@ -202,8 +202,8 @@ async function act(c, action, btn) {
 }
 function draw() {
   const d = data, box = $("rows"); box.replaceChildren();
-  if (!d.installed) $("banner").textContent = "Docker is not installed on this machine. Install the package " + apPkg("docker.io") + " on the Packages page to manage containers here.";
-  else if (!d.running) $("banner").textContent = "Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". Start the docker service on the Services page.";
+  if (!d.installed) apBanner("Docker is not installed on this machine, so there are no containers to manage. ", apInstallBtn("docker.io", { start: "docker.service" }));
+  else if (!d.running) apBanner("Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". ", apStartBtn("docker.service"));
   else $("banner").textContent = "";
   $("summary").hidden = $("listbox").hidden = !d.running;
   if (!d.running) return;

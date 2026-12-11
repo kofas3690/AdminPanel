@@ -15,7 +15,7 @@ function draw(d) {
   const tb = $("rows"); tb.replaceChildren();
   const off = !d.installed;
   $("test").disabled = $("renew").disabled = off;
-  if (off) { $("banner").textContent = "certbot is not installed on this machine, so there is nothing to renew here. Install the package certbot on the Packages page to get Let's Encrypt certificates."; return; }
+  if (off) { apBanner("certbot is not installed on this machine, so there is nothing to renew here. Install it to get Let's Encrypt certificates. ", apInstallBtn("certbot")); return; }
   $("banner").textContent = (d.error ? "certbot reported: " + d.error + ". " : "") + "The renewal timer is " + d.timer + (d.timer === "active" || d.timer === "enabled" ? "." : ", so certificates are not renewed by themselves. Enable the certbot.timer service on the Services page.");
   if (!d.certs.length) { const tr = el("tr"), td = el("td", "certbot manages no certificates yet.", "muted"); td.colSpan = 4; tr.append(td); tb.append(tr); }
   for (const c of d.certs) {

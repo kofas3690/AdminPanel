@@ -11,6 +11,118 @@ window.apInstall = function () {
   return (p.family === "fedora" ? "sudo dnf install -y " : "sudo apt install -y ") + names.join(" ");
 };
 
+/* 7.9.8: apInstallBtn(name, opts) is an "Install" button for an optional program a page needs. It shows what will be
+   installed (the Packages page's plan), installs it as a package job (the same job as Packages and Software updates),
+   then, with opts.start, enables and starts that service, and reloads the page (or calls opts.done). Beside it, the
+   command, for those who prefer the terminal. apStartBtn(unit) only enables and starts an installed service.
+   Only names; everything else happens on the server, which checks the account's role. */
+(function () {
+  "use strict";
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  async function call(path, body) {
+    var r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (r.status === 401) { location.href = "/login.html"; throw new Error("not signed in"); }
+    var j = null; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) {
+      var m = j && typeof j.detail === "string" ? j.detail : "Request failed (" + r.status + ")";
+      if (r.status === 403) m = "Your account may not install software: " + m;
+      if (r.status === 409) m = "Another install or update is running. Wait for it (Software updates shows it), then try again.";
+      throw new Error(m);
+    }
+    return j;
+  }
+  function sleep(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  async function startUnit(unit, say) {
+    say("Starting " + unit + "…");
+    await call("/api/units/action", { name: unit, action: "enable" });
+    await call("/api/units/action", { name: unit, action: "start" });
+  }
+  function finish(opts, say) {
+    say("Done.");
+    if (opts.done) opts.done(); else setTimeout(function () { location.reload(); }, 800);
+  }
+  async function install(name, opts, wrap, say) {
+    var pkg = window.apPkg(name);
+    say("Checking what will be installed…");
+    var plan;
+    try { plan = await call("/api/packages/plan?action=install&name=" + encodeURIComponent(pkg)); }
+    catch (e) {
+      say(e.message);
+      // AlmaLinux and Rocky Linux keep some programs (systemd-networkd, fail2ban...) in EPEL
+      if ((window.AP_PKG || {}).family === "fedora" && pkg !== "epel-release" && /no match|unable to find|not find|no package/i.test(e.message)) {
+        var eb = el("button", null, "Add EPEL first");
+        eb.type = "button"; eb.title = "Extra Packages for Enterprise Linux: AlmaLinux and Rocky Linux keep " + pkg + " there";
+        eb.onclick = function () { eb.remove(); install("epel-release", { done: function () { install(name, opts, wrap, say); } }, wrap, say); };
+        wrap.append(" ", eb);
+      }
+      return;
+    }
+    var n = (plan.add || []).length;
+    if (!n && !(plan.remove || []).length) {         // already installed: only the service is left
+      try { if (opts.start) await startUnit(opts.start, say); finish(opts, say); } catch (e) { say(e.message); }
+      return;
+    }
+    say("");
+    var q = el("span", "apinst-plan",
+      "Installs " + n + " package" + (n === 1 ? "" : "s") + ((plan.remove || []).length ? " and removes " + plan.remove.length : "") +
+      (plan.size ? " (" + plan.size.replace(/^After this operation,\s*/, "") + ")" : "") + ". ");
+    q.title = (plan.add || []).join("\n");
+    var go = el("button", null, "Install"), no = el("button", null, "Cancel");
+    go.type = no.type = "button";
+    q.append(go, " ", no);
+    wrap.append(q);
+    no.onclick = function () { q.remove(); wrap.btn.disabled = false; };
+    go.onclick = async function () {
+      q.remove();
+      try {
+        var r = await call("/api/packages/run", { action: "install", name: pkg });
+        var since = 0, last = "";
+        for (;;) {
+          await sleep(1500);
+          var d = await call("/api/updates/job?since=" + since + "&id=" + encodeURIComponent(r.id || ""));
+          if (d.status === "none") continue;
+          since = d.next || since;
+          if (d.lines && d.lines.length) last = d.lines[d.lines.length - 1];
+          if (d.status === "running") { say("Installing " + pkg + "… " + (last || "").slice(0, 90)); continue; }
+          if (d.status !== "done") { say("The install failed (exit code " + d.returncode + "): " + (last || "") + " The whole output is on the Software updates page."); wrap.btn.disabled = false; return; }
+          break;
+        }
+        if (opts.start) await startUnit(opts.start, say);
+        finish(opts, say);
+      } catch (e) { say(e.message); wrap.btn.disabled = false; }
+    };
+  }
+  function box(label, cmd, run) {
+    var wrap = el("span", "apinst"), b = el("button", null, label), msg = el("span", "small apinst-msg");
+    b.type = "button"; wrap.btn = b;
+    var say = function (t) { msg.textContent = t ? " " + t : ""; };
+    b.onclick = function () { b.disabled = true; say(""); run(wrap, say); };
+    wrap.append(b);
+    if (cmd) { var c = el("code", null, cmd); wrap.append(" or run ", c); }
+    wrap.append(msg);
+    return wrap;
+  }
+  window.apInstallBtn = function (name, opts) {
+    opts = opts || {};
+    var cmd = window.apInstall(name) + (opts.start ? " && sudo systemctl enable --now " + opts.start.replace(/\.service$/, "") : "");
+    return box(opts.label || "Install " + window.apPkg(name), cmd, function (wrap, say) { install(name, opts, wrap, say); });
+  };
+  // the page's #banner: the text and a button; left as it is when a page redraws with the same message, so an install
+  // that is running keeps its progress
+  window.apBanner = function (text, node) {
+    var b = document.getElementById("banner");
+    if (!b || (b.dataset.ap === text && b.querySelector(".apinst"))) return;
+    b.dataset.ap = text; b.replaceChildren(text, node);
+  };
+  window.apStartBtn = function (unit, opts) {
+    opts = opts || {};
+    var short = unit.replace(/\.service$/, "");
+    return box(opts.label || "Start " + short, "sudo systemctl enable --now " + short, async function (wrap, say) {
+      try { await startUnit(unit, say); finish(opts, say); } catch (e) { say(e.message); wrap.btn.disabled = false; }
+    });
+  };
+})();
+
 /* Dark / Light theme.
    Loaded first on every page (no "defer"), so the theme is set before anything is drawn.
    The choice is kept in this browser only (localStorage). Dark is the default. */

@@ -431,8 +431,11 @@ async function loadConfig(forceDraft) {
   wginfo = d.wg || { available: false, public: {} };
   Object.assign(PUB, wginfo.public);
   $("nowg").hidden = wginfo.available;
-  if (d.family === "fedora") $("wginst").textContent = "sudo dnf install -y wireguard-tools";   // 7.6.0
+  // 7.9.8: an Install button (it uses dnf on Fedora and the RHEL family) and a start button for systemd-networkd
+  if (!wginfo.available && !$("wginst").firstChild) $("wginst").append(apInstallBtn("wireguard-tools"));
   $("nonetworkd").hidden = d.networkd !== false;
+  if (d.networkd === false && !$("ndinst").firstChild)
+    $("ndinst").append(apInstallBtn("systemd-networkd", { start: "systemd-networkd.service", label: "Install and start systemd-networkd" }));
   const wasDirty = isDirty();
   applied = (d.state && d.state.wireguard) || {};
   if (forceDraft || !wasDirty) draft = clone(applied);

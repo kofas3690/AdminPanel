@@ -17,8 +17,8 @@ function draw(d) {
   $("detail").textContent = "";
   if (!d.installed) {
     st.textContent = "Not available"; st.className = "state bad";
-    $("banner").textContent = d.tool === "dnf" ? "dnf is not installed."
-      : "The package unattended-upgrades is not installed. Install it on the Packages page, then come back here.";
+    if (d.tool === "dnf") $("banner").textContent = "dnf is not installed.";
+    else apBanner("unattended-upgrades is not installed. ", apInstallBtn("unattended-upgrades"));      // 7.9.8
     tg.hidden = true;
   } else {
     $("banner").textContent = "";

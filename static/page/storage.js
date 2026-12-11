@@ -364,7 +364,8 @@ function renderLvm() {
   $("vgcreate").disabled = !INV.tools.lvm;
   if (!INV.vgs.length) {
     const p = document.createElement("p"); p.className = "muted";
-    p.textContent = INV.tools.lvm ? "There are no volume groups yet." : "LVM isn't installed: " + apInstall("lvm2");
+    if (INV.tools.lvm) p.textContent = "There are no volume groups yet.";
+    else p.append("LVM isn't installed. ", apInstallBtn("lvm2"));                    // 7.9.8
     box.appendChild(p);
   }
   for (const vg of INV.vgs) {
