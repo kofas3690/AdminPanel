@@ -1,4 +1,4 @@
-import asyncio, base64, errno, grp, posixpath, pwd, re, secrets, shlex, stat, threading, time
+import asyncio, base64, errno, grp, posixpath, pwd, re, secrets, shlex, socket, stat, threading, time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -62,9 +62,31 @@ threading.Thread(target=reaper, daemon=True).start()
 
 # ---------------- errors, names and paths ----------------
 
+# 7.9.15: an SSH connection that refuses new channels (sshd's MaxSessions, usually 10, is reached), has dropped, or
+# stopped answering is thrown away, so the next Connect makes a fresh one. Before, it stayed in the pool: every page
+# said "Connect again", and Connect handed back the same full connection.
+BROKEN = (EOFError, ConnectionError, paramiko.SSHException, socket.timeout, TimeoutError)
+IO_TIMEOUT = 60                # seconds an SFTP request or a command may wait for an answer
+
+
+def drop(c):
+    """Forget and close a broken connection."""
+    with plock:
+        for k in [k for k, v in pool.items() if v is c]:
+            pool.pop(k, None)
+    try:
+        c.client.close()
+    except Exception:
+        pass
+
+
 def fail(e):
     if isinstance(e, HTTPException):
         raise e
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        raise HTTPException(409, "The SSH connection stopped answering. Connect again.")
+    if isinstance(e, paramiko.ChannelException):
+        raise HTTPException(409, "The SSH server refused another session on this connection, so it was closed. Connect again.")
     if isinstance(e, (EOFError, ConnectionError, paramiko.SSHException)):
         raise HTTPException(409, "Not connected as that account. Connect again.")
     if isinstance(e, FileNotFoundError):
@@ -126,10 +148,16 @@ def conn_dep(request: Request, user: str, panel_user: str = Depends(current_user
 def sftp_for(c):
     try:
         s = c.client.open_sftp()
+        s.get_channel().settimeout(IO_TIMEOUT)
     except Exception as e:
+        if isinstance(e, BROKEN):
+            drop(c)
         fail(e)
     try:
         yield s
+    except BROKEN:
+        drop(c)
+        raise
     finally:
         try:
             s.close()
@@ -159,13 +187,24 @@ def run(c, argv, timeout=300):
     # through untouched, and /bin/sh then reads the real, shlex-quoted command from the pipe.
     script = " ".join(shlex.quote(a) for a in argv)
     cmd = "echo " + base64.b64encode(script.encode()).decode() + " | base64 -d | /bin/sh"
+    chan = None
     try:
-        _, out, err = c.client.exec_command(cmd, timeout=timeout)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above)
+        stdin, out, err = c.client.exec_command(cmd, timeout=timeout)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above)
+        chan = out.channel
+        stdin.close()
         out_t = out.read().decode("utf-8", "replace")[:20000]
         err_t = err.read().decode("utf-8", "replace")[:20000]
-        code = out.channel.recv_exit_status()
+        code = chan.recv_exit_status()
     except Exception as e:
+        if isinstance(e, BROKEN):
+            drop(c)
         fail(e)
+    finally:
+        if chan is not None:     # 7.9.15: always given back, so sessions do not pile up to sshd's MaxSessions
+            try:
+                chan.close()
+            except Exception:
+                pass
     return code, out_t, err_t
 
 
@@ -436,6 +475,7 @@ def _open_file(c, p):
     s = f = None
     try:
         s = c.client.open_sftp()
+        s.get_channel().settimeout(IO_TIMEOUT)
         st = s.stat(p)
         if not stat.S_ISREG(st.st_mode or 0):
             raise HTTPException(400, "Not a regular file")
@@ -448,6 +488,8 @@ def _open_file(c, p):
                     x.close()
             except Exception:
                 pass
+        if isinstance(e, BROKEN):
+            drop(c)
         fail(e)
 
 

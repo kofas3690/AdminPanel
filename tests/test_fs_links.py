@@ -40,6 +40,10 @@ class Sftp:
         if p not in FILES: raise FileNotFoundError(p)
         return Attr(st.S_IFREG | 0o644, len(FILES[p]))
     def open(self, p, mode): return File(FILES[p])
+    def get_channel(self):          # 7.9.15: the panel sets a time limit on the SFTP channel
+        class C:
+            def settimeout(self, t): pass
+        return C()
     def close(self): pass
 class Transport:
     active = True
