@@ -66,7 +66,31 @@ threading.Thread(target=reaper, daemon=True).start()
 # stopped answering is thrown away, so the next Connect makes a fresh one. Before, it stayed in the pool: every page
 # said "Connect again", and Connect handed back the same full connection.
 BROKEN = (EOFError, ConnectionError, paramiko.SSHException, socket.timeout, TimeoutError)
-IO_TIMEOUT = 60                # seconds an SFTP request or a command may wait for an answer
+IO_TIMEOUT = 25                # seconds an SFTP request may wait for an answer (7.9.16: under nginx's 60, so the panel answers, not a 504)
+OPEN_TIMEOUT = 15              # 7.9.16: seconds to open a session on the connection (paramiko's own default is an hour)
+
+
+SFTPClient = paramiko.SFTPClient
+
+
+def open_channel(c):
+    """A new session channel on the connection, given up on after OPEN_TIMEOUT."""
+    t = c.client.get_transport()
+    if t is None or not t.is_active():
+        raise EOFError("connection closed")
+    return t.open_session(timeout=OPEN_TIMEOUT)
+
+
+def new_sftp(c):
+    """open_sftp() with time limits: opening the channel and every request after it."""
+    ch = open_channel(c)
+    try:
+        ch.settimeout(IO_TIMEOUT)
+        ch.invoke_subsystem("sftp")
+        return SFTPClient(ch)
+    except Exception:
+        ch.close()
+        raise
 
 
 def drop(c):
@@ -83,7 +107,7 @@ def drop(c):
 def fail(e):
     if isinstance(e, HTTPException):
         raise e
-    if isinstance(e, (socket.timeout, TimeoutError)):
+    if isinstance(e, (socket.timeout, TimeoutError)) or (isinstance(e, paramiko.SSHException) and "Timeout opening channel" in str(e)):
         raise HTTPException(409, "The SSH connection stopped answering. Connect again.")
     if isinstance(e, paramiko.ChannelException):
         raise HTTPException(409, "The SSH server refused another session on this connection, so it was closed. Connect again.")
@@ -147,8 +171,7 @@ def conn_dep(request: Request, user: str, panel_user: str = Depends(current_user
 @contextmanager
 def sftp_for(c):
     try:
-        s = c.client.open_sftp()
-        s.get_channel().settimeout(IO_TIMEOUT)
+        s = new_sftp(c)
     except Exception as e:
         if isinstance(e, BROKEN):
             drop(c)
@@ -181,7 +204,7 @@ def exists(s, p):
         return False
 
 
-def run(c, argv, timeout=300):
+def run(c, argv, timeout=840):     # 7.9.16: under the 900 s nginx gives copy, move and delete
     # ssh hands this line to the account's LOGIN shell, which may not be a POSIX shell (fish, csh and
     # tcsh quote differently). Base64 uses only letters, digits, + / =, which every shell passes
     # through untouched, and /bin/sh then reads the real, shlex-quoted command from the pipe.
@@ -189,8 +212,10 @@ def run(c, argv, timeout=300):
     cmd = "echo " + base64.b64encode(script.encode()).decode() + " | base64 -d | /bin/sh"
     chan = None
     try:
-        stdin, out, err = c.client.exec_command(cmd, timeout=timeout)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above)
-        chan = out.channel
+        chan = open_channel(c)
+        chan.settimeout(timeout)
+        chan.exec_command(cmd)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above)
+        stdin, out, err = chan.makefile_stdin("wb"), chan.makefile("rb"), chan.makefile_stderr("rb")
         stdin.close()
         out_t = out.read().decode("utf-8", "replace")[:20000]
         err_t = err.read().decode("utf-8", "replace")[:20000]
@@ -474,8 +499,7 @@ def _open_file(c, p):
     """An open SFTP file for downloading: (sftp, file, size). Errors become the usual HTTP answers."""
     s = f = None
     try:
-        s = c.client.open_sftp()
-        s.get_channel().settimeout(IO_TIMEOUT)
+        s = new_sftp(c)
         st = s.stat(p)
         if not stat.S_ISREG(st.st_mode or 0):
             raise HTTPException(400, "Not a regular file")
@@ -682,7 +706,7 @@ async def upload(request: Request, path: str, overwrite: bool = False,
     s = f = None
     total, done = 0, False
     try:
-        s = await asyncio.to_thread(c.client.open_sftp)
+        s = await asyncio.to_thread(new_sftp, c)
         try:
             st = await asyncio.to_thread(s.lstat, p)
             if not overwrite:

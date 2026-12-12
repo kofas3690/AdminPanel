@@ -138,6 +138,24 @@ EOF
         rmdir /etc/systemd/system/adminpanel.service.d 2>/dev/null || true
     fi
 
+    # 7.9.16: on an update too, the nginx snippet gets the File manager's longer time limits (a large copy, move or delete,
+    #         or a folder's size, may take more than nginx's usual 60 seconds), and the VPN port units are rewritten the way
+    #         this version writes them (under SELinux the forwarder runs as its own account, so it gets its SELinux domain).
+    SN=/etc/nginx/snippets/adminpanel-upload.conf
+    if [ -f "$SN" ] && [ -f "$SHARE/nginx/adminpanel-upload.conf" ] && ! cmp -s "$SHARE/nginx/adminpanel-upload.conf" "$SN"; then
+        cp -p "$SN" "$SN.ap-old"
+        install -m 644 "$SHARE/nginx/adminpanel-upload.conf" "$SN"
+        if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
+            rm -f "$SN.ap-old"
+            if [ -d /run/systemd/system ]; then systemctl reload nginx >/dev/null 2>&1 || true; fi
+        else
+            mv -f "$SN.ap-old" "$SN"
+        fi
+    fi
+    if [ -x /usr/local/sbin/adminpanel-vpnports ] && ls /etc/systemd/system/adminpanel-vpnport-*.service >/dev/null 2>&1; then
+        /usr/local/sbin/adminpanel-vpnports upgrade >/dev/null 2>&1 || true
+    fi
+
     # 5. services
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true

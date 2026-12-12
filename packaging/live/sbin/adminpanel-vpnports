@@ -15,8 +15,9 @@ TCP only (a web page, an app, a database): systemd-socket-proxyd does not carry 
   list                    the ports on the VPN, whether each is listening, and whether something answers on 127.0.0.1
   add PORT BY             listen on VPN-ADDRESS:PORT and pass to 127.0.0.1:PORT; opens PORT to the VPN in ufw
   remove PORT             the reverse
-  check                   the helper answers (and systemd-socket-proxyd is there)"""
-import ipaddress, json, os, re, subprocess, sys
+  check                   the helper answers (and systemd-socket-proxyd is there)
+  upgrade                 rewrite the existing port units the way this version writes them (run by the package)"""
+import ipaddress, json, os, pwd, re, subprocess, sys
 
 IFACE = "adminvpn"
 UNIT_DIR = "/etc/systemd/system"
@@ -26,6 +27,7 @@ ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
 RESERVED = {22, 80, 443, 8443}                      # ssh, the web server, the panel (the VPN itself is UDP)
 COMMENT = "adminpanel-vpnport"
+FWD_USER = "adminpanel-vpnfwd"                     # 7.9.16: the forwarder's own account on SELinux systems
 
 
 def die(msg, code=2):
@@ -127,6 +129,111 @@ def firewalld(*args):
     return r
 
 
+def selinux_enforcing():
+    try:
+        with open("/sys/fs/selinux/enforce") as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+PROXYD_BOOLS = ("systemd_socket_proxyd_bind_any", "systemd_socket_proxyd_connect_any")
+
+
+def selinux_proxyd():
+    """7.9.16: under SELinux (RHEL, Fedora), systemd-socket-proxyd may listen on and connect to only a few ports
+    ("denied { name_bind } ... systemd_socket_proxyd_t"). These two booleans let it use any port; only the panel's VPN
+    port units run it here. Turned on once (-P keeps them after a reboot)."""
+    if not selinux_enforcing():
+        return
+    for b in PROXYD_BOOLS:
+        g = run("getsebool", b, timeout=20)
+        if g.returncode == 0 and g.stdout.strip().endswith("off"):
+            run("setsebool", "-P", b, "1", timeout=180)
+
+
+def ensure_user():
+    """The forwarder's own system account (no home, no shell, no password). Its name, or "" if it could not be made."""
+    try:
+        pwd.getpwnam(FWD_USER)
+        return FWD_USER
+    except KeyError:
+        pass
+    shell = next((x for x in ("/usr/sbin/nologin", "/sbin/nologin") if os.path.exists(x)), "/bin/false")
+    run("useradd", "--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent", "--shell", shell,
+        "--comment", "AdminPanel VPN port forwarder", FWD_USER)
+    try:
+        pwd.getpwnam(FWD_USER)
+        return FWD_USER
+    except KeyError:
+        return ""
+
+
+def service_text(port):
+    head = (f"# Installed by the adminpanel package (VPN ports, 6.81.0).\n[Unit]\nDescription=AdminPanel: VPN port {port} to 127.0.0.1:{port}\n"
+            f"Requires={PREFIX}{port}.socket\nAfter={PREFIX}{port}.socket\n\n[Service]\nExecStart={PROXYD} 127.0.0.1:{port}\n")
+    if not selinux_enforcing():
+        return head + ("DynamicUser=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectSystem=strict\nProtectHome=yes\nNoNewPrivileges=yes\n"
+                       "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nProtectKernelTunables=yes\nProtectControlGroups=yes\n")
+    # 7.9.16: under SELinux, DynamicUser, NoNewPrivileges, PrivateDevices and RestrictAddressFamilies all set "no new
+    # privileges", which keeps the forwarder from entering its own SELinux domain (systemd_socket_proxyd_t): it stays
+    # init_t and may not connect to the container ("denied { name_connect } ... init_t"). It runs as its own account
+    # instead, and that domain is what confines it.
+    user = ensure_user()
+    acct = f"User={user}\nGroup={user}\n" if user else "User=nobody\n"
+    return head + ("# SELinux: no DynamicUser or NoNewPrivileges here, so the forwarder runs in systemd_socket_proxyd_t (7.9.16).\n"
+                   + acct + "PrivateTmp=yes\nProtectSystem=strict\nProtectHome=yes\nProtectKernelTunables=yes\nProtectControlGroups=yes\n")
+
+
+OLD_DROPIN = {"[Service]", "DynamicUser=no", "User=nobody", "RestrictAddressFamilies=", "PrivateDevices=no"}
+
+
+def cmd_upgrade():
+    """Rewrite each port's service the way this version writes it; remove the hand-made SELinux drop-in it replaces."""
+    changed = []
+    for port in ports():
+        sock, svc = units(port)
+        try:
+            with open(svc) as fh:
+                old = fh.read()
+        except OSError:
+            continue
+        if not old.startswith("# Installed by the adminpanel package"):
+            continue
+        new = service_text(port)
+        if new != old:
+            with open(svc + ".new", "w") as fh:
+                fh.write(new)
+            os.replace(svc + ".new", svc)
+            changed.append(port)
+        for f in (sock, svc):
+            try:
+                os.chmod(f, 0o644)
+            except OSError:
+                pass
+        d = svc + ".d"
+        drop = os.path.join(d, "selinux.conf")
+        try:
+            with open(drop) as fh:
+                lines = {x.strip() for x in fh if x.strip() and not x.lstrip().startswith("#")}
+            if lines <= OLD_DROPIN and "DynamicUser=no" in lines:
+                os.unlink(drop)
+                try:
+                    os.rmdir(d)
+                except OSError:
+                    pass
+                if port not in changed:
+                    changed.append(port)
+        except OSError:
+            pass
+    if changed:
+        selinux_proxyd()
+        run("systemctl", "daemon-reload")
+        for port in changed:
+            run("systemctl", "try-restart", f"{PREFIX}{port}.service")
+    print(json.dumps({"ok": True, "changed": sorted(changed)}))
+
+
 def cmd_add(port, by):
     if not BY_RE.fullmatch(by or ""):
         die("missing who asked for it")
@@ -150,18 +257,24 @@ def cmd_add(port, by):
                  f"Description=AdminPanel: port {port} on the VPN, passed to this machine's 127.0.0.1:{port}\n"
                  f"[Socket]\nListenStream={addr}:{port}\nFreeBind=yes\n\n[Install]\nWantedBy=sockets.target\n")
     with open(svc + ".new", "w") as fh:
-        fh.write(f"# Installed by the adminpanel package (VPN ports, 6.81.0).\n[Unit]\nDescription=AdminPanel: VPN port {port} to 127.0.0.1:{port}\n"
-                 f"Requires={PREFIX}{port}.socket\nAfter={PREFIX}{port}.socket\n\n[Service]\nExecStart={PROXYD} 127.0.0.1:{port}\n"
-                 "DynamicUser=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectSystem=strict\nProtectHome=yes\nNoNewPrivileges=yes\n"
-                 "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nProtectKernelTunables=yes\nProtectControlGroups=yes\n")
+        fh.write(service_text(port))
+    for f in (sock + ".new", svc + ".new"):
+        os.chmod(f, 0o644)           # 7.9.16: systemd warned that root-only unit files are "world-inaccessible"
     os.replace(sock + ".new", sock)
     os.replace(svc + ".new", svc)
+    selinux_proxyd()
     run("systemctl", "daemon-reload")
     r = run("systemctl", "enable", "--now", f"{PREFIX}{port}.socket")
     if r.returncode != 0:
+        # 7.9.16: systemd's own reason, not its "See journalctl -xe"
+        j = run("journalctl", "-u", f"{PREFIX}{port}.socket", "-n", "4", "--no-pager", "-o", "cat", timeout=20)
+        lines = [x.strip() for x in (j.stdout or "").splitlines() if x.strip() and "world-inaccessible" not in x][-2:]
         cmd_remove(port, quiet=True)
         why = (r.stderr or r.stdout or "").strip().splitlines()
-        die("Could not start listening: " + (why[-1][:300] if why else "systemctl failed"), 1)
+        msg = " ".join(lines) or (why[-1][:300] if why else "systemctl failed")
+        if selinux_enforcing():
+            msg += " (SELinux is enforcing: sudo ausearch -m avc -ts recent shows what it refused.)"
+        die("Could not start listening: " + msg[:600], 1)
     ufw("allow", "from", net, "to", addr, "port", str(port), "proto", "tcp", "comment", COMMENT)
     print(json.dumps({"ok": True, "port": port, "address": addr, "target": any(a.startswith("127.0.0.1:") for a in lst)}))
 
@@ -192,11 +305,13 @@ def main():
         return cmd_list()
     if a == ["check"]:
         return print(json.dumps({"ok": True, "proxyd": bool(PROXYD)}))
+    if a == ["upgrade"]:
+        return cmd_upgrade()
     if len(a) == 3 and a[0] == "add":
         return cmd_add(port_of(a[1]), a[2])
     if len(a) == 2 and a[0] == "remove":
         return cmd_remove(port_of(a[1]))
-    die("usage: list | add PORT BY | remove PORT | check")
+    die("usage: list | add PORT BY | remove PORT | check | upgrade")
 
 
 main()

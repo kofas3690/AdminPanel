@@ -15,48 +15,53 @@ def check(c, m):
     if not c:
         fails.append(m)
 
-class Chan:
-    def __init__(self, exit=0, hang=False):
-        self.closed, self.timeout, self.exit, self.hang = False, None, exit, hang
-    def settimeout(self, t): self.timeout = t
-    def close(self): self.closed = True
-    def recv_exit_status(self): return self.exit
-
 class F:
-    def __init__(self, data, chan, hang=False):
-        self.data, self.channel, self.hang = data, chan, hang
+    def __init__(self, data, hang=False):
+        self.data, self.hang = data, hang
     def read(self):
         if self.hang:
             raise socket.timeout("timed out")
         return self.data
     def close(self): pass
 
+class Chan:
+    def __init__(self, client):
+        self.client, self.closed, self.timeout, self.cmd, self.sub = client, False, None, None, None
+    def settimeout(self, t): self.timeout = t
+    def close(self): self.closed = True
+    def recv_exit_status(self): return 0
+    def invoke_subsystem(self, name): self.sub = name
+    def exec_command(self, cmd): self.cmd = cmd
+    def makefile_stdin(self, mode): return F(b"")
+    def makefile(self, mode): return F(b"out", self.client.hang)
+    def makefile_stderr(self, mode): return F(b"")
+
 class Sftp:
-    def __init__(self, err=None):
-        self.ch, self.err, self.closed = Chan(), err, False
+    def __init__(self, ch):
+        self.ch, self.err, self.closed = ch, ch.client.sftp_err, False
+        ch.client.sftps.append(self)
     def get_channel(self): return self.ch
     def listdir_iter(self, p):
         if self.err:
             raise self.err
         return iter([])
     def close(self): self.closed = True
+fs.SFTPClient = Sftp
+
+class Transport:
+    def __init__(self, client): self.client, self.open_timeouts = client, []
+    def is_active(self): return not self.client.closed
+    def open_session(self, timeout=None):
+        self.open_timeouts.append(timeout)
+        if self.client.open_err:
+            raise self.client.open_err
+        ch = Chan(self.client); self.client.chans.append(ch); return ch
 
 class Client:
     def __init__(self, open_err=None, sftp_err=None, hang=False):
         self.open_err, self.sftp_err, self.hang, self.closed, self.chans, self.sftps = open_err, sftp_err, hang, False, [], []
-    def open_sftp(self):
-        if self.open_err:
-            raise self.open_err
-        s = Sftp(self.sftp_err); self.sftps.append(s); return s
-    def exec_command(self, cmd, timeout=None):
-        if self.open_err:
-            raise self.open_err
-        ch = Chan(); self.chans.append(ch)
-        return F(b"", ch), F(b"out", ch, self.hang), F(b"", ch)
-    def get_transport(self):
-        class T:
-            def is_active(_): return not self.closed
-        return T()
+        self.t = Transport(self)
+    def get_transport(self): return self.t
     def close(self): self.closed = True
 
 def conn(client):
@@ -93,6 +98,21 @@ for _ in range(15):
     code, out, err = fs.run(c, ["true"])
 check(code == 0 and out == "out" and len(cl.chans) == 15 and all(ch.closed for ch in cl.chans), "15 commands: every channel closed")
 check(("tok", "kali") in fs.pool and not cl.closed, "and a working connection is kept")
+
+# 4b. 7.9.16: opening a session that never answers (Kali, after the connection went quiet): a 504 from nginx before
+cl = Client(open_err=paramiko.SSHException("Timeout opening channel.")); c = conn(cl)
+e = http(lambda: fs.list_dir("/", False, c, "boss"))
+check(e is not None and e.status_code == 409 and "stopped answering" in e.detail and cl.t.open_timeouts == [fs.OPEN_TIMEOUT] and ("tok", "kali") not in fs.pool and cl.closed,
+      f"a session that does not open: given up after {fs.OPEN_TIMEOUT} s, 409, the connection dropped")
+check(fs.OPEN_TIMEOUT + fs.IO_TIMEOUT < 60, f"the panel answers before nginx's 60 s ({fs.OPEN_TIMEOUT} + {fs.IO_TIMEOUT})")
+from pathlib import Path
+ngx = Path("packaging/files/usr/share/adminpanel/nginx/adminpanel-upload.conf").read_text()
+blk = ngx[ngx.index("location ~ ^/api/fs/(copy|move|delete|info)$"):]
+check("proxy_read_timeout 900s" in blk and fs.run.__defaults__[0] < 900, "copy, move, delete and a folder's size: nginx waits 900 s, the panel 840 s")
+cl = Client(); c = conn(cl)
+with fs.sftp_for(c) as s:
+    pass
+check(cl.chans[0].sub == "sftp" and cl.chans[0].timeout == fs.IO_TIMEOUT and s.closed, "an SFTP session: the sftp subsystem, a time limit, closed after use")
 
 # 5. an SFTP request that stops answering: a time limit on the SFTP channel, then dropped
 cl = Client(sftp_err=socket.timeout("timed out")); c = conn(cl)

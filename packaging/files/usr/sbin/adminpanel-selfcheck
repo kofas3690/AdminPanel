@@ -171,6 +171,15 @@ if [ "$FAMILY" = fedora ]; then
     if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" != Disabled ]; then
         if [ "$(getsebool httpd_can_network_connect 2>/dev/null | awk '{print $NF}')" = on ]; then ok "SELinux ($(getenforce)) lets the web server reach the panel"
         else bad "SELinux stops the web server reaching the panel. Run: sudo setsebool -P httpd_can_network_connect 1"; fi
+        # 7.9.16: VPN ports run systemd-socket-proxyd, which SELinux confines to a few ports unless these are on
+        if ls /etc/systemd/system/adminpanel-vpnport-*.socket >/dev/null 2>&1; then
+            if [ "$(getsebool systemd_socket_proxyd_bind_any 2>/dev/null | awk '{print $NF}')" = on ] && \
+               [ "$(getsebool systemd_socket_proxyd_connect_any 2>/dev/null | awk '{print $NF}')" = on ]; then
+                ok "SELinux lets the VPN ports' forwarder use their ports"
+            else
+                bad "SELinux keeps the VPN ports' forwarder from its ports. Run: sudo setsebool -P systemd_socket_proxyd_bind_any=1 systemd_socket_proxyd_connect_any=1"
+            fi
+        fi
     fi
     if [ -n "$port" ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
         if firewall-cmd --query-port="$port/tcp" >/dev/null 2>&1 || { [ "$port" = 443 ] && firewall-cmd --list-services 2>/dev/null | grep -qw https; }; then ok "the firewall (firewalld) lets other machines reach port $port"

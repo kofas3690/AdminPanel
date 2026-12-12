@@ -385,7 +385,23 @@ RESTART = ("no", "on-failure", "unless-stopped", "always")
 # them, is refused
 SYSTEM_DIRS = ("/etc", "/root", "/boot", "/proc", "/sys", "/dev", "/run", "/var/run", "/usr", "/bin", "/sbin", "/lib",
                "/lib32", "/lib64", "/libx32", "/var/lib/docker", "/var/lib/containerd", "/opt/adminpanel", "/var/lib/adminpanel",
-               "/snap", "/var/snap")
+               "/snap", "/var/snap", "/var/lib/containers", "/home/adminpanel")
+
+
+def selinux_enforcing():
+    try:
+        with open("/sys/fs/selinux/enforce") as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def relabel_ok(src):
+    """7.9.16: with SELinux enforcing (RHEL, Fedora), a container may use a folder only if it is labelled for containers,
+    so folder mounts are relabelled (:z, shared between containers). Never a home folder itself: sshd must still read its
+    .ssh. System folders cannot be mounted at all (host_path_ok)."""
+    parts = [x for x in src.split("/") if x]
+    return len(parts) >= 2 and not (parts[0] == "home" and len(parts) == 2)
 
 
 def bad(msg):
@@ -507,7 +523,14 @@ def build_run(spec, labels=()):
             kind = "volume"
         else:
             bad(f"A volume is a name (letters, digits, _ . -) or a folder on this machine starting with /: {cut(src, 80)}")
-        args += ["--mount", f"type={kind},source={src},target={os.path.normpath(target)}" + (",readonly" if v.get("read_only") is True else "")]
+        ro = v.get("read_only") is True
+        if kind == "bind" and selinux_enforcing() and relabel_ok(src):
+            if ENGINE == "podman":
+                args += ["--mount", f"type=bind,source={src},target={os.path.normpath(target)}" + (",readonly" if ro else "") + ",relabel=shared"]
+            else:                          # Docker's --mount cannot relabel; -v can
+                args += ["-v", f"{src}:{os.path.normpath(target)}:" + ("ro," if ro else "") + "z"]
+            continue
+        args += ["--mount", f"type={kind},source={src},target={os.path.normpath(target)}" + (",readonly" if ro else "")]
     env = spec.get("env") or []
     if not isinstance(env, list) or len(env) > 100:
         bad("At most 100 environment variables.")

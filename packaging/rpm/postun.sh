@@ -13,6 +13,7 @@ for u in /etc/systemd/system/adminpanel-vpnport-*.socket; do
     if [ -d /run/systemd/system ]; then systemctl disable --now "$b.socket" "$b.service" >/dev/null 2>&1 || true; fi
     rm -f "$u" "/etc/systemd/system/$b.service"
 done
+userdel adminpanel-vpnfwd >/dev/null 2>&1 || true      # 7.9.16: the forwarder's account (SELinux systems)
 # 7.9.7: the drop-in for systemd before 254
 rm -f /etc/systemd/system/adminpanel.service.d/40-adminpanel-older-systemd.conf
 rmdir /etc/systemd/system/adminpanel.service.d 2>/dev/null || true

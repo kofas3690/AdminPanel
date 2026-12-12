@@ -53,6 +53,7 @@ class Client:
     def get_transport(self): return T
     def open_sftp(self): return Sftp()
     def close(self): pass
+fs.new_sftp = lambda c: c.client.open_sftp()     # 7.9.16: the panel opens SFTP through the transport, with time limits
 tok = boss.cookies.get("session")
 fs.pool[(tok, "kofas")] = fs.Conn(Client(), "kofas", "/home/kofas", tok)
 anon = TestClient(app, base_url="https://testserver", client=("203.0.113.7", 5000))     # a download manager: no cookie
