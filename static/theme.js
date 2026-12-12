@@ -102,8 +102,26 @@ window.apInstall = function () {
     wrap.append(msg);
     return wrap;
   }
+  // 7.9.10: RHEL, AlmaLinux, Rocky Linux and CentOS Stream have no Docker in their own repositories (Red Hat ships
+  // Podman). Docker's repository is added by hand, once; the panel never adds a third-party repository by itself.
+  var DOCKER = { "docker.io": 1, "docker-compose-v2": 1, "docker-compose-plugin": 1 };
+  function dockerFromDocker(name) {
+    var p = window.AP_PKG || {};
+    if (!DOCKER[name] || p.family !== "fedora" || !p.id || p.id === "fedora") return null;
+    var repo = p.id === "rhel" ? "rhel" : "centos";
+    var wrap = el("span", "apinst");
+    wrap.append((name === "docker.io" ? "Docker" : "The Compose plugin") + " is not in this system's own repositories. Add Docker's repository once, then install it (if dnf reports a conflict with podman or runc, remove those first: ",
+      el("code", null, "sudo dnf remove podman runc"), "):");
+    var pre = el("pre", "apinst-cmd",
+      "sudo curl -fsSLo /etc/yum.repos.d/docker-ce.repo https://download.docker.com/linux/" + repo + "/docker-ce.repo\n" +
+      "sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin\n" +
+      "sudo systemctl enable --now docker");
+    wrap.append(pre, "Then reload this page.");
+    return wrap;
+  }
   window.apInstallBtn = function (name, opts) {
     opts = opts || {};
+    var dd = dockerFromDocker(name); if (dd) return dd;
     var cmd = window.apInstall(name) + (opts.start ? " && sudo systemctl enable --now " + opts.start.replace(/\.service$/, "") : "");
     return box(opts.label || "Install " + window.apPkg(name), cmd, function (wrap, say) { install(name, opts, wrap, say); });
   };

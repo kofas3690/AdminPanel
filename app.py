@@ -250,7 +250,8 @@ def theme_js(request: Request):
         fam = ""
     if fam:
         names = osfamily.FEDORA_NAMES if fam == "fedora" else {}
-        text += "\nwindow.AP_PKG = " + _json.dumps({"family": fam, "names": names}) + ";\n"
+        osid = (osfamily.release().get("ID") or "").lower()      # 7.9.10: rhel, almalinux, rocky... (Docker comes from Docker there)
+        text += "\nwindow.AP_PKG = " + _json.dumps({"family": fam, "names": names, "id": osid}) + ";\n"
     return Response(text, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 

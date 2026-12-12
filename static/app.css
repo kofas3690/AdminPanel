@@ -336,3 +336,4 @@ pre.updtail { max-height: 14em; overflow: auto; font-size: .85em; white-space: p
 .apinst code { font-size: .9em; }
 .apinst-plan { margin-left: .4em; }
 .apinst-msg { margin-left: .4em; }
+.apinst-cmd { white-space: pre-wrap; margin: .4em 0; }

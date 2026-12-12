@@ -20,7 +20,7 @@ This guide takes you from a fresh Ubuntu, Debian, Fedora, AlmaLinux or Rocky Lin
 
 | | |
 |---|---|
-| **OS** | Ubuntu 22.04+, Debian 12+ (or a derivative), Fedora 43+, AlmaLinux or Rocky Linux 9 or 10, with **systemd**. Developed on Ubuntu; tested on Ubuntu 24.04, Fedora 45 and AlmaLinux 9 |
+| **OS** | Ubuntu 22.04+, Debian 12+ (or a derivative), Fedora 43+, AlmaLinux, Rocky Linux or Red Hat Enterprise Linux 9 or 10, with **systemd**. Developed on Ubuntu; tested on Ubuntu 24.04, Fedora 45, AlmaLinux 9 and RHEL 10 |
 | **Python** | 3.10 or newer (the installer checks; on AlmaLinux and Rocky Linux 9, dnf adds `python3.11`) |
 | **Access** | A user with `sudo` |
 | **Internet** | Needed during install (Python packages are downloaded from PyPI) |
@@ -151,6 +151,28 @@ sudo dnf install -y epel-release
 Then install exactly as on Fedora, with **A** (the dnf repository) or **B** (one release file) from section 2.2. Everything in the Fedora notes applies here too.
 
 On version 9, `python3` is Python 3.9, which is too old for the panel. dnf installs `python3.11` beside it by itself, and the panel uses that (since 7.9.3). Do not point `python3` at a newer Python: the system's own tools (dnf, semanage, firewalld) are built for 3.9.
+
+### 2.4 Red Hat Enterprise Linux
+
+Version 9 or 10, for example on AWS. RHEL has no `epel-release` package of its own: add EPEL from Fedora's site, with the number that matches your RHEL (check with `grep VERSION_ID /etc/os-release`):
+
+```bash
+# RHEL 10
+sudo dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+# RHEL 9
+sudo dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm
+```
+
+Then install exactly as on Fedora, with **A** or **B** from section 2.2. On RHEL 9 dnf adds `python3.11`, as on AlmaLinux 9.
+
+Notes for RHEL:
+
+- **"This system is not registered with an entitlement server"**: on AWS's and other clouds' pay-as-you-go RHEL images, updates come from the cloud's own Red Hat mirrors, so this message is harmless and the install works. On a machine of your own, register it first (`sudo rhc connect` or `sudo subscription-manager register`).
+- **EPEL says to enable CRB** ("CodeReady Builder"). The panel does not need it. Enable it only if dnf says a package needs something it cannot find: `sudo /usr/bin/crb enable`.
+- **firewalld is off on AWS's images.** There the cloud's security group is the firewall: allow the panel's port there (TCP 8443, source: your own address). To also filter on the server, turn firewalld on and keep SSH open: `sudo systemctl enable --now firewalld && sudo firewall-cmd --permanent --add-service=ssh --add-port=8443/tcp && sudo firewall-cmd --reload`.
+- **The logo**: the package recommends `redhat-logos`, which AWS's image lacks; dnf installs it with the panel (since 7.9.10).
+- **Docker** is not in RHEL's own repositories (Red Hat ships Podman). The Containers page shows the commands that add Docker's repository and install it; AlmaLinux and Rocky Linux use Docker's CentOS repository the same way.
+- **A proxy:** some cloud guides tell you to `export http_proxy=http://hostname:port`. Copied as it is, that breaks every `curl` ("Unsupported proxy syntax"). If you have no proxy, undo it with `unset http_proxy https_proxy`.
 
 ### What the installer does
 

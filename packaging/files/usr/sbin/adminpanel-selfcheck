@@ -208,7 +208,7 @@ if (cd /opt/adminpanel 2>/dev/null && /opt/adminpanel/.venv/bin/python -c "impor
     ok "a logo of this distribution was found for the sign-in page"
 else
     # 7.9.4: a minimal Fedora, AlmaLinux or Rocky Linux has no logo package; name it
-    logopkg=$( . /etc/os-release 2>/dev/null; case "${ID:-}" in fedora) echo fedora-logos ;; almalinux) echo almalinux-logos ;; rocky) echo rocky-logos ;; centos) echo centos-logos ;; esac )
+    logopkg=$( . /etc/os-release 2>/dev/null; case "${ID:-}" in fedora) echo fedora-logos ;; almalinux) echo almalinux-logos ;; rocky) echo rocky-logos ;; centos) echo centos-logos ;; rhel) echo redhat-logos ;; esac )
     note "no logo of this distribution was found for the sign-in page (optional; the panel's own mark is shown).${logopkg:+ Install it with: sudo dnf install $logopkg (then: sudo systemctl restart adminpanel). Or} Put <id>.svg or <id>.png in /etc/adminpanel/logos to add one"
 fi
 
