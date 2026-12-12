@@ -137,7 +137,10 @@ check(r2.status_code == 409 or wait_done() and True, "a second start while runni
 st = wait_done()
 check(st["state"] == "done" and st["version"] == "6.61.0", f"done, with the new version: {st}")
 ops_seq = [c for c in m.calls if c[0] != "updates.job"]
-check(ops_seq == [("updates.start", "update"), ("updates.start", "upgrade"), ("ping", None)], f"refresh, then install, then ask the version: {ops_seq}")
+# 7.9.15: when the first run had already finished, the second start above really ran (both answers are right there),
+# so the same three steps come twice; on a fast machine that happened and this check failed
+once = [("updates.start", "update"), ("updates.start", "upgrade"), ("ping", None)]
+check(ops_seq == once * (1 if r2.status_code == 409 else 2), f"refresh, then install, then ask the version: {ops_seq}")
 check(ops.get("/api/remote/updates?host=0123abcd").json()["state"] == "done", "an operator may look")
 EV = lambda: E.q("SELECT type, severity, title, detail FROM events WHERE type LIKE 'fleet_update_%' ORDER BY seq")
 ev = EV()
