@@ -106,11 +106,33 @@ def podman_info(r):
     return subprocess.CompletedProcess(r.args, r.returncode, json.dumps(info), r.stderr)
 
 
+SYSTEMD_RUN = "/usr/bin/systemd-run"
+# 7.9.13: what only reads. Everything else Podman does (run, start, stop, restart, rm, update, exec, pull...) makes or
+# enters namespaces and cgroups, which the panel's own hardening (RestrictNamespaces, ProtectHostname,
+# ProtectControlGroups...) forbids to every program it starts, sudo included. Docker never met this: its daemon, a
+# service of its own, does that work. Podman has no daemon, so those commands run as a short service of their own.
+PODMAN_READS = {("ps",), ("inspect",), ("info",), ("version",), ("logs",), ("stats",), ("images",), ("image", "inspect"),
+                ("system", "df"), ("network", "ls"), ("network", "inspect"), ("volume", "ls"), ("volume", "inspect"),
+                ("update", "--help")}
+
+
+def engine_cmd(args, pty=False):
+    """The command line that runs DOCKER with ARGS: as it is for Docker and for Podman's reads; for Podman's other
+    commands through systemd-run, outside the panel's sandbox (--pipe keeps stdin, stdout, stderr and the exit code;
+    --pty for the console). KillMode=process: a container's conmon is never stopped with the short service."""
+    a = list(args)
+    if ENGINE != "podman" or tuple(a[:1]) in PODMAN_READS or tuple(a[:2]) in PODMAN_READS:
+        return [DOCKER, *a]
+    return [SYSTEMD_RUN, "--quiet", "--wait", "--collect", "--pty" if pty else "--pipe", "--service-type=exec",
+            "--description=AdminPanel: podman " + (a[0] if a else ""), "-p", "KillMode=process",
+            "--setenv=PATH=" + ENV["PATH"], "--setenv=LC_ALL=C", "--setenv=HOME=/root"] + (["--setenv=TERM=xterm-256color"] if pty else []) + [DOCKER, *a]
+
+
 def docker(*args, timeout=30):
     if ENGINE == "podman":
         args = podman_args(args)
     try:
-        r = subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+        r = subprocess.run(engine_cmd(args), capture_output=True, text=True, errors="replace", env=ENV,
                            stdin=subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
         die(("Podman" if ENGINE == "podman" else "Docker") + " did not answer in time", 1)
@@ -535,7 +557,7 @@ PULL_LIMIT = 3600          # 6.71.1: an hour (a 2.5 GB image on a slow line take
 def stream_pull(ref):
     """Runs docker pull, printing each line as it comes; returns its exit code. Stopped after PULL_LIMIT seconds."""
     import threading
-    p = subprocess.Popen([DOCKER, "pull", ref], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+    p = subprocess.Popen(engine_cmd(["pull", ref]), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                          env=ENV, stdin=subprocess.DEVNULL)
     timer = threading.Timer(PULL_LIMIT, p.kill)
     timer.start()
@@ -649,7 +671,8 @@ def cmd_exec(cid, shell):
         bad(f"No console for this container from the panel: {why}, so a shell in it is a shell on this machine. "
             "Use the Terminal and sudo docker exec if you really need one.")
     sys.stdout.flush()
-    os.execve(DOCKER, [DOCKER, "exec", "-it", "-e", "TERM=xterm-256color", cid] + SHELLS[shell], ENV)
+    argv = engine_cmd(["exec", "-it", "-e", "TERM=xterm-256color", cid] + SHELLS[shell], pty=True)
+    os.execve(argv[0], argv, ENV)
 
 
 def known(cid):

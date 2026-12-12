@@ -37,7 +37,18 @@ else: sys.exit(0)
         (d / "docker").write_text('#!/bin/sh\\n[ -e /etc/containers/nodocker ] || echo "Emulate Docker CLI using podman." >&2\\nexec /usr/bin/podman "$@"\\n')
     elif docker_kind == "real":
         (d / "docker").write_bytes(b"\\x7fELF fake docker program")
+    # 7.9.13: a stand-in systemd-run that notes how it was called, then runs the command after its options
+    sr = d / "systemd-run"
+    sr.write_text(f'''#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+open("{log}", "a").write("SYSTEMD-RUN " + repr(a) + "\\n")
+i = next(k for k, x in enumerate(a) if not x.startswith("-") and a[k - 1] != "-p")
+os.execv(a[i], a[i:])
+''')
+    sr.chmod(0o755)
     src = SRC.replace('DOCKER = "/usr/bin/docker"', f'DOCKER = "{d}/docker"', 1).replace('PODMAN = "/usr/bin/podman"', f'PODMAN = "{pod}"', 1)
+    src = src.replace('SYSTEMD_RUN = "/usr/bin/systemd-run"', f'SYSTEMD_RUN = "{sr}"', 1)
     h = d / "h"; h.write_text(src)
     def run(*args, stdin=""):
         r = subprocess.run([sys.executable, "-I", str(h), *args], capture_output=True, text=True, input=stdin, timeout=60)
@@ -81,6 +92,32 @@ cid = web1["id"]
 for v in ("start", "stop", "restart"):
     rc, out, err, log = run(v, cid)
     check(rc == 0 and f"['{v}', '{cid}']" in log, f"{v}")
+
+# 7.9.13: what changes a container runs outside the panel's sandbox (systemd-run); reads do not
+run = helper("none")
+rc, out, err, log = run("restart", cid)
+sr_lines = [l for l in log.splitlines() if l.startswith("SYSTEMD-RUN")]
+check(rc == 0 and len(sr_lines) == 1 and "'restart'" in sr_lines[0] and "'--pipe'" in sr_lines[0] and "'--wait'" in sr_lines[0]
+      and "'KillMode=process'" in sr_lines[0] and "'--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin'" in sr_lines[0], "restart runs through systemd-run, with its PATH")
+check(f"['restart', '{cid}']" in log, "and Podman still gets the same command")
+rc, out, err, log = helper("none")("list")
+check(rc == 0 and "SYSTEMD-RUN" not in log, "the list (reads only) runs directly")
+for v in ("start", "stop"):
+    rc, out, err, log = helper("none")(v, cid)
+    check(rc == 0 and log.count("SYSTEMD-RUN") == 1, f"{v} through systemd-run")
+ns3 = {"ENGINE": "podman", "DOCKER": "/usr/bin/podman", "SYSTEMD_RUN": "/usr/bin/systemd-run", "ENV": {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}}
+exec(SRC[SRC.index("PODMAN_READS = "):SRC.index("def docker(*args")], ns3)
+ec = ns3["engine_cmd"]
+for a in (["ps", "-a"], ["inspect", "x"], ["logs", "x"], ["stats"], ["info"], ["image", "inspect", "x"], ["update", "--help"]):
+    check(ec(a)[0] == "/usr/bin/podman", f"read: {' '.join(a)}")
+for a in (["run", "-d", "x"], ["rm", "x"], ["update", "--memory", "1m", "x"], ["exec", "-it", "x", "sh"], ["pull", "x"]):
+    check(ec(a)[0] == "/usr/bin/systemd-run", f"through systemd-run: {' '.join(a[:2])}")
+c = ec(["exec", "-it", "x", "sh"], pty=True)
+check("--pty" in c and "--pipe" not in c and "--setenv=TERM=xterm-256color" in c, "the console gets a terminal (--pty)")
+ns3["ENGINE"] = "docker"
+check(ec(["run", "-d", "x"]) == ["/usr/bin/podman", "run", "-d", "x"], "with Docker, nothing goes through systemd-run")
+src = SRC
+check("argv = engine_cmd([\"exec\"" in src and "subprocess.Popen(engine_cmd([\"pull\", ref])" in src, "the console and pull use it too")
 
 # the translations, one by one
 ns = {}
