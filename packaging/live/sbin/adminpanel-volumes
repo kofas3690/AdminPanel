@@ -12,7 +12,29 @@ never a forced removal."""
 import json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
+PODMAN = "/usr/bin/podman"
+
+
+def _engine():
+    """7.9.12: Docker, or Podman (what RHEL, AlmaLinux and Rocky Linux ship), chosen as in adminpanel-docker: Podman
+    when there is no Docker, or when /usr/bin/docker is only podman-docker's wrapper script."""
+    if os.path.exists(DOCKER):
+        try:
+            with open(DOCKER, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            head = b""
+        if not (head.startswith(b"#!") and b"podman" in head and os.path.exists(PODMAN)):
+            return DOCKER, "docker"
+    if os.path.exists(PODMAN):
+        return PODMAN, "podman"
+    return DOCKER, "docker"
+
+
+DOCKER, ENGINE = _engine()
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+if ENGINE == "podman":
+    ENV = dict(ENV, PATH="/usr/sbin:/usr/bin:/sbin:/bin")     # Podman's network program runs iptables or nft from /usr/sbin
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
 MAX = 500
@@ -59,6 +81,8 @@ def volumes():
 
 def sizes(vols):
     """Sizes and the number of containers using each volume, from `docker system df -v` (best effort)."""
+    if ENGINE == "podman":
+        return podman_sizes(vols)
     r = docker("system", "df", "-v", "--format", "json", timeout=180)
     if r.returncode != 0:
         return
@@ -74,6 +98,19 @@ def sizes(vols):
                 vols[n]["links"] = int(v.get("Links"))
             except (TypeError, ValueError):
                 pass
+
+
+def podman_sizes(vols):
+    """7.9.12: Podman refuses --format with -v, so its table: "VOLUME NAME  LINKS  SIZE" under "Local Volumes"."""
+    r = docker("system", "df", "-v", timeout=180)
+    if r.returncode != 0:
+        return
+    part = r.stdout.split("Local Volumes", 1)[-1] if "Local Volumes" in r.stdout else ""
+    for line in part.splitlines():
+        f = line.split()
+        if len(f) >= 3 and f[0] in vols and f[1].isdigit():
+            vols[f[0]]["links"] = int(f[1])
+            vols[f[0]]["size"] = cut(" ".join(f[2:]), 30)
 
 
 def details(vols):
@@ -97,6 +134,8 @@ def users(vols):
     """6.73.0: {volume: [container names]} from `docker ps -a` (its Mounts column names the volumes)."""
     for x in vols.values():
         x["used_by"] = []
+    if ENGINE == "podman":
+        return podman_users(vols)
     r = docker("ps", "-a", "--no-trunc", "--format", "{{json .}}", timeout=60)
     if r.returncode != 0:
         return
@@ -108,6 +147,21 @@ def users(vols):
         name = cut(c.get("Names", ""), 100)
         for m in str(c.get("Mounts", "")).split(","):
             m = m.strip()
+            if m in vols and name not in vols[m]["used_by"] and len(vols[m]["used_by"]) < 30:
+                vols[m]["used_by"].append(name)
+
+
+def podman_users(vols):
+    """7.9.12: Podman's list shows where volumes are mounted, not their names; each container's own mounts say."""
+    r = docker("ps", "-a", "--no-trunc", "--format", "{{.ID}}", timeout=60)
+    ids = [x for x in r.stdout.split() if re.fullmatch(r"[0-9a-f]{64}", x)][:2000] if r.returncode == 0 else []
+    if not ids:
+        return
+    r = docker("inspect", "--format", '{{.Name}}|{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}},{{end}}{{end}}', *ids, timeout=60)
+    for line in (r.stdout.splitlines() if r.returncode == 0 else []):
+        name, _, mounts = line.partition("|")
+        name = cut(name.lstrip("/"), 100)
+        for m in mounts.split(","):
             if m in vols and name not in vols[m]["used_by"] and len(vols[m]["used_by"]) < 30:
                 vols[m]["used_by"].append(name)
 

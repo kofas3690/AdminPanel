@@ -1,0 +1,2 @@
+{"Name":"vol1","Driver":"local","Mountpoint":"/var/lib/containers/storage/volumes/vol1/_data","CreatedAt":"2026-12-12T11:37:51.742760933Z","Labels":{},"Scope":"local","Options":{},"MountCount":0,"NeedsCopyUp":true,"LockNumber":1}
+{"Name":"vol3","Driver":"local","Mountpoint":"/var/lib/containers/storage/volumes/vol3/_data","CreatedAt":"2026-12-12T11:41:49.48151162Z","Labels":{},"Scope":"local","Options":{},"MountCount":0,"NeedsCopyUp":true,"LockNumber":4}

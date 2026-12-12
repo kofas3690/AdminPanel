@@ -110,11 +110,11 @@ check('"systemctl", "enable", "podman-restart.service"' in SRC and SRC.count("po
 
 # the pages and the package
 theme = (ROOT / "static/theme.js").read_text()
-check("This server has Podman. The Containers page works with it" in theme and 'window.apInstallBtn("podman")' in theme, "theme.js: Podman said, and offered on the RHEL family")
+check("This server has Podman. The Containers, Images, Volumes and Networks pages work with it" in theme and 'window.apInstallBtn("podman")' in theme, "theme.js: Podman said, and offered on the RHEL family")
 check('o.engine === "podman" ? "Podman" : "Docker"' in (ROOT / "static/page/containers.js").read_text(), "the overview card says Podman")
 check('"podman": podman' in (ROOT / "app.py").read_text(), "AP_PKG says whether Podman is there")
 sc = (ROOT / "packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
-check("runs the Containers page (Images, Volumes, Networks and Stacks still need Docker)" in sc, "the self-check")
+check("runs the Containers, Images, Volumes and Networks pages (Stacks and Docker cleanup still need Docker)" in sc, "the self-check")
 check(", podman," in (ROOT / "packaging/rpm/build-rpm.sh").read_text() and "docker.io | podman" in (ROOT / "packaging/build.sh").read_text(), "suggested by both packages")
 print("\n" + ("ALL OK" if not fails else f"{len(fails)} FAILED"))
 raise SystemExit(1 if fails else 0)

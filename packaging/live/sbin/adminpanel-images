@@ -12,7 +12,29 @@ container uses, stopped containers included (they keep theirs)."""
 import datetime, json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
+PODMAN = "/usr/bin/podman"
+
+
+def _engine():
+    """7.9.12: Docker, or Podman (what RHEL, AlmaLinux and Rocky Linux ship), chosen as in adminpanel-docker: Podman
+    when there is no Docker, or when /usr/bin/docker is only podman-docker's wrapper script."""
+    if os.path.exists(DOCKER):
+        try:
+            with open(DOCKER, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            head = b""
+        if not (head.startswith(b"#!") and b"podman" in head and os.path.exists(PODMAN)):
+            return DOCKER, "docker"
+    if os.path.exists(PODMAN):
+        return PODMAN, "podman"
+    return DOCKER, "docker"
+
+
+DOCKER, ENGINE = _engine()
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+if ENGINE == "podman":
+    ENV = dict(ENV, PATH="/usr/sbin:/usr/bin:/sbin:/bin")     # Podman's network program runs iptables or nft from /usr/sbin
 ID_RE = re.compile(r"[0-9a-f]{64}")
 MAX = 500
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -45,7 +67,11 @@ def last_error(r, default="failed"):
 
 
 def images():
-    r = docker("images", "-a", "--no-trunc", "--digests", "--format", "{{json .}}")     # 6.80.0: --digests, for update checks
+    fmt = "{{json .}}"
+    if ENGINE == "podman":     # 7.9.12: Podman's {{json .}} has its own names (Id, Names...); the same fields asked by name
+        fmt = ('{"ID":{{json .ID}},"Repository":{{json .Repository}},"Tag":{{json .Tag}},"Digest":{{json .Digest}},'
+               '"CreatedAt":{{json .CreatedAt}},"Size":{{json .Size}},"CreatedSince":{{json .CreatedSince}}}')
+    r = docker("images", "-a", "--no-trunc", "--digests", "--format", fmt)     # 6.80.0: --digests, for update checks
     if r.returncode != 0:
         die(last_error(r, "docker images failed"), 1)
     out = []

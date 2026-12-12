@@ -14,10 +14,32 @@ no options."""
 import ipaddress, json, os, re, subprocess, sys
 
 DOCKER = "/usr/bin/docker"
+PODMAN = "/usr/bin/podman"
+
+
+def _engine():
+    """7.9.12: Docker, or Podman (what RHEL, AlmaLinux and Rocky Linux ship), chosen as in adminpanel-docker: Podman
+    when there is no Docker, or when /usr/bin/docker is only podman-docker's wrapper script."""
+    if os.path.exists(DOCKER):
+        try:
+            with open(DOCKER, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            head = b""
+        if not (head.startswith(b"#!") and b"podman" in head and os.path.exists(PODMAN)):
+            return DOCKER, "docker"
+    if os.path.exists(PODMAN):
+        return PODMAN, "podman"
+    return DOCKER, "docker"
+
+
+DOCKER, ENGINE = _engine()
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+if ENGINE == "podman":
+    ENV = dict(ENV, PATH="/usr/sbin:/usr/bin:/sbin:/bin")     # Podman's network program runs iptables or nft from /usr/sbin
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 ID_RE = re.compile(r"[0-9a-f]{12,64}")
-BUILTIN = ("bridge", "host", "none")
+BUILTIN = ("bridge", "host", "none", "podman")     # 7.9.12: podman is Podman's default network
 BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
 MAX = 200
 MAX_CONTAINERS = 30
@@ -48,7 +70,8 @@ def last_error(r, default="failed"):
 
 def networks():
     """{name: [id, ...]} for the networks Docker lists, with the basic fields."""
-    r = docker("network", "ls", "--no-trunc", "--format", "{{json .}}")
+    fmt = "{{json .}}" if ENGINE != "podman" else '{"ID":{{json .ID}},"Name":{{json .Name}},"Driver":{{json .Driver}},"Scope":"local"}'
+    r = docker("network", "ls", "--no-trunc", "--format", fmt)
     if r.returncode != 0:
         die(last_error(r, "docker network ls failed"), 1)
     out = {}
@@ -73,6 +96,8 @@ def inspect(ids):
         data = json.loads(r.stdout)
     except ValueError:
         return {}
+    if ENGINE == "podman":
+        data = podman_networks(data)
     out = {}
     for d in data if isinstance(data, list) else []:
         nid = str(d.get("Id", ""))
@@ -88,6 +113,28 @@ def inspect(ids):
         out[nid] = {"subnets": subnets, "containers": conts[:MAX_CONTAINERS], "container_count": len(conts),
                     "internal": bool(d.get("Internal")), "project": cut(labels.get("com.docker.compose.project", ""), 64),
                     "by": cut(labels.get("adminpanel.created-by", ""), 64), "created": cut(d.get("Created", ""), 40)}
+    return out
+
+
+def podman_networks(data):
+    """7.9.12: Podman's network details in Docker's shape. Podman does not list a network's containers, so they come
+    from the containers' own network lists (stopped ones too: Podman will not remove a network any container names)."""
+    users = {}
+    r = docker("ps", "-a", "--no-trunc", "--format", "{{.ID}}|{{.Names}}|{{.Networks}}", timeout=60)
+    for line in (r.stdout.splitlines() if r.returncode == 0 else [])[:2000]:
+        cid, _, rest = line.partition("|")
+        name, _, nets = rest.partition("|")
+        for n in nets.split(","):
+            users.setdefault(n.strip(), {})[cid] = {"Name": name}
+    out = []
+    for d in data if isinstance(data, list) else []:
+        if not isinstance(d, dict):
+            continue
+        out.append({"Id": d.get("id", ""), "Name": d.get("name", ""), "Internal": bool(d.get("internal")),
+                    "Labels": d.get("labels") or {}, "Created": d.get("created", ""),
+                    "IPAM": {"Config": [{"Subnet": s.get("subnet", ""), "Gateway": s.get("gateway", "")} for s in (d.get("subnets") or [])
+                                        if isinstance(s, dict)]},
+                    "Containers": users.get(d.get("name", ""), {})})
     return out
 
 
@@ -116,7 +163,7 @@ def cmd_remove(name):
     if not NAME_RE.fullmatch(name or ""):
         die("invalid network name")
     if name in BUILTIN:
-        die("The built-in networks bridge, host and none cannot be removed")
+        die(f"{name} is a built-in network (bridge, host and none, and Podman's podman), so it cannot be removed")
     found = networks().get(name)
     if not found:
         die("Docker has no such network")
@@ -157,7 +204,7 @@ def cmd_create(name, by, subnet, internal):
             for s in d.get("subnets", []):
                 try:
                     if ipaddress.ip_network(s.split()[0], strict=False).overlaps(net):
-                        die(f"{subnet} overlaps {s.split()[0]}, which another Docker network uses.")
+                        die(f"{subnet} overlaps {s.split()[0]}, which another network uses.")
                 except ValueError:
                     pass
         args += ["--subnet", str(net)]

@@ -1,0 +1,17 @@
+Images space usage:
+
+REPOSITORY         TAG         IMAGE ID      CREATED     SIZE        SHARED SIZE  UNIQUE SIZE  CONTAINERS
+localhost/spare    1           6e918b780b22  26 minutes  2.141MB     0B           2.141MB      2
+localhost/testbox  1           6e918b780b22  26 minutes  2.141MB     0B           2.141MB      2
+
+Containers space usage:
+
+CONTAINER ID  IMAGE         COMMAND          LOCAL VOLUMES  SIZE        CREATED     STATUS      NAMES
+8a3a3ffc290b  6e918b780b22  /bin/sleep 3600  1              11.85kB     26 minutes  running     web1
+46da6b2345a5  6e918b780b22  /bin/sleep 3600  0              11.69kB     26 minutes  running     web2
+
+Local Volumes space usage:
+
+VOLUME NAME  LINKS       SIZE
+vol1         1           0B
+vol3         0           0B

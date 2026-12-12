@@ -111,7 +111,7 @@ window.apInstall = function () {
     // 7.9.11: with Podman installed, the Containers page works already; the other Docker pages follow in later versions
     if (p.podman) {
       var pw = el("span", "apinst");
-      pw.append("This server has Podman. The Containers page works with it; this page still needs Docker and will work with Podman in a later version.");
+      pw.append("This server has Podman. The Containers, Images, Volumes and Networks pages work with it; this page still needs Docker and will work with Podman in a later version.");
       return pw;
     }
     if (p.family !== "fedora" || !p.id || p.id === "fedora") return null;

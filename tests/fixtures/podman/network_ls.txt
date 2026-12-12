@@ -1,0 +1,2 @@
+{"ID":"a7c3944840abdae7572a37081c4c39627276b6e3a12c1c057b7ecb1c87adb691","Name":"net1","Driver":"bridge","Scope":"local"}
+{"ID":"2f259bab93aaaaa2542ba43ef33eb990d0999ee1b9924b557b7be53c0b7a1bb9","Name":"podman","Driver":"bridge","Scope":"local"}
