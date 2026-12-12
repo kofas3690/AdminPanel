@@ -107,9 +107,20 @@ window.apInstall = function () {
   var DOCKER = { "docker.io": 1, "docker-compose-v2": 1, "docker-compose-plugin": 1 };
   function dockerFromDocker(name) {
     var p = window.AP_PKG || {};
-    if (!DOCKER[name] || p.family !== "fedora" || !p.id || p.id === "fedora") return null;
+    if (!DOCKER[name]) return null;
+    // 7.9.11: with Podman installed, the Containers page works already; the other Docker pages follow in later versions
+    if (p.podman) {
+      var pw = el("span", "apinst");
+      pw.append("This server has Podman. The Containers page works with it; this page still needs Docker and will work with Podman in a later version.");
+      return pw;
+    }
+    if (p.family !== "fedora" || !p.id || p.id === "fedora") return null;
     var repo = p.id === "rhel" ? "rhel" : "centos";
     var wrap = el("span", "apinst");
+    if (name === "docker.io") {     // Podman comes from the system's own repositories, so it gets a button
+      wrap.append("Install Podman, from this system's own repositories (the Containers page works with it): ",
+        window.apInstallBtn("podman"), el("br"), "Or Docker instead: ");
+    }
     wrap.append((name === "docker.io" ? "Docker" : "The Compose plugin") + " is not in this system's own repositories. Add Docker's repository once, then install it (if dnf reports a conflict with podman or runc, remove those first: ",
       el("code", null, "sudo dnf remove podman runc"), "):");
     var pre = el("pre", "apinst-cmd",

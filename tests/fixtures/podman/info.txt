@@ -1,0 +1,1 @@
+{"host": {"cpus": 2, "memTotal": 8413356032, "distribution": {"distribution": "ubuntu", "version": "24.04", "codename": "noble"}}, "store": {"graphDriverName": "overlay", "graphRoot": "/var/lib/containers/storage", "containerStore": {"number": 2, "paused": 0, "running": 2, "stopped": 0}, "imageStore": {"number": 1}}, "version": {"Version": "4.9.3"}}

@@ -35,7 +35,36 @@ that time, it is removed and the old container is put back and started, as it wa
 import json, os, re, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
+PODMAN = "/usr/bin/podman"
+
+
+def _engine():
+    """7.9.11: Docker, or Podman (what RHEL, AlmaLinux and Rocky Linux ship). Podman is used when there is no Docker,
+    or when /usr/bin/docker is only podman-docker's wrapper script (Docker itself is a program, not a script)."""
+    if os.path.exists(DOCKER):
+        try:
+            with open(DOCKER, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            head = b""
+        if not (head.startswith(b"#!") and b"podman" in head and os.path.exists(PODMAN)):
+            return DOCKER, "docker"
+    if os.path.exists(PODMAN):
+        return PODMAN, "podman"
+    return DOCKER, "docker"
+
+
+DOCKER, ENGINE = _engine()
+# the fields the code reads, asked by name: Podman's {{json .}} names them differently (Id, Names as a list...)
+PS_FORMAT = ('{"ID":{{json .ID}},"Names":{{json .Names}},"Image":{{json .Image}},"State":{{json .State}},'
+             '"Status":{{json .Status}},"Ports":{{json .Ports}},"CreatedAt":{{json .CreatedAt}},'
+             '"Networks":{{json .Networks}},"Labels":{{json .Labels}}}')
+STATS_FORMAT = ('{"ID":{{json .ID}},"CPUPerc":{{json .CPUPerc}},"MemUsage":{{json .MemUsage}},"MemPerc":{{json .MemPerc}},'
+                '"NetIO":{{json .NetIO}},"BlockIO":{{json .BlockIO}},"PIDs":{{json .PIDs}}}')
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"}
+if ENGINE == "podman":
+    # Podman's network program (netavark) runs iptables or nft from /usr/sbin; without it every start after the first fails
+    ENV["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
 ID_RE = re.compile(r"[0-9a-f]{64}")
 VERBS = ("start", "stop", "restart")
 MAX = 500
@@ -50,12 +79,69 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def docker(*args, timeout=30):
+def podman_args(args):
+    """7.9.11: the few Docker commands whose output or filters Podman spells differently."""
+    a = list(args)
+    if a[:1] == ["ps"] and "{{json .}}" in a:
+        a[a.index("{{json .}}")] = PS_FORMAT
+    elif a[:1] == ["stats"] and "{{json .}}" in a:
+        a[a.index("{{json .}}")] = STATS_FORMAT
+    return [x.replace("name=^/", "name=^") if isinstance(x, str) and x.startswith("name=^/") else x for x in a]
+
+
+def podman_info(r):
+    """`docker info` in Docker's words, from `podman info` (only the fields the overview reads)."""
     try:
-        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
-                              stdin=subprocess.DEVNULL, timeout=timeout)
+        i = json.loads(r.stdout)
+    except ValueError:
+        return r
+    host, store = i.get("host") or {}, i.get("store") or {}
+    cs, dist = store.get("containerStore") or {}, host.get("distribution") or {}
+    info = {"ServerVersion": "Podman " + str((i.get("version") or {}).get("Version", "")),
+            "Containers": cs.get("number", 0), "ContainersRunning": cs.get("running", 0), "ContainersPaused": cs.get("paused", 0),
+            "ContainersStopped": cs.get("stopped", 0), "Images": (store.get("imageStore") or {}).get("number", 0),
+            "Driver": store.get("graphDriverName", ""), "DockerRootDir": store.get("graphRoot", ""),
+            "NCPU": host.get("cpus", 0), "MemTotal": host.get("memTotal", 0),
+            "OperatingSystem": " ".join(str(dist.get(k, "")) for k in ("distribution", "version")).strip()}
+    return subprocess.CompletedProcess(r.args, r.returncode, json.dumps(info), r.stderr)
+
+
+def docker(*args, timeout=30):
+    if ENGINE == "podman":
+        args = podman_args(args)
+    try:
+        r = subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+                           stdin=subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
-        die("Docker did not answer in time", 1)
+        die(("Podman" if ENGINE == "podman" else "Docker") + " did not answer in time", 1)
+    if ENGINE == "podman" and list(args[:3]) == ["info", "--format", "{{json .}}"] and r.returncode == 0:
+        return podman_info(r)
+    return r
+
+
+def labels_of(v):
+    """A container's labels: Docker gives "a=1,b=2", Podman a map."""
+    if isinstance(v, dict):
+        return {str(k): str(x) for k, x in v.items()}
+    return dict(kv.split("=", 1) for kv in str(v or "").split(",") if "=" in kv)
+
+
+def qualified(ref):
+    """7.9.11: Podman asks which registry a short name like nginx comes from, and nobody can answer on a web page;
+    Docker would take it from Docker Hub, so the name says so."""
+    if ENGINE != "podman":
+        return ref
+    first = ref.split("/", 1)[0]
+    if "/" in ref and ("." in first or ":" in first or first == "localhost"):
+        return ref
+    return "docker.io/" + (ref if "/" in ref else "library/" + ref)
+
+
+def podman_restart_on():
+    """Podman has no daemon: containers with a restart policy come back after a reboot only through
+    podman-restart.service."""
+    if ENGINE == "podman":
+        subprocess.run(["systemctl", "enable", "podman-restart.service"], capture_output=True, env=ENV, timeout=30)
 
 
 def cut(v, n=200):
@@ -64,7 +150,7 @@ def cut(v, n=200):
 
 def cmd_list():
     if not os.path.exists(DOCKER):
-        print(json.dumps({"installed": False, "running": False, "containers": []}))
+        print(json.dumps({"installed": False, "running": False, "engine": ENGINE, "containers": []}))
         return
     v = docker("version", "--format", "{{.Server.Version}}", timeout=15)
     if v.returncode != 0:
@@ -84,7 +170,7 @@ def cmd_list():
         if not ID_RE.fullmatch(str(c.get("ID", ""))):
             continue
         # 6.72.0: also its Compose project, networks and health, for the cards of the Containers page
-        labels = dict(kv.split("=", 1) for kv in str(c.get("Labels", "")).split(",") if "=" in kv)
+        labels = labels_of(c.get("Labels"))
         status = cut(c.get("Status", ""))
         health = "unhealthy" if "(unhealthy)" in status else "healthy" if "(healthy)" in status else "starting" if "(health: starting)" in status else ""
         out.append({"id": c["ID"], "name": cut(c.get("Names", "")), "image": cut(c.get("Image", "")),
@@ -93,7 +179,7 @@ def cmd_list():
                     "project": cut(labels.get("com.docker.compose.project", ""), 100), "networks": cut(c.get("Networks", ""), 200),
                     "health": health, "by": cut(labels.get("adminpanel.created-by", ""), 64),
                     "icon_label": cut(labels.get("adminpanel.icon", ""), 80)})          # 6.76.0: a logo chosen by hand
-    print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "containers": out}))
+    print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "engine": ENGINE, "containers": out}))
 
 
 # ---- 6.69.0: reading only
@@ -129,7 +215,7 @@ def cmd_overview():
     except ValueError:
         die("docker info returned something unexpected", 1)
     num = lambda k: info.get(k) if isinstance(info.get(k), int) and not isinstance(info.get(k), bool) else 0
-    out = {"installed": True, "running": True, "version": cut(info.get("ServerVersion", ""), 40),
+    out = {"installed": True, "running": True, "engine": ENGINE, "version": cut(info.get("ServerVersion", ""), 40),
            "containers": {"total": num("Containers"), "running": num("ContainersRunning"), "paused": num("ContainersPaused"),
                           "stopped": num("ContainersStopped")},
            "images": num("Images"), "driver": cut(info.get("Driver", ""), 40), "root": cut(info.get("DockerRootDir", ""), 200),
@@ -278,7 +364,7 @@ def bad(msg):
 def image_ok(ref):
     if not isinstance(ref, str) or not IMAGE_RE.fullmatch(ref) or ".." in ref or "//" in ref:
         bad("That is not an image name (like nginx, nginx:1.27 or ghcr.io/owner/app:tag).")
-    return ref
+    return qualified(ref)
 
 
 def host_path_ok(p):
@@ -465,7 +551,7 @@ def stream_pull(ref):
 
 
 def cmd_pull(ref):
-    image_ok(ref)
+    ref = image_ok(ref)
     if not os.path.exists(DOCKER):
         die("Docker is not installed", 1)
     sys.exit(0 if stream_pull(ref) == 0 else 1)
@@ -499,6 +585,8 @@ def cmd_run():
                     docker("rm", x, timeout=60)
         die(docker_error((r.stderr or "") + "\n" + (r.stdout or ""), "docker run failed"), 1)
     cid = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    if "--restart" in args:
+        podman_restart_on()
     print("RESULT " + json.dumps({"id": cid if ID_RE.fullmatch(cid) else ""}), flush=True)
 
 
@@ -650,7 +738,12 @@ def cmd_limits(cid, mem, cpus, restart):
         args += ["--restart", restart]
     if not args:
         bad("Nothing to change.")
+    if ENGINE == "podman" and "--restart" in args and "--restart" not in docker("update", "--help", timeout=20).stdout:
+        die("This Podman can change memory and CPU limits but not the restart policy of an existing container (Podman 5 "
+            "can). Leave the restart policy as it is here, or remove the container and start it again with the new one.", 1)
     r = docker("update", *args, cid, timeout=60)
+    if r.returncode == 0 and "--restart" in args:
+        podman_restart_on()
     if r.returncode != 0:
         err = (r.stderr or r.stdout or "failed").strip().splitlines()
         die(cut(err[-1] if err else "failed", 240), 1)
@@ -840,7 +933,7 @@ def cmd_recreate(cid, by, watch_s=0):
     spec["by"] = made_by if PANEL_USER_RE.fullmatch(made_by) else by        # who made it stays; else who recreated it
     args = build_run(spec, labels)                  # the same checks as a new container (folders, names...)
     make_missing()
-    name, image = spec["name"], spec["image"]
+    name, image = spec["name"], qualified(spec["image"])
     print(f"Looking for a newer version of {image}...", flush=True)
     if stream_pull(image) != 0:
         die(f"Could not download {image}. Nothing was changed.", 1)

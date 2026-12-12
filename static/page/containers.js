@@ -50,7 +50,7 @@ async function loadDash() {
     card("Images", String(o.images ?? 0), [dl("Images")], ["Open Images", "/images.html"]),
     card("Volumes", o.volumes === null ? "?" : String(o.volumes), [dl("Local Volumes")], ["Open Volumes", "/volumes.html"]),
     card("Networks", o.networks === null ? "?" : String(o.networks), [], ["Open Docker networks", "/dnetworks.html"]),
-    card("Docker", o.version || "", [o.driver ? "Storage: " + o.driver : "", o.root, o.cpus ? `${o.cpus} CPUs, ${bytes(o.memory)} memory` : "", disk["Build Cache"] ? "Build cache: " + dl("Build Cache") : ""]));
+    card(o.engine === "podman" ? "Podman" : "Docker", o.version || "", [o.driver ? "Storage: " + o.driver : "", o.root, o.cpus ? `${o.cpus} CPUs, ${bytes(o.memory)} memory` : "", disk["Build Cache"] ? "Build cache: " + dl("Build Cache") : ""]));
   d.hidden = false; $("dashhead").hidden = false;
 }
 

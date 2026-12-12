@@ -1,3 +1,4 @@
+import os
 import psutil
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -251,7 +252,8 @@ def theme_js(request: Request):
     if fam:
         names = osfamily.FEDORA_NAMES if fam == "fedora" else {}
         osid = (osfamily.release().get("ID") or "").lower()      # 7.9.10: rhel, almalinux, rocky... (Docker comes from Docker there)
-        text += "\nwindow.AP_PKG = " + _json.dumps({"family": fam, "names": names, "id": osid}) + ";\n"
+        podman = os.path.exists("/usr/bin/podman")              # 7.9.11: the Containers page works with Podman too
+        text += "\nwindow.AP_PKG = " + _json.dumps({"family": fam, "names": names, "id": osid, "podman": podman}) + ";\n"
     return Response(text, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 

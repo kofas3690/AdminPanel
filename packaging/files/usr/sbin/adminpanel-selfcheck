@@ -201,6 +201,11 @@ else ok "the programs the panel needs are installed"; fi
 optional=("certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (open-iscsi)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-common)" "dmidecode:hardware details (dmidecode)" "hwclock:setting the clock from the hardware clock on the Date & time page (util-linux-extra)" "docker:Docker pages (docker.io, docker-compose-v2)" "mariadb:MariaDB overview (mariadb-client)" "psql:PostgreSQL overview (postgresql-client)")
 [ "$FAMILY" != fedora ] || optional=("certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguard-tools)" "pvs:LVM (lvm2)" "mdadm:RAID (mdadm)" "cryptsetup:encryption (cryptsetup)" "iscsiadm:iSCSI (iscsi-initiator-utils)" "parted:partitioning (parted)" "mount.cifs:Windows shares (cifs-utils)" "mount.nfs:NFS shares (nfs-utils)" "dmidecode:hardware details (dmidecode)" "hwclock:setting the clock from the hardware clock on the Date & time page (util-linux)" "docker:Docker pages (moby-engine and docker-compose, or Docker's own packages)" "mariadb:MariaDB overview (mariadb)" "psql:PostgreSQL overview (postgresql)" "fail2ban-client:blocking repeated failed sign-ins (fail2ban)")
 for t in "${optional[@]}"; do
+    # 7.9.11: Podman instead of Docker runs the Containers page (the other Docker pages follow in later versions)
+    if [ "${t%%:*}" = docker ] && ! have docker && have podman; then
+        ok "Podman $(podman --version 2>/dev/null | awk '{print $NF}') runs the Containers page (Images, Volumes, Networks and Stacks still need Docker)"
+        continue
+    fi
     have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"
 done
 # optional: a logo of this distribution for the sign-in page (the panel ships no logos of its own)

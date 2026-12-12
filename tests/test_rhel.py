@@ -54,12 +54,19 @@ def node(osid, call):
     return r.stdout.strip() or r.stderr.strip()
 for osid, repo in (("rhel", "rhel"), ("almalinux", "centos"), ("rocky", "centos"), ("centos", "centos")):
     t = node(osid, 'window.apInstallBtn("docker.io", { start: "docker.service" })')
-    check("[" not in t and f"https://download.docker.com/linux/{repo}/docker-ce.repo" in t and "docker-ce docker-ce-cli containerd.io" in t
-          and "systemctl enable --now docker" in t and "podman runc" in t, f"{osid}: Docker's own repository ({repo}), no button")
+    check(t.startswith("Install Podman") and "[Install podman]" in t and "[Install moby" not in t   # 7.9.11: Podman first, from the system's repositories
+          and f"https://download.docker.com/linux/{repo}/docker-ce.repo" in t and "docker-ce docker-ce-cli containerd.io" in t
+          and "systemctl enable --now docker" in t and "podman runc" in t, f"{osid}: an Install Podman button, or Docker's own repository ({repo})")
     t = node(osid, 'window.apInstallBtn("docker-compose-v2")')
     check("The Compose plugin" in t and "docker-compose-plugin" in t and "[" not in t, f"{osid}: the Compose plugin the same way")
     t = node(osid, 'window.apInstallBtn("lvm2")')
     check(t.startswith("[Install lvm2]"), f"{osid}: other programs keep their button")
+pre_p = node.__defaults__
+def node_podman(call):
+    r = subprocess.run(["node", "-e", DOM + 'window.AP_PKG = {"family": "fedora", "names": {}, "id": "almalinux", "podman": true};' + theme + f"console.log(txt({call}))"], capture_output=True, text=True)
+    return r.stdout.strip() or r.stderr.strip()
+t = node_podman('window.apInstallBtn("docker.io")')
+check("This server has Podman" in t and "[" not in t, "with Podman installed, a Docker-only page says so (no button)")
 t = node("fedora", 'window.apInstallBtn("docker.io", { start: "docker.service" })')
 check(t.startswith("[Install moby-engine]") and "download.docker.com" not in t, "Fedora keeps the button (moby-engine)")
 t = node("ubuntu", 'window.apInstallBtn("docker.io")')
