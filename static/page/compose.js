@@ -60,7 +60,7 @@ function draw(d) {
   }
   if (!d.installed) apBanner("Docker is not installed on this machine. ", apInstallBtn("docker.io", { start: "docker.service" }));
   else if (!d.running) apBanner("Docker is installed but its service is not running" + (d.error ? " (" + d.error + ")" : "") + ". ", apStartBtn("docker.service"));
-  else if (d.compose === false) apBanner("Docker is running but the Compose plugin is missing. ", apInstallBtn("docker-compose-v2"));
+  else if (d.compose === false) apBanner(((window.AP_PKG || {}).podman ? "Docker Compose's program is missing. " : "Docker is running but the Compose plugin is missing. "), apInstallBtn("docker-compose-v2"));
   else $("banner").textContent = "Compose " + d.version + ": " + d.projects.length + " project" + (d.projects.length === 1 ? "" : "s") + ".";
   if (d.compose && !d.projects.length) box.append(el("p", "No Compose projects found. A project appears here after it has been started once with docker compose on the command line.", "muted"));
   for (const p of d.projects) {

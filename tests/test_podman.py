@@ -19,7 +19,9 @@ def helper(docker_kind):
     pod.write_text(f'''#!/usr/bin/env python3
 import sys, os
 a = sys.argv[1:]
-open("{log}", "a").write(repr(a) + " PATH=" + os.environ.get("PATH", "") + "\\n")
+url = a[:2] if a[:1] == ["--url"] else []
+a = a[2:] if url else a
+open("{log}", "a").write(("URL " if url else "") + repr(a) + " PATH=" + os.environ.get("PATH", "") + "\\n")
 F = "{FIX}"
 def out(f): sys.stdout.write(open(os.path.join(F, f)).read())
 if a[:2] == ["version", "--format"]: print("4.9.3")
@@ -37,18 +39,9 @@ else: sys.exit(0)
         (d / "docker").write_text('#!/bin/sh\\n[ -e /etc/containers/nodocker ] || echo "Emulate Docker CLI using podman." >&2\\nexec /usr/bin/podman "$@"\\n')
     elif docker_kind == "real":
         (d / "docker").write_bytes(b"\\x7fELF fake docker program")
-    # 7.9.13: a stand-in systemd-run that notes how it was called, then runs the command after its options
-    sr = d / "systemd-run"
-    sr.write_text(f'''#!/usr/bin/env python3
-import os, sys
-a = sys.argv[1:]
-open("{log}", "a").write("SYSTEMD-RUN " + repr(a) + "\\n")
-i = next(k for k, x in enumerate(a) if not x.startswith("-") and a[k - 1] != "-p")
-os.execv(a[i], a[i:])
-''')
-    sr.chmod(0o755)
+    sock = d / "podman.sock"; sock.write_text("")
     src = SRC.replace('DOCKER = "/usr/bin/docker"', f'DOCKER = "{d}/docker"', 1).replace('PODMAN = "/usr/bin/podman"', f'PODMAN = "{pod}"', 1)
-    src = src.replace('SYSTEMD_RUN = "/usr/bin/systemd-run"', f'SYSTEMD_RUN = "{sr}"', 1)
+    src = src.replace('PODMAN_SOCK = "/run/podman/podman.sock"', f'PODMAN_SOCK = "{sock}"', 1)
     h = d / "h"; h.write_text(src)
     def run(*args, stdin=""):
         r = subprocess.run([sys.executable, "-I", str(h), *args], capture_output=True, text=True, input=stdin, timeout=60)
@@ -93,31 +86,28 @@ for v in ("start", "stop", "restart"):
     rc, out, err, log = run(v, cid)
     check(rc == 0 and f"['{v}', '{cid}']" in log, f"{v}")
 
-# 7.9.13: what changes a container runs outside the panel's sandbox (systemd-run); reads do not
+# 7.9.14: what changes a container goes to Podman's API service (--url), outside the panel's sandbox; reads do not
 run = helper("none")
 rc, out, err, log = run("restart", cid)
-sr_lines = [l for l in log.splitlines() if l.startswith("SYSTEMD-RUN")]
-check(rc == 0 and len(sr_lines) == 1 and "'restart'" in sr_lines[0] and "'--pipe'" in sr_lines[0] and "'--wait'" in sr_lines[0]
-      and "'KillMode=process'" in sr_lines[0] and "'--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin'" in sr_lines[0], "restart runs through systemd-run, with its PATH")
-check(f"['restart', '{cid}']" in log, "and Podman still gets the same command")
+check(rc == 0 and f"URL ['restart', '{cid}']" in log, "restart goes to Podman's API service (--url)")
 rc, out, err, log = helper("none")("list")
-check(rc == 0 and "SYSTEMD-RUN" not in log, "the list (reads only) runs directly")
+check(rc == 0 and "URL " not in log, "the list (reads only) runs directly")
 for v in ("start", "stop"):
     rc, out, err, log = helper("none")(v, cid)
-    check(rc == 0 and log.count("SYSTEMD-RUN") == 1, f"{v} through systemd-run")
-ns3 = {"ENGINE": "podman", "DOCKER": "/usr/bin/podman", "SYSTEMD_RUN": "/usr/bin/systemd-run", "ENV": {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}}
+    check(rc == 0 and log.count("URL ") == 1, f"{v} through the API service")
+ns3 = {"ENGINE": "podman", "DOCKER": "/usr/bin/podman", "PODMAN_SOCK": "/run/podman/podman.sock", "ENV": {}}
 exec(SRC[SRC.index("PODMAN_READS = "):SRC.index("def docker(*args")], ns3)
+ns3["podman_socket"] = lambda: None
 ec = ns3["engine_cmd"]
 for a in (["ps", "-a"], ["inspect", "x"], ["logs", "x"], ["stats"], ["info"], ["image", "inspect", "x"], ["update", "--help"]):
-    check(ec(a)[0] == "/usr/bin/podman", f"read: {' '.join(a)}")
+    check(ec(a) == ["/usr/bin/podman", *a], f"read: {' '.join(a)}")
 for a in (["run", "-d", "x"], ["rm", "x"], ["update", "--memory", "1m", "x"], ["exec", "-it", "x", "sh"], ["pull", "x"]):
-    check(ec(a)[0] == "/usr/bin/systemd-run", f"through systemd-run: {' '.join(a[:2])}")
-c = ec(["exec", "-it", "x", "sh"], pty=True)
-check("--pty" in c and "--pipe" not in c and "--setenv=TERM=xterm-256color" in c, "the console gets a terminal (--pty)")
+    check(ec(a) == ["/usr/bin/podman", "--url", "unix:///run/podman/podman.sock", *a], f"through the API service: {' '.join(a[:2])}")
 ns3["ENGINE"] = "docker"
-check(ec(["run", "-d", "x"]) == ["/usr/bin/podman", "run", "-d", "x"], "with Docker, nothing goes through systemd-run")
-src = SRC
-check("argv = engine_cmd([\"exec\"" in src and "subprocess.Popen(engine_cmd([\"pull\", ref])" in src, "the console and pull use it too")
+check(ec(["run", "-d", "x"]) == ["/usr/bin/podman", "run", "-d", "x"], "with Docker, nothing changes")
+check("SYSTEMD_RUN" not in SRC and '"--pipe"' not in SRC, "no systemd-run (refused on RHEL 10 in 7.9.13)")
+check('argv = engine_cmd(["exec"' in SRC and 'subprocess.Popen(engine_cmd(["pull", ref])' in SRC, "the console and pull use it too")
+check('subprocess.run(["systemctl", "enable", "--now", "podman.socket"]' in SRC, "podman.socket is turned on when needed")
 
 # the translations, one by one
 ns = {}
@@ -147,11 +137,11 @@ check('"systemctl", "enable", "podman-restart.service"' in SRC and SRC.count("po
 
 # the pages and the package
 theme = (ROOT / "static/theme.js").read_text()
-check("This server has Podman. The Containers, Images, Volumes and Networks pages work with it" in theme and 'window.apInstallBtn("podman")' in theme, "theme.js: Podman said, and offered on the RHEL family")
+check("This server has Podman, which the Containers, Images, Volumes, Networks and Stacks pages use" in theme and 'window.apInstallBtn("podman")' in theme, "theme.js: Podman said, and offered on the RHEL family")
 check('o.engine === "podman" ? "Podman" : "Docker"' in (ROOT / "static/page/containers.js").read_text(), "the overview card says Podman")
 check('"podman": podman' in (ROOT / "app.py").read_text(), "AP_PKG says whether Podman is there")
 sc = (ROOT / "packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
-check("runs the Containers, Images, Volumes and Networks pages (Stacks and Docker cleanup still need Docker)" in sc, "the self-check")
+check("runs the Containers, Images, Volumes, Networks and Stacks pages" in sc, "the self-check")
 check(", podman," in (ROOT / "packaging/rpm/build-rpm.sh").read_text() and "docker.io | podman" in (ROOT / "packaging/build.sh").read_text(), "suggested by both packages")
 print("\n" + ("ALL OK" if not fails else f"{len(fails)} FAILED"))
 raise SystemExit(1 if fails else 0)

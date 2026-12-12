@@ -1,0 +1,27 @@
+{
+  "name": "site3",
+  "networks": {
+    "default": {
+      "name": "site3_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "image": "localhost/testbox:1",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8097",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

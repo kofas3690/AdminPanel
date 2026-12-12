@@ -37,7 +37,75 @@ more, so the stack is as it was (exit code 4)."""
 import json, os, re, shutil, subprocess, sys, tempfile, time
 
 DOCKER = "/usr/bin/docker"
+PODMAN = "/usr/bin/podman"
+PODMAN_SOCK = "/run/podman/podman.sock"
+# Docker Compose's own program: Docker's packages, Ubuntu's docker-compose-v2 and Fedora's docker-compose put it here
+COMPOSES = ("/usr/libexec/docker/cli-plugins/docker-compose", "/usr/lib/docker/cli-plugins/docker-compose",
+            "/usr/local/lib/docker/cli-plugins/docker-compose", "/usr/local/libexec/docker/cli-plugins/docker-compose",
+            "/usr/bin/docker-compose")
+PS_FORMAT = ('{"ID":{{json .ID}},"Names":{{json .Names}},"Image":{{json .Image}},"State":{{json .State}},'
+             '"Status":{{json .Status}},"Labels":{{json .Labels}}}')
+
+
+def _engine():
+    """7.9.14: Docker, or Podman, chosen as in adminpanel-docker (7.9.11)."""
+    if os.path.exists(DOCKER):
+        try:
+            with open(DOCKER, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            head = b""
+        if not (head.startswith(b"#!") and b"podman" in head and os.path.exists(PODMAN)):
+            return DOCKER, "docker"
+    if os.path.exists(PODMAN):
+        return PODMAN, "podman"
+    return DOCKER, "docker"
+
+
+DOCKER, ENGINE = _engine()
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/nonexistent", "COMPOSE_ANSI": "never", "NO_COLOR": "1"}
+if ENGINE == "podman":
+    # Compose talks to Podman's Docker-compatible socket, so Podman's own service creates the containers, outside the
+    # panel's sandbox, as Docker's daemon does; /usr/sbin for Podman's network program
+    ENV = dict(ENV, PATH="/usr/sbin:/usr/bin:/sbin:/bin", DOCKER_HOST="unix://" + PODMAN_SOCK)
+
+
+def labels_of(v):
+    """A container's labels: Docker gives "a=1,b=2", Podman a map."""
+    if isinstance(v, dict):
+        return {str(k): str(x) for k, x in v.items()}
+    return dict(kv.split("=", 1) for kv in str(v or "").split(",") if "=" in kv)
+
+
+def compose_bin():
+    return next((p for p in COMPOSES if os.access(p, os.X_OK)), None)
+
+
+def podman_socket():
+    """Podman's API answers on a socket that systemd opens on demand (podman.socket); turned on once if it is off."""
+    if not os.path.exists(PODMAN_SOCK):
+        subprocess.run(["systemctl", "enable", "--now", "podman.socket"], capture_output=True, env=ENV, timeout=60)
+        for _ in range(50):
+            if os.path.exists(PODMAN_SOCK):
+                break
+            time.sleep(0.1)
+
+
+def argv(args):
+    """The command line for `docker ARGS`. With Podman: `compose ...` is Docker Compose's own program against Podman's
+    socket (None when it is not installed), and `ps --format {{json .}}` asks for the fields by name."""
+    a = list(args)
+    if ENGINE != "podman":
+        return [DOCKER, *a]
+    if a[:1] == ["compose"]:
+        b = compose_bin()
+        if not b:
+            return None
+        podman_socket()
+        return [b, *a[1:]]
+    if a[:1] == ["ps"] and "{{json .}}" in a:
+        a[a.index("{{json .}}")] = PS_FORMAT
+    return [DOCKER, *a]
 BASE = "/srv/adminpanel-stacks"
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 BY_RE = re.compile(r"[a-zA-Z0-9_.@-]{1,64}")
@@ -45,7 +113,7 @@ MAX_YAML = 256 * 1024
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 SYSTEM_DIRS = ("/etc", "/root", "/boot", "/proc", "/sys", "/dev", "/run", "/var/run", "/usr", "/bin", "/sbin", "/lib",
-               "/lib32", "/lib64", "/libx32", "/var/lib/docker", "/var/lib/containerd", "/opt/adminpanel", "/var/lib/adminpanel",
+               "/lib32", "/lib64", "/libx32", "/var/lib/docker", "/var/lib/containerd", "/var/lib/containers", "/opt/adminpanel", "/var/lib/adminpanel",
                "/snap", "/var/snap", "/home/adminpanel")
 TOP = {"name", "version", "services", "volumes", "networks"}
 SERVICE = {"image", "container_name", "command", "entrypoint", "environment", "ports", "expose", "volumes", "restart",
@@ -70,7 +138,10 @@ def cut(v, n=200):
 
 def docker(*args, timeout=60, stdin=None):
     try:
-        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+        cmd = argv(args)
+        if cmd is None:     # 7.9.14: Podman, without Docker Compose's program
+            return subprocess.CompletedProcess(args, 1, "", "'compose' is not a docker command")
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=ENV,
                               input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
         die("Docker did not answer in time", 1)
@@ -78,6 +149,10 @@ def docker(*args, timeout=60, stdin=None):
 
 NO_COMPOSE = ("Docker Compose is not installed on this server. Install it, then try again: sudo apt install docker-compose-v2 "
               "(Ubuntu), docker-compose (Debian 13) or docker-compose-plugin (Docker's own packages).")
+if ENGINE == "podman":
+    NO_COMPOSE = ("Docker Compose is not installed on this server. With Podman, Stacks use Docker Compose's own program "
+                  "against Podman's socket. On Fedora: sudo dnf install docker-compose. On RHEL, AlmaLinux and Rocky Linux it "
+                  "comes from Docker's repository (only this one package, not Docker itself): sudo dnf install docker-compose-plugin")
 
 
 def last_error(r, default="failed"):
@@ -109,7 +184,7 @@ def system_path(p):
     """Why the host folder p cannot be mounted, or ''."""
     norm = os.path.normpath(p)
     for q in {norm, os.path.realpath(norm)}:
-        if q == "/" or "docker.sock" in q or "containerd.sock" in q:
+        if q == "/" or "docker.sock" in q or "containerd.sock" in q or "podman.sock" in q or q.startswith("/run/podman"):
             return f"{q} would give the container this whole machine"
         for s in SYSTEM_DIRS:
             if q == s or q.startswith(s + "/"):
@@ -331,7 +406,7 @@ def containers_by_project(names):
             c = json.loads(line)
         except ValueError:
             continue
-        labels = dict(kv.split("=", 1) for kv in str(c.get("Labels", "")).split(",") if "=" in kv)
+        labels = labels_of(c.get("Labels"))
         proj = labels.get("com.docker.compose.project", "")
         if proj in names and ID_RE.fullmatch(str(c.get("ID", ""))):
             out.setdefault(proj, []).append({"id": c["ID"], "name": cut(c.get("Names", ""), 100), "service": cut(labels.get("com.docker.compose.service", ""), 80),
@@ -397,7 +472,11 @@ def cmd_save(name, by):
 
 def stream(args):
     """Runs docker with args, printing each line as it comes; returns the exit code."""
-    p = subprocess.Popen([DOCKER, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV,
+    cmd = argv(args)
+    if cmd is None:
+        print(NO_COMPOSE, flush=True)
+        return 1
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", env=ENV,
                          stdin=subprocess.DEVNULL)
     for line in p.stdout:
         print(cut(ANSI.sub("", line.rstrip("\n")), 300), flush=True)

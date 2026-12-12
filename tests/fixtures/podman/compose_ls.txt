@@ -1,0 +1,1 @@
+[{"Name":"site3","Status":"running(1)","ConfigFiles":"/srv/adminpanel-stacks/site3/compose.yaml"}]

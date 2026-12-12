@@ -132,15 +132,15 @@ Compose projects have their own tab.</p>
   (TCP; shown when Quick VPN is set up).</p>
   <h3>Volumes and folders</h3>
   <div class="lines" id="nvols"></div><button type="button" id="addvol">Add a volume or folder</button>
-  <p class="help">A name (such as <code>app_data</code>) is a Docker volume, made if it does not exist. A path starting with / is a folder on this machine, such as /srv/app.
+  <p class="help">A name (such as <code>app_data</code>) is a volume, made if it does not exist. A path starting with / is a folder on this machine, such as /srv/app.
   Without one, the container's files are lost when it is removed.</p>
   <h3>Environment</h3>
   <div class="lines" id="nenv"></div><button type="button" id="addenv">Add a variable</button>
   <h3>More</h3>
-  <div class="frow"><label for="nnet">Network</label><select id="nnet"><option value="">Docker's default (bridge)</option></select></div>
+  <div class="frow"><label for="nnet">Network</label><select id="nnet"><option value="" id="nnetdef">the default network (bridge)</option></select></div>
   <div class="frow"><label for="nmem">Memory limit (MB)</label><input id="nmem" type="number" min="0" placeholder="none"></div>
   <div class="frow"><label for="ncpus">CPU limit</label><input id="ncpus" type="number" min="0" step="0.1" placeholder="none (e.g. 0.5 or 2)"></div>
-  <div class="frow"><label for="nshm">Shared memory (MB)</label><input id="nshm" type="number" min="0" placeholder="Docker's 64 (desktops in a browser want 1024)"></div>
+  <div class="frow"><label for="nshm">Shared memory (MB)</label><input id="nshm" type="number" min="0" placeholder="64 by default (desktops in a browser want 1024)"></div>
   <div class="frow"><label for="nuser">Run as user</label><input id="nuser" placeholder="the image's default (e.g. 1000 or 1000:1000)" autocomplete="off"></div>
   <div class="frow"><label for="ncmd">Command</label><input id="ncmd" placeholder="the image's default" autocomplete="off"></div>
   <p class="help">The command is split into words like a shell would ("quotes" keep spaces), but no shell runs it.</p>

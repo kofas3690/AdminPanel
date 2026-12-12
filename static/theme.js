@@ -108,10 +108,19 @@ window.apInstall = function () {
   function dockerFromDocker(name) {
     var p = window.AP_PKG || {};
     if (!DOCKER[name]) return null;
-    // 7.9.11: with Podman installed, the Containers page works already; the other Docker pages follow in later versions
+    // 7.9.11 to 7.9.14: with Podman installed, every container page but Docker cleanup works with it
     if (p.podman) {
       var pw = el("span", "apinst");
-      pw.append("This server has Podman. The Containers, Images, Volumes and Networks pages work with it; this page still needs Docker and will work with Podman in a later version.");
+      if (name === "docker.io") {
+        pw.append("This server has Podman, which the Containers, Images, Volumes, Networks and Stacks pages use. This page still needs Docker and will work with Podman in a later version.");
+        return pw;
+      }
+      if (p.id === "fedora") return null;            // Fedora packages Docker Compose as docker-compose: the button
+      // RHEL, AlmaLinux, Rocky Linux: Docker Compose's own program, from Docker's repository (not Docker itself)
+      pw.append("With Podman, Stacks use Docker Compose's own program. On this system it comes from Docker's repository: only this one package, not Docker itself:");
+      pw.append(el("pre", "apinst-cmd",
+        "sudo curl -fsSLo /etc/yum.repos.d/docker-ce.repo https://download.docker.com/linux/" + (p.id === "rhel" ? "rhel" : "centos") + "/docker-ce.repo\n" +
+        "sudo dnf install -y docker-compose-plugin"), "Then reload this page.");
       return pw;
     }
     if (p.family !== "fedora" || !p.id || p.id === "fedora") return null;

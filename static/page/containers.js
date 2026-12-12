@@ -45,11 +45,13 @@ async function loadDash() {
   const disk = {};
   for (const x of o.disk || []) disk[x.type] = x;
   const dl = (t) => disk[t] ? disk[t].size + (disk[t].reclaimable && !/^0B/.test(disk[t].reclaimable) ? ", " + disk[t].reclaimable + " can be freed" : "") : "";
+  const nd = $("nnetdef");     // 7.9.14: the Run form names the engine's own default network
+  if (nd) nd.textContent = o.engine === "podman" ? "Podman's default (podman)" : "Docker's default (bridge)";
   d.replaceChildren(
     card("Containers", String(c.total ?? 0), [`${c.running ?? 0} running, ${c.stopped ?? 0} stopped` + (c.paused ? `, ${c.paused} paused` : ""), dl("Containers")]),
     card("Images", String(o.images ?? 0), [dl("Images")], ["Open Images", "/images.html"]),
     card("Volumes", o.volumes === null ? "?" : String(o.volumes), [dl("Local Volumes")], ["Open Volumes", "/volumes.html"]),
-    card("Networks", o.networks === null ? "?" : String(o.networks), [], ["Open Docker networks", "/dnetworks.html"]),
+    card("Networks", o.networks === null ? "?" : String(o.networks), [], [o.engine === "podman" ? "Open networks" : "Open Docker networks", "/dnetworks.html"]),
     card(o.engine === "podman" ? "Podman" : "Docker", o.version || "", [o.driver ? "Storage: " + o.driver : "", o.root, o.cpus ? `${o.cpus} CPUs, ${bytes(o.memory)} memory` : "", disk["Build Cache"] ? "Build cache: " + dl("Build Cache") : ""]));
   d.hidden = false; $("dashhead").hidden = false;
 }

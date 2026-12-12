@@ -203,7 +203,7 @@ optional=("certbot:Let's Encrypt certificates (certbot)" "wg:WireGuard (wireguar
 for t in "${optional[@]}"; do
     # 7.9.11: Podman instead of Docker runs the Containers page (the other Docker pages follow in later versions)
     if [ "${t%%:*}" = docker ] && ! have docker && have podman; then
-        ok "Podman $(podman --version 2>/dev/null | awk '{print $NF}') runs the Containers, Images, Volumes and Networks pages (Stacks and Docker cleanup still need Docker)"
+        ok "Podman $(podman --version 2>/dev/null | awk '{print $NF}') runs the Containers, Images, Volumes, Networks and Stacks pages (Stacks need Docker Compose too; Docker cleanup still needs Docker)"
         continue
     fi
     have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"

@@ -4,10 +4,89 @@
 Access to Docker is the same as root, so this helper allows only a fixed set of verbs, and only for a project that
 Docker itself lists, using the compose files Docker recorded for it. It cannot create a project, run `down`, remove
 volumes or images, or run a command inside a container. A project is named by its Compose project name."""
-import grp, json, os, pwd, re, stat, subprocess, sys
+import grp, json, os, pwd, re, stat, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
+PODMAN = "/usr/bin/podman"
+PODMAN_SOCK = "/run/podman/podman.sock"
+# Docker Compose's own program: Docker's packages, Ubuntu's docker-compose-v2 and Fedora's docker-compose put it here
+COMPOSES = ("/usr/libexec/docker/cli-plugins/docker-compose", "/usr/lib/docker/cli-plugins/docker-compose",
+            "/usr/local/lib/docker/cli-plugins/docker-compose", "/usr/local/libexec/docker/cli-plugins/docker-compose",
+            "/usr/bin/docker-compose")
+PS_FORMAT = ('{"ID":{{json .ID}},"Names":{{json .Names}},"Image":{{json .Image}},"State":{{json .State}},'
+             '"Status":{{json .Status}},"Labels":{{json .Labels}}}')
+
+
+def _engine():
+    """7.9.14: Docker, or Podman, chosen as in adminpanel-docker (7.9.11)."""
+    if os.path.exists(DOCKER):
+        try:
+            with open(DOCKER, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            head = b""
+        if not (head.startswith(b"#!") and b"podman" in head and os.path.exists(PODMAN)):
+            return DOCKER, "docker"
+    if os.path.exists(PODMAN):
+        return PODMAN, "podman"
+    return DOCKER, "docker"
+
+
+DOCKER, ENGINE = _engine()
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root", "COMPOSE_ANSI": "never", "NO_COLOR": "1"}
+if ENGINE == "podman":
+    # Compose talks to Podman's Docker-compatible socket, so Podman's own service creates the containers, outside the
+    # panel's sandbox, as Docker's daemon does; /usr/sbin for Podman's network program
+    ENV = dict(ENV, PATH="/usr/sbin:/usr/bin:/sbin:/bin", DOCKER_HOST="unix://" + PODMAN_SOCK)
+
+
+def ports_of(c):
+    """7.9.14: Podman's Docker-compatible API leaves the address out of a container's ports, so Compose prints only
+    "80/tcp"; its Publishers still say which port is published."""
+    ports = str(c.get("Ports", ""))
+    if "->" in ports or not isinstance(c.get("Publishers"), list):
+        return ports
+    pub = [f"{p.get('URL') or '0.0.0.0'}:{p['PublishedPort']}->{p.get('TargetPort')}/{p.get('Protocol', 'tcp')}"
+           for p in c["Publishers"] if isinstance(p, dict) and p.get("PublishedPort")]
+    return ", ".join(pub) or ports
+
+
+def labels_of(v):
+    """A container's labels: Docker gives "a=1,b=2", Podman a map."""
+    if isinstance(v, dict):
+        return {str(k): str(x) for k, x in v.items()}
+    return dict(kv.split("=", 1) for kv in str(v or "").split(",") if "=" in kv)
+
+
+def compose_bin():
+    return next((p for p in COMPOSES if os.access(p, os.X_OK)), None)
+
+
+def podman_socket():
+    """Podman's API answers on a socket that systemd opens on demand (podman.socket); turned on once if it is off."""
+    if not os.path.exists(PODMAN_SOCK):
+        subprocess.run(["systemctl", "enable", "--now", "podman.socket"], capture_output=True, env=ENV, timeout=60)
+        for _ in range(50):
+            if os.path.exists(PODMAN_SOCK):
+                break
+            time.sleep(0.1)
+
+
+def argv(args):
+    """The command line for `docker ARGS`. With Podman: `compose ...` is Docker Compose's own program against Podman's
+    socket (None when it is not installed), and `ps --format {{json .}}` asks for the fields by name."""
+    a = list(args)
+    if ENGINE != "podman":
+        return [DOCKER, *a]
+    if a[:1] == ["compose"]:
+        b = compose_bin()
+        if not b:
+            return None
+        podman_socket()
+        return [b, *a[1:]]
+    if a[:1] == ["ps"] and "{{json .}}" in a:
+        a[a.index("{{json .}}")] = PS_FORMAT
+    return [DOCKER, *a]
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 VERBS = {"start": ["start"], "stop": ["stop"], "restart": ["restart"], "pull": ["pull"], "up": ["up", "-d"]}
 TIMEOUT = {"start": 180, "stop": 180, "restart": 240, "pull": 900, "up": 600}
@@ -34,7 +113,10 @@ def cut(v, n=200):
 
 def docker(*args, timeout=30):
     try:
-        return subprocess.run([DOCKER, *args], capture_output=True, text=True, errors="replace", env=ENV,
+        cmd = argv(args)
+        if cmd is None:     # 7.9.14: Podman, without Docker Compose's program
+            return subprocess.CompletedProcess(args, 1, "", "'compose' is not a docker command")
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=ENV,
                               stdin=subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
         die("Docker did not answer in time", 1)
@@ -131,7 +213,7 @@ def services(name, files):
     for c in items[:200]:
         rows.append({"service": cut(c.get("Service", ""), 80), "container": cut(c.get("Name", ""), 100),
                      "image": cut(c.get("Image", "")), "state": cut(c.get("State", ""), 30),
-                     "status": cut(c.get("Status", "")), "ports": cut(c.get("Ports", ""), 300)})
+                     "status": cut(c.get("Status", "")), "ports": cut(ports_of(c), 300)})
     return rows
 
 
