@@ -213,6 +213,17 @@ for t in "${optional[@]}"; do
     # 7.9.11: Podman instead of Docker runs the Containers page (the other Docker pages follow in later versions)
     if [ "${t%%:*}" = docker ] && ! have docker && have podman; then
         ok "Podman $(podman --version 2>/dev/null | awk '{print $NF}') runs the Containers, Images, Volumes, Networks and Stacks pages (Stacks need Docker Compose too; Docker cleanup still needs Docker)"
+        # 7.9.17: containers as systemd services (Quadlet, Podman 4.5 or newer)
+        if [ -x /usr/libexec/podman/quadlet ] || [ -x /usr/lib/podman/quadlet ]; then
+            svcs=0; failed=""
+            for f in /etc/containers/systemd/ap-*.container; do
+                [ -e "$f" ] || continue
+                svcs=$((svcs + 1)); u="$(basename "$f" .container).service"
+                [ "$(systemctl is-active "$u" 2>/dev/null)" != failed ] || failed="$failed $u"
+            done
+            if [ -n "$failed" ]; then note "container services that failed:$failed. See: sudo journalctl -u UNIT -n 20"
+            else ok "containers can run as systemd services (Quadlet)$([ "$svcs" = 0 ] || echo ": $svcs made in the panel")"; fi
+        fi
         continue
     fi
     have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"

@@ -205,8 +205,9 @@ function drawOverview() {
   const parts = [kv([
     ["Image", c.image], ["Started", s.status === "running" ? when(s.started) : ""], ["Ended", s.status !== "running" ? when(s.finished) : ""],
     ["Exit code", exit], ["Error", s.error], ["Restarts", c.restarts ? String(c.restarts) : ""],
-    ["Restart policy", c.restart_policy && c.restart_policy !== "no" ? c.restart_policy + (c.restart_max ? ` (at most ${c.restart_max})` : "") : "never restarted by Docker"],
+    ["Restart policy", c.restart_policy && c.restart_policy !== "no" ? c.restart_policy + (c.restart_max ? ` (at most ${c.restart_max})` : "") : (c.service ? "never restarted" : "never restarted by Docker")],
     ["Health", s.health ? s.health + (s.failing_streak ? `, ${s.failing_streak} checks failed in a row` : "") : ""],
+    ["Service", c.service ? c.service + " (systemd starts it at boot and restarts it; Podman removes the container when it stops)" : ""],
     ["Compose project", c.compose_project], ["Command", c.command && c.command.length ? code(c.command.join(" ")) : ""],
     ["Runs as", c.user || "root (the image's default)"], ["Folder", c.workdir], ["Host name", c.hostname], ["Network mode", c.network_mode],
     ["Ports", c.ports.filter((p) => p.host_port).map((p) => (p.host_ip && p.host_ip !== "0.0.0.0" && p.host_ip !== "::" ? p.host_ip + ":" : "") + p.host_port + " → " + p.container).filter((v, i, a) => a.indexOf(v) === i).join(", ") || "none published"],
@@ -422,7 +423,8 @@ function limitsBox() {
     const r = await post("/api/containers/limits", body);
     save.disabled = false;
     if (!r.ok) { msg.textContent = ""; $("err").textContent = await errText(r); return; }
-    limitsNote = "Saved. It applies at once, without a restart.";
+    let res = {}; try { res = await r.json(); } catch (e) { /* an older panel answers without a body */ }
+    limitsNote = res.note || (c.service ? "Saved in its service too, so it stays after a restart or reboot." : "Saved. It applies at once, without a restart.");
     await load();
     limitsNote = "";
   });

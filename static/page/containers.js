@@ -175,6 +175,7 @@ function containerCard(c) {
   if (c.project) { const p = el("span"); p.append(document.createTextNode("Compose: "), el("b", c.project)); m2.append(p); }
   if (c.networks) m2.append(el("span", "Network: " + c.networks));
   if (c.by) m2.append(el("span", "Made in the panel by " + c.by));
+  if (c.service) { const sv = el("span", "Service", "state grey"); sv.title = c.service + ": systemd starts and restarts it"; nm.append(sv); }    // 7.9.17
   mid.append(nm, m1); if (m2.childNodes.length) mid.append(m2);
   const s = stats[c.id], run = c.state === "running";
   const ports = c.ports ? new Set((c.ports.match(/\d+(?=->)/g) || [])).size : 0;
@@ -323,6 +324,7 @@ async function fillChoices() {
 }
 function openForm() {
   $("pullbox").hidden = true; $("newform").hidden = false; $("nerr").textContent = "";
+  $("nsvcrow").hidden = !(data && data.engine === "podman" && data.services);       // 7.9.17
   if (!$("nports").children.length) addPort();
   fillChoices(); $("nimage").focus();
 }
@@ -381,10 +383,13 @@ async function startNew() {
     memory_mb: $("nmem").value ? Math.round(+$("nmem").value) : null, cpus: $("ncpus").value ? +$("ncpus").value : null,
     shm_mb: $("nshm").value ? Math.round(+$("nshm").value) : null,
   };
+  if (!$("nsvcrow").hidden && $("nsvc").checked) spec.service = true;                // 7.9.17
+  if (spec.service && !spec.name) { $("nerr").textContent = "A container that runs as a service needs a name."; return; }
   if (!spec.image) { $("nerr").textContent = "Choose an image."; return; }
   for (const p of spec.ports) if (!(p.host >= 1 && p.host <= 65535 && p.container >= 1 && p.container <= 65535)) { $("nerr").textContent = "Each port needs both numbers, from 1 to 65535."; return; }
   for (const v of spec.volumes) if (!v.source || !v.target.startsWith("/")) { $("nerr").textContent = "Each volume needs a name or folder, and a place in the container starting with /."; return; }
   const lines = [`Start a container from ${spec.image}` + (spec.name ? ` called ${spec.name}` : "") + "?"];
+  if (spec.service) lines.push(`  as the service ap-${spec.name}.service` + (spec.restart === "no" ? "" : ", started at boot"));
   for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip === "vpn" ? "the VPN only (" + vpnInfo.address + ")" : p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
   for (const v of spec.volumes) lines.push(`  ${v.source} → ${v.target}${v.read_only ? " (read only)" : ""}`);
   const ro = spec.volumes.filter((v) => v.read_only && writable(v.target)).map((v) => v.target);

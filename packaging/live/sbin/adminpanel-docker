@@ -31,8 +31,13 @@ for running out of memory, and its last exit code, from one `docker inspect` (fo
 
 6.88.0 adds `autoupdate ID BY SECONDS`, for automatic updates: a recreate (the newest image, the same settings) of a
 running container, then the new one is watched for SECONDS (30 to 600). If it stops, restarts or reports unhealthy in
-that time, it is removed and the old container is put back and started, as it was (exit code 4)."""
-import json, os, re, subprocess, sys, time
+that time, it is removed and the old container is put back and started, as it was (exit code 4).
+
+7.9.17: with Podman 4.5 or newer, a container can run as a systemd service (Quadlet): `run` with "service": true writes
+/etc/containers/systemd/ap-NAME.container, and systemd makes ap-NAME.service from it. The service starts it at boot and
+restarts it, and its start and stop go through systemd. Podman removes such a container when it stops, so a stopped
+service is listed with an id of its own (the sha256 of its unit's name), which every command here accepts."""
+import hashlib, json, os, re, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
 PODMAN = "/usr/bin/podman"
@@ -209,8 +214,14 @@ def cmd_list():
                     "ports": cut(c.get("Ports", ""), 300), "created": cut(c.get("CreatedAt", ""), 60),
                     "project": cut(labels.get("com.docker.compose.project", ""), 100), "networks": cut(c.get("Networks", ""), 200),
                     "health": health, "by": cut(labels.get("adminpanel.created-by", ""), 64),
-                    "icon_label": cut(labels.get("adminpanel.icon", ""), 80)})          # 6.76.0: a logo chosen by hand
-    print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "engine": ENGINE, "containers": out}))
+                    "icon_label": cut(labels.get("adminpanel.icon", ""), 80),           # 6.76.0: a logo chosen by hand
+                    "_unit": labels.get("PODMAN_SYSTEMD_UNIT", "")})
+    if ENGINE == "podman":
+        svc_rows(out)                                # 7.9.17: services, and the stopped ones
+    for c in out:
+        c.pop("_unit", None)
+    print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "engine": ENGINE,
+                      "services": services_ok(), "containers": out}))
 
 
 # ---- 6.69.0: reading only
@@ -270,6 +281,9 @@ def cmd_overview():
 
 def cmd_inspect(cid):
     known(cid)
+    svc = svc_for(cid)
+    if svc and not svc[3]:                           # 7.9.17: a stopped service, from its file
+        return svc_inspect(svc[0], svc[1], svc[2])
     r = docker("inspect", "--size", cid, timeout=30)
     try:
         c = json.loads(r.stdout)[0]
@@ -310,7 +324,8 @@ def cmd_inspect(cid):
         "size_rw": c.get("SizeRw") if isinstance(c.get("SizeRw"), int) else None,
         "size_root": c.get("SizeRootFs") if isinstance(c.get("SizeRootFs"), int) else None,
         "compose_project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100),
-        "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels}))
+        "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels,
+        "service": svc[0] if svc else ""}))
 
 
 def cmd_health():
@@ -619,6 +634,12 @@ def cmd_run():
         spec = json.loads(raw)
     except ValueError:
         bad("The description is not JSON.")
+    if isinstance(spec, dict) and "service" in spec:  # 7.9.17
+        service = spec.pop("service")
+        if not isinstance(service, bool):
+            bad("service is true or false.")
+        if service:
+            return svc_run(spec)
     args = build_run(spec)
     # 6.71.1: an image that is not here yet is downloaded first, with its progress printed line by line (docker run
     # would download it too, but silently, so the page could only say "Working..."). The last line is RESULT {json}.
@@ -646,6 +667,14 @@ def cmd_run():
 
 def cmd_remove(cid):
     known(cid)
+    svc = svc_for(cid)
+    if svc:                                          # 7.9.17: the service goes with it (its volumes and folders stay)
+        if svc[3] and docker("inspect", "--format", "{{.State.Running}}", cid, timeout=20).stdout.strip() != "false":
+            bad("Stop the container first; only a container that is not running can be removed.")
+        svc_drop(svc[0], svc[1])
+        if svc[3]:
+            docker("rm", "-f", cid, timeout=60)
+        return print("ok")
     r = docker("inspect", "--format", "{{.State.Running}}", cid, timeout=20)
     if r.stdout.strip() != "false":
         bad("Stop the container first; only a container that is not running can be removed.")
@@ -691,6 +720,8 @@ def cmd_exec(cid, shell):
     if shell not in SHELLS:
         bad("The shell is auto, bash, sh or ash.")
     known(cid)
+    if any(pseudo_id(u) == cid for u in svc_all()):
+        bad("The container is not running. Start it first.")
     r = docker("inspect", cid, timeout=20)
     try:
         c = json.loads(r.stdout)[0]
@@ -710,6 +741,8 @@ def cmd_exec(cid, shell):
 def known(cid):
     if not ID_RE.fullmatch(cid or ""):
         die("invalid container id")
+    if any(pseudo_id(u) == cid for u in svc_all()):          # 7.9.17: a stopped service
+        return
     r = docker("ps", "-a", "-q", "--no-trunc")
     if r.returncode != 0 or cid not in r.stdout.split():
         die("Docker has no such container")
@@ -719,6 +752,12 @@ def cmd_action(verb, cid):
     if verb not in VERBS:
         die("unsupported action")
     known(cid)
+    svc = svc_for(cid)
+    if svc:                                          # 7.9.17: a service is started and stopped by systemd
+        r = systemctl(verb, svc[0], timeout=900)
+        if r.returncode != 0:
+            die(f"{svc[0]}: " + svc_reason(svc[0], r), 1)
+        return print("ok")
     r = docker(verb, cid, timeout=90)
     if r.returncode != 0:
         err = (r.stderr or r.stdout or "failed").strip().splitlines()
@@ -756,6 +795,9 @@ def memory_used(cid):
 
 def cmd_limits(cid, mem, cpus, restart):
     known(cid)
+    svc = svc_for(cid)
+    if svc:                                          # 7.9.17: kept in the service's file
+        return svc_limits(cid, svc, mem, cpus, restart)
     try:
         c = json.loads(docker("inspect", cid, timeout=30).stdout)[0]
     except (ValueError, IndexError, TypeError):
@@ -820,6 +862,9 @@ def cmd_logs(cid, tail=str(LOG_LINES), since=""):
     if since and not (since.isdigit() and len(since) <= 12):
         die("since: whole seconds")
     known(cid)
+    svc = svc_for(cid)
+    if svc and not svc[3]:                           # 7.9.17: a stopped service: its journal
+        return svc_logs(svc[0], tail, since)
     args = ["logs", "--timestamps", "--tail", tail]
     if since:
         args += ["--since", since]
@@ -977,6 +1022,9 @@ def cmd_recreate(cid, by, watch_s=0):
     if not PANEL_USER_RE.fullmatch(by or ""):
         bad("Missing who asked for it.")
     known(cid)
+    svc = svc_for(cid)
+    if svc:                                          # 7.9.17: a service makes its container from the newest image itself
+        return svc_recreate(cid, svc, watch_s)
     c = inspect_one("inspect", cid)
     old_image = str(c.get("Image", ""))
     img = inspect_one("image", "inspect", old_image)
@@ -1034,6 +1082,376 @@ def cmd_recreate(cid, by, watch_s=0):
         print("Removed the old container (its volumes are kept).", flush=True)
     print("Done. The old image is still here; remove it on the Images page if nothing else needs it.", flush=True)
     print("RESULT " + json.dumps({"id": new_id}), flush=True)
+
+
+# ---- 7.9.17: Podman containers as systemd services (Quadlet)
+# A file in QUADLET_DIR is turned into a service by Podman's systemd generator at every daemon-reload. The panel's
+# files are named ap-NAME.container (so ap-NAME.service never clashes with a service of the system), start with
+# SVC_HEAD, and keep the container's description on the SPEC_MARK line, which is how the panel changes them later.
+# Podman removes the container when the service stops (Quadlet always adds --rm), so a stopped service has no container.
+QUADLET_DIR = "/etc/containers/systemd"
+QUADLET_BINS = ("/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet")
+SVC_PREFIX = "ap-"
+SVC_HEAD = "# Made by AdminPanel"
+SPEC_MARK = "# adminpanel-spec: "
+SVC_FILE_RE = re.compile(re.escape(SVC_PREFIX) + r"([a-zA-Z0-9][a-zA-Z0-9_.-]{0,62})\.container")
+_svc_ok = []
+
+
+def services_ok():
+    """Podman 4.5 or newer (Quadlet with PodmanArgs), its generator, and systemd running."""
+    if not _svc_ok:
+        ok = ENGINE == "podman" and os.path.isdir("/run/systemd/system") and any(os.path.exists(b) for b in QUADLET_BINS)
+        if ok:
+            v = docker("version", "--format", "{{.Client.Version}}", timeout=15).stdout.strip()
+            m = re.match(r"(\d+)\.(\d+)", v)
+            ok = bool(m) and (int(m.group(1)), int(m.group(2))) >= (4, 5)
+        _svc_ok.append(ok)
+    return _svc_ok[0]
+
+
+def svc_unit(name):
+    return f"{SVC_PREFIX}{name}.service"
+
+
+def svc_path(name):
+    return os.path.join(QUADLET_DIR, f"{SVC_PREFIX}{name}.container")
+
+
+def svc_read(path):
+    """{"spec": ..., "labels": [...]} from a file the panel made, or None."""
+    try:
+        with open(path) as fh:
+            text = fh.read(300_000)
+    except OSError:
+        return None
+    if not text.startswith(SVC_HEAD):
+        return None
+    for line in text.splitlines():
+        if line.startswith(SPEC_MARK):
+            try:
+                d = json.loads(line[len(SPEC_MARK):])
+            except ValueError:
+                return None
+            return d if isinstance(d, dict) and isinstance(d.get("spec"), dict) else None
+    return None
+
+
+def svc_all():
+    """{unit: (name, saved)} for every service the panel made."""
+    out = {}
+    if ENGINE != "podman":
+        return out
+    try:
+        files = sorted(os.listdir(QUADLET_DIR))
+    except OSError:
+        return out
+    for f in files:
+        m = SVC_FILE_RE.fullmatch(f)
+        if m:
+            d = svc_read(os.path.join(QUADLET_DIR, f))
+            if d is not None:
+                out[svc_unit(m.group(1))] = (m.group(1), d)
+    return out
+
+
+def pseudo_id(unit):
+    """The id a stopped service is listed with: 64 hex digits, like a container's, never one Podman would give."""
+    return hashlib.sha256(("adminpanel-service:" + unit).encode()).hexdigest()
+
+
+def svc_for(cid):
+    """(unit, name, saved, is_container) when cid is a service's container or a stopped service, else None."""
+    svcs = svc_all()
+    if not svcs:
+        return None
+    for unit, (name, d) in svcs.items():
+        if pseudo_id(unit) == cid:
+            return unit, name, d, False
+    r = docker("inspect", "--format", "{{json .Config.Labels}}", cid, timeout=30)
+    try:
+        unit = labels_of(json.loads(r.stdout or "null") or {}).get("PODMAN_SYSTEMD_UNIT", "")
+    except ValueError:
+        unit = ""
+    if unit in svcs:
+        return unit, svcs[unit][0], svcs[unit][1], True
+    return None
+
+
+def sd_word(w, what="A setting"):
+    """One word for PodmanArgs= or Exec=: Quadlet passes it to ExecStart as written, where systemd would expand
+    $NAME and %x, so those are doubled; quotes and backslashes are escaped inside the quotes."""
+    if "\n" in w or "\r" in w:
+        bad(f"{what} has a line break, which a service cannot carry.")
+    return '"' + w.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
+
+
+def systemd_restart(restart):
+    """Docker's restart policy in systemd's words: (Restart=, extra [Unit] lines, starts at boot)."""
+    if restart == "no":
+        return "no", [], False
+    m = re.fullmatch(r"on-failure(?::([1-9][0-9]{0,2}))?", restart)
+    if m:
+        return "on-failure", (["StartLimitIntervalSec=3600", f"StartLimitBurst={m.group(1)}"] if m.group(1) else []), True
+    return "always", [], True                        # unless-stopped and always: systemd restarts it, and starts it at boot
+
+
+def quadlet_text(spec, labels=()):
+    """The ap-NAME.container file for a description (checked by build_run first, as a new container is)."""
+    restart = spec.get("restart") or "no"
+    base = dict(spec, restart=restart.split(":")[0])
+    args = build_run(base, labels)
+    name = spec.get("name") or ""
+    if not name:
+        bad("A container that runs as a service needs a name.")
+    cmd = list(spec.get("command") or [])
+    image = args[len(args) - 1 - len(cmd)]
+    opts, rest, i = [], args[2:len(args) - 1 - len(cmd)], 0
+    while i < len(rest):
+        if rest[i] in ("--name", "--restart"):       # Quadlet names the container, and systemd restarts it
+            i += 2
+            continue
+        opts.append(rest[i])
+        i += 1
+    sd, unit_extra, boot = systemd_restart(restart)
+    saved = {"spec": {k: v for k, v in spec.items() if k != "service"}, "labels": [list(x) for x in labels]}
+    lines = [f"{SVC_HEAD} (7.9.17) for the container {name}. The panel writes this file again when the container is changed there.",
+             SPEC_MARK + json.dumps(saved, sort_keys=True, separators=(",", ":")),
+             "[Unit]", f"Description=AdminPanel container {name}", "Wants=network-online.target", "After=network-online.target",
+             *unit_extra, "", "[Container]", f"Image={image}", f"ContainerName={name}"]
+    if opts:
+        lines.append("PodmanArgs=" + " ".join(sd_word(x) for x in opts))
+    if cmd:
+        lines.append("Exec=" + " ".join(sd_word(x, "The command") for x in cmd))
+    lines += ["", "[Service]", f"Restart={sd}", "TimeoutStartSec=900"]
+    if boot:
+        lines += ["", "[Install]", "WantedBy=multi-user.target default.target"]
+    return "\n".join(lines) + "\n"
+
+
+def systemctl(*a, timeout=120):
+    try:
+        return subprocess.run(["systemctl", *a], capture_output=True, text=True, errors="replace", env=ENV,
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(a, 1, "", "systemd did not answer in time")
+
+
+def svc_reason(unit, r):
+    """Why a service did not start: the last lines of its journal, else systemctl's own words."""
+    j = subprocess.run(["journalctl", "-u", unit, "-n", "6", "--no-pager", "-o", "cat"], capture_output=True, text=True,
+                       errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=20)
+    lines = [x.strip() for x in (j.stdout or "").splitlines() if x.strip()][-3:]
+    why = (r.stderr or r.stdout or "").strip().splitlines()
+    return cut(" ".join(lines) or (why[-1] if why else "systemctl failed"), 500)
+
+
+def svc_write(name, text):
+    os.makedirs(QUADLET_DIR, mode=0o755, exist_ok=True)
+    path = svc_path(name)
+    with open(path + ".new", "w") as fh:            # it holds the container's variables: root only
+        fh.write(text)
+    os.chmod(path + ".new", 0o600)
+    os.replace(path + ".new", path)
+
+
+def svc_drop(unit, name):
+    """Remove a service: stopped, its file gone, systemd told."""
+    systemctl("stop", unit, timeout=180)
+    try:
+        os.unlink(svc_path(name))
+    except FileNotFoundError:
+        pass
+    systemctl("daemon-reload", timeout=60)
+    systemctl("reset-failed", unit, timeout=30)
+
+
+def container_by_name(name):
+    r = docker("ps", "-a", "-q", "--no-trunc", "--filter", f"name=^/{name}$", timeout=20)
+    ids = [x for x in r.stdout.split() if ID_RE.fullmatch(x)]
+    return ids[0] if ids else ""
+
+
+def svc_run(spec):
+    if not services_ok():
+        bad("This server cannot run containers as services: that needs Podman 4.5 or newer (with Quadlet) and systemd.")
+    name = spec.get("name") or ""
+    if not name:
+        bad("A container that runs as a service needs a name.")
+    text = quadlet_text(spec)                       # every check of a new container, and the folders to make
+    if os.path.lexists(svc_path(name)) or container_by_name(name):
+        bad(f"There is a container or service called {name} already. Choose another name.")
+    image = re.search(r"^Image=(.*)$", text, re.M).group(1)
+    if docker("image", "inspect", image, timeout=30).returncode != 0:
+        print(f"{image} is not here yet; downloading it first.", flush=True)
+        if stream_pull(image) != 0:
+            die(f"Could not download {image}.", 1)
+    make_missing()
+    unit = svc_unit(name)
+    svc_write(name, text)
+    systemctl("daemon-reload", timeout=60)
+    print(f"Starting the service {unit}...", flush=True)
+    r = systemctl("start", unit, timeout=900)
+    if r.returncode != 0:
+        why = svc_reason(unit, r)
+        svc_drop(unit, name)
+        die("The service did not start: " + why, 1)
+    cid = container_by_name(name)
+    print(f"{unit} runs it, and starts it at boot." if "[Install]" in text else f"{unit} runs it (not at boot: its restart policy is no).", flush=True)
+    print("RESULT " + json.dumps({"id": cid}), flush=True)
+
+
+def svc_rows(rows):
+    """Marks the service containers in the list, and adds a row for each stopped service."""
+    svcs = svc_all()
+    seen = set()
+    for c in rows:
+        u = c.pop("_unit", "")
+        if u in svcs:
+            c["service"] = u
+            seen.add(u)
+    for unit, (name, d) in svcs.items():
+        if unit in seen:
+            continue
+        sp = d["spec"]
+        st = systemctl("show", "-p", "ActiveState", "-p", "Result", unit, timeout=20).stdout
+        failed = "ActiveState=failed" in st or ("Result=" in st and "Result=success" not in st)
+        ports = ", ".join(f"{p.get('ip') or '0.0.0.0'}:{p.get('host')}->{p.get('container')}/{p.get('proto') or 'tcp'}"
+                          for p in sp.get("ports") or [] if isinstance(p, dict))
+        labels = dict(tuple(x) for x in d.get("labels") or [] if isinstance(x, list) and len(x) == 2)
+        rows.append({"id": pseudo_id(unit), "name": cut(name, 200), "image": cut(qualified(str(sp.get("image", ""))), 200),
+                     "state": "exited", "status": "Service failed" if failed else "Service stopped",
+                     "ports": cut(ports, 300), "created": "", "project": "", "networks": cut(sp.get("network") or "", 200),
+                     "health": "", "by": cut(sp.get("by", ""), 64), "icon_label": cut(labels.get("adminpanel.icon", ""), 80),
+                     "service": unit})
+
+
+def svc_inspect(unit, name, d):
+    """What the details page shows for a stopped service, from its saved description."""
+    sp = d["spec"]
+    st = systemctl("show", "-p", "ActiveState", "-p", "Result", unit, timeout=20).stdout
+    mounts = []
+    for v in sp.get("volumes") or []:
+        src = str(v.get("source", ""))
+        mounts.append({"type": "bind" if src.startswith("/") else "volume", "name": "" if src.startswith("/") else cut(src, 100),
+                       "source": cut(src, 300), "destination": cut(v.get("target", ""), 300), "rw": v.get("read_only") is not True, "mode": ""})
+    print(json.dumps({
+        "id": pseudo_id(unit), "name": cut(name, 200), "image": cut(qualified(str(sp.get("image", ""))), 200), "image_id": "", "created": "",
+        "command": [cut(x, 300) for x in (sp.get("command") or [])[:40]],
+        "state": {"status": "failed" if "ActiveState=failed" in st else "stopped", "started": "", "finished": "", "exit_code": None,
+                  "error": "", "oom_killed": False, "pid": None, "health": "", "failing_streak": None, "health_log": []},
+        "restarts": 0, "restart_policy": cut(sp.get("restart") or "no", 30), "restart_max": 0,
+        "user": cut(sp.get("user", ""), 100), "workdir": "", "hostname": "", "privileged": False, "read_only": False, "cap_add": [],
+        "network_mode": cut(sp.get("network") or "", 100), "memory_limit": int(sp.get("memory_mb") or 0) * 1048576,
+        "cpus": sp.get("cpus") or 0, "log_driver": "", "size_rw": None, "size_root": None, "compose_project": "",
+        "env": env_items([f"{k}={v}" for k, v in (sp.get("env") or [])]),
+        "ports": [{"container": f"{p.get('container')}/{p.get('proto') or 'tcp'}", "host_ip": cut(p.get("ip") or "", 60), "host_port": str(p.get("host"))}
+                  for p in sp.get("ports") or []],
+        "networks": [], "mounts": mounts, "labels": sorted([[cut(k, 200), cut(v, 300)] for k, v in d.get("labels") or []])[:100],
+        "service": unit}))
+
+
+def svc_logs(unit, tail, since):
+    args = ["journalctl", "-u", unit, "--no-pager", "-o", "short-iso"]
+    if tail != "all":
+        args += ["-n", tail]
+    if since:
+        args += ["--since", "@" + since]
+    r = subprocess.run(args, capture_output=True, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=60)
+    text = CTRL.sub("", ANSI.sub("", r.stdout or ""))
+    print(text[-LOG_CAP * (5 if tail in ("5000", "all") else 1):], end="")
+
+
+def svc_recreate(cid, svc, watch_s):
+    """A newer image for a service: downloaded, then the service restarted, so it makes the container from it."""
+    unit, name, d, is_ctr = svc
+    image = qualified(str(d["spec"].get("image", "")))
+    old_image = docker("image", "inspect", "--format", "{{.Id}}", image, timeout=30).stdout.strip()
+    print(f"Looking for a newer version of {image}...", flush=True)
+    if stream_pull(image) != 0:
+        die(f"Could not download {image}. Nothing was changed.", 1)
+    new_image = docker("image", "inspect", "--format", "{{.Id}}", image, timeout=30).stdout.strip()
+    if new_image == old_image:
+        print(f"{image} has no newer version. Nothing was changed.", flush=True)
+        print("RESULT " + json.dumps({"id": cid, "unchanged": True}), flush=True)
+        return
+    running = is_ctr and docker("inspect", "--format", "{{.State.Running}}", cid, timeout=30).stdout.strip() == "true"
+    if not running:
+        print(f"Downloaded. {unit} uses it when it starts next.", flush=True)
+        print("RESULT " + json.dumps({"id": cid}), flush=True)
+        return
+    print(f"Restarting {unit} with the new image...", flush=True)
+    r = systemctl("restart", unit, timeout=900)
+    new_id = container_by_name(name) if r.returncode == 0 else ""
+
+    def put_back(why, code=1):
+        if old_image:
+            docker("tag", old_image, image, timeout=30)
+            systemctl("restart", unit, timeout=900)
+            die(why + f" The old image is {image} again, and {unit} was started with it.", code)
+        die(why, code)
+
+    if not new_id:
+        put_back("The service did not start with the new image: " + svc_reason(unit, r) + ".")
+    if watch_s:
+        print(f"Watching the new container for {watch_s} seconds...", flush=True)
+        why = watch(new_id, watch_s)
+        if why:
+            print("ROLLED BACK: " + why, flush=True)
+            put_back(f"The update was rolled back: {why}.", 4)
+        print("The new container stayed up.", flush=True)
+    print("Done. The old image is still here; remove it on the Images page if nothing else needs it.", flush=True)
+    print("RESULT " + json.dumps({"id": new_id}), flush=True)
+
+
+def svc_limits(cid, svc, mem, cpus, restart):
+    """Limits and restart policy of a service: written to its file (kept from then on), and set on the running
+    container at once where Podman can (memory and CPUs)."""
+    unit, name, d, is_ctr = svc
+    sp = dict(d["spec"])
+    running = is_ctr and docker("inspect", "--format", "{{.State.Running}}", cid, timeout=30).stdout.strip() == "true"
+    live = []
+    if mem != "-":
+        if not re.fullmatch(r"[1-9][0-9]{0,7}", mem):
+            bad("The memory limit is a whole number of MB.")
+        mb, total = int(mem), host_memory() // 1048576
+        if mb < 6 or (total and mb > total):
+            bad(f"The memory limit is 6 MB to {total} MB (all of this server's memory)." if total else "The memory limit is at least 6 MB.")
+        if running:
+            used = memory_used(cid)
+            if used and mb * 1048576 < used * 1.1:
+                bad(f"It uses {used / 1048576:.0f} MB now. A limit under about {used * 1.1 / 1048576:.0f} MB would make the kernel stop it "
+                    "for running out of memory. Choose more, or stop it first.")
+        sp["memory_mb"] = mb
+        live += ["--memory", f"{mb}m", "--memory-swap", f"{2 * mb}m"]
+    if cpus != "-":
+        if not re.fullmatch(r"[0-9]{1,4}(\.[0-9]{1,2})?", cpus):
+            bad("CPUs is a number such as 0.5, 1 or 2.")
+        n, have = float(cpus), os.cpu_count() or 1
+        if not 0.01 <= n <= have:
+            bad(f"CPUs is 0.01 to {have} (this server has {have}).")
+        sp["cpus"] = n
+        live += ["--cpus", f"{n:g}"]
+    if restart != "-":
+        if not re.fullmatch(r"no|unless-stopped|always|on-failure(:[1-9][0-9]{0,2})?", restart):
+            bad("Restart is no, on-failure (with at most 1 to 999 tries), unless-stopped or always.")
+        sp["restart"] = restart
+    if sp == d["spec"]:
+        bad("Nothing to change.")
+    text = quadlet_text(sp, [tuple(x) for x in d.get("labels") or []])
+    svc_write(name, text)
+    systemctl("daemon-reload", timeout=60)
+    if running and live:
+        r = docker("update", *live, cid, timeout=60)
+        if r.returncode != 0:
+            print(json.dumps({"memory_limit": int(sp.get("memory_mb") or 0) * 1048576, "cpus": sp.get("cpus") or 0,
+                              "restart_policy": sp.get("restart") or "no", "restart_max": 0,
+                              "note": "Saved in the service; it takes effect when the service restarts."}))
+            return
+    m = re.fullmatch(r"on-failure:(\d+)", sp.get("restart") or "")
+    print(json.dumps({"memory_limit": int(sp.get("memory_mb") or 0) * 1048576, "cpus": round(float(sp.get("cpus") or 0), 2),
+                      "restart_policy": (sp.get("restart") or "no").split(":")[0], "restart_max": int(m.group(1)) if m else 0}))
+
 
 
 def main():

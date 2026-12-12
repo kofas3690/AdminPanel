@@ -124,6 +124,8 @@ Compose projects have their own tab.</p>
   <div class="frow"><label for="nrestart">Restart</label><select id="nrestart">
     <option value="unless-stopped">Unless stopped (also after a reboot)</option><option value="always">Always</option>
     <option value="on-failure">Only when it fails</option><option value="no">Never</option></select></div>
+  <div class="frow" id="nsvcrow" hidden><label for="nsvc">Service</label><span><label><input type="checkbox" id="nsvc" checked> Run it as a system service</label>
+    <span class="help" style="display:block">systemd starts it at boot (unless Restart is Never), restarts it, and keeps its output in the journal (Podman's Quadlet). It needs a name; the service is called ap-NAME.</span></span></div>
   <h3>Published ports</h3>
   <div class="lines" id="nports"></div><button type="button" id="addport">Add a port</button>
   <p class="help">The port on this machine, then the port inside the container, then who can reach it. <b>All addresses</b>: anyone who can reach this

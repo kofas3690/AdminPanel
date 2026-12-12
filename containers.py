@@ -239,6 +239,7 @@ class RunSpec(BaseModel):
     user: str = Field("", max_length=65)
     command: List[str] = Field(default_factory=list, max_length=50)
     shm_mb: Optional[int] = Field(None, ge=0, le=65536)              # 6.81.0: shared memory (/dev/shm) in MB
+    service: bool = False                                            # 7.9.17: run by systemd (Podman's Quadlet)
 
 
 def _run_worker(j, spec, ip, vpn_ports=()):
@@ -285,6 +286,8 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
     for k in ("memory_mb", "cpus", "shm_mb"):
         if not spec[k]:
             spec.pop(k)
+    if not spec["service"]:
+        spec.pop("service")
     vpn_ports = [p["host"] for p in spec["ports"] if p["ip"] == "vpn"]
     if vpn_ports:                                    # 6.81.0: checked before anything starts
         if any(p["proto"] != "tcp" for p in spec["ports"] if p["ip"] == "vpn"):
