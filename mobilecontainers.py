@@ -14,8 +14,12 @@ on the web; with an Idempotency-Key, in the audit log with the phone).
 7.9.28: Recreate on the phone (capability `container_recreate`: administrators on a full phone, as on the web). POST
 /containers/{id}/recreate downloads the newest version of its image and makes the container again with the same settings,
 as the web's Recreate (6.77.0): a job the phone follows at /containers/jobs/{job}, whose result is the new container's id.
-A container of a Compose project is refused (its stack's Update does that), as the helper would."""
-import json, threading
+A container of a Compose project is refused (its stack's Update does that), as the helper would.
+
+7.9.30: the runs of a container on a schedule (the web's Runs tab, 7.9.29), for anyone who may view: GET
+/containers/{id}/runs (the last 50 in 31 days, from its service's journal) and GET /containers/{id}/runs/{run} (what that
+run wrote, the last 500 lines, each cut to 500 characters, so a phone is never sent megabytes)."""
+import json, re, threading
 from typing import Literal
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -322,3 +326,38 @@ def recreate_job(jid: str, request: Request, user: str = Depends(current_user)):
     return reply(request, {"id": j["id"], "title": j["title"], "status": j["status"], "lines": list(j["lines"])[-40:], "error": j["error"],
                            "started": j["started"], "ended": j["ended"],
                            "result": {"id": str(res.get("id", "")), "unchanged": res.get("unchanged") is True} if res else None})
+
+
+RUN_RE = re.compile(r"^[0-9a-f]{32}$")
+PHONE_RUN_LINES = 500
+
+
+def _helper_json(*args):
+    try:
+        return json.loads(containers.run(*args, timeout=100).stdout)
+    except ValueError:
+        raise HTTPException(500, "The Docker helper returned something unexpected")
+
+
+@router.get("/containers/{cid}/runs")
+def job_runs(cid: str, request: Request, user: str = Depends(current_user)):
+    """7.9.30: {name, runs: [{run, start, end, seconds, status, exit_code, signal, reason, lines}]}, newest first. status is
+    running, ok, failed or unknown. A 400 for a container that does not run on a schedule."""
+    require(request, user, "view")
+    _valid(cid)
+    d = _helper_json("runs", cid)
+    return reply(request, {"name": d.get("name", ""), "runs": d.get("runs", [])[:50]})
+
+
+@router.get("/containers/{cid}/runs/{run}")
+def job_runlog(cid: str, run: str, request: Request, user: str = Depends(current_user)):
+    """7.9.30: {name, run (its row, or null), lines: [{t, text, systemd}], cut}: the last 500 lines of that run; cut counts
+    the lines left out before them."""
+    require(request, user, "view")
+    _valid(cid)
+    if not RUN_RE.fullmatch(run):
+        raise HTTPException(400, "Not a run")
+    d = _helper_json("runlog", cid, run)
+    lines = [{"t": x.get("t", 0), "text": str(x.get("text", ""))[:500], "systemd": x.get("systemd") is True} for x in d.get("lines", [])]
+    keep = lines[-PHONE_RUN_LINES:]
+    return reply(request, {"name": d.get("name", ""), "run": d.get("run"), "lines": keep, "cut": int(d.get("cut") or 0) + len(lines) - len(keep)})
