@@ -319,10 +319,10 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
     return {"job": j["id"]}
 
 
-def _recreate_worker(j, cid, name, ip):
+def _recreate_worker(j, cid, name, ip, verb="recreate"):
     new_id, unchanged = "", False
     try:
-        p = subprocess.Popen([SUDO, "-n", HELPER, "recreate", cid, j["by"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        p = subprocess.Popen([SUDO, "-n", HELPER, verb, cid, j["by"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", env=ENV, stdin=subprocess.DEVNULL)
         for line in p.stdout:
             line = line.rstrip("\n")
@@ -338,8 +338,11 @@ def _recreate_worker(j, cid, name, ip):
     except Exception as e:
         ok = False
         _feed(j, str(e)[:300])
-    err = "" if ok else (j["lines"][-1] if j["lines"] else "Recreating failed")
+    err = "" if ok else (j["lines"][-1] if j["lines"] else "Recreating failed" if verb == "recreate" else "Making it a service failed")
     _finish(j, ok, err, {"id": new_id, "unchanged": unchanged} if ok else None)
+    if verb == "make-service":                       # 7.9.19
+        audit(j["by"], ip, "container_make_service", target=name[:100], ok=ok, **({} if ok else {"error": err[-200:]}))
+        return
     if ok:
         try:
             import imageupdates                      # 6.80.0: its "update available" no longer holds
@@ -362,6 +365,18 @@ def recreate(body: Recreate, request: Request, user: str = Depends(current_user)
         raise HTTPException(404, "Docker has no such container")
     j = _new_job("recreate", "Recreate " + name, user)
     threading.Thread(target=_recreate_worker, args=(j, body.id, name, request.client.host), daemon=True).start()
+    return {"job": j["id"]}
+
+
+@router.post("/make-service")
+def make_service(body: Recreate, request: Request, user: str = Depends(current_user)):
+    """7.9.19: a Podman container becomes a systemd service (Quadlet) with the same settings, as a job. Administrators
+    only (roles.ADMIN_WRITE). The helper refuses what Recreate would refuse, and puts the container back on failure."""
+    name = next((c["name"] for c in listing(user).get("containers", []) if c["id"] == body.id), "")
+    if not name:
+        raise HTTPException(404, "Docker has no such container")
+    j = _new_job("make-service", "Make " + name + " a service", user)
+    threading.Thread(target=_recreate_worker, args=(j, body.id, name, request.client.host, "make-service"), daemon=True).start()
     return {"job": j["id"]}
 
 

@@ -325,6 +325,7 @@ def cmd_inspect(cid):
         "size_root": c.get("SizeRootFs") if isinstance(c.get("SizeRootFs"), int) else None,
         "compose_project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100),
         "healthcheck": health_view(cfg.get("Healthcheck")),
+        "can_service": bool(not svc and services_ok() and not (cfg.get("Labels") or {}).get("com.docker.compose.project")),   # 7.9.19
         "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels,
         "service": svc[0] if svc else ""}))
 
@@ -1169,6 +1170,76 @@ def cmd_recreate(cid, by, watch_s=0):
     print("RESULT " + json.dumps({"id": new_id}), flush=True)
 
 
+def cmd_make_service(cid, by):
+    """7.9.19: an existing Podman container becomes the service ap-NAME.service, with the same settings (the same checks as
+    Recreate). The old container is set aside first and put back if the service does not start; its volumes are kept."""
+    if not PANEL_USER_RE.fullmatch(by or ""):
+        bad("Missing who asked for it.")
+    known(cid)
+    if not services_ok():
+        bad("This server cannot run containers as services: that needs Podman 4.5 or newer (with Quadlet) and systemd.")
+    if svc_for(cid):
+        bad("It runs as a service already.")
+    c = inspect_one("inspect", cid)
+    lab = (c.get("Config") or {}).get("Labels") or {}
+    if lab.get("com.docker.compose.project"):
+        bad(f"It belongs to the Compose project {cut(lab['com.docker.compose.project'], 80)}, which runs it; it cannot be a service of its own.")
+    img = inspect_one("image", "inspect", str(c.get("Image", "")))
+    spec, labels, probs = spec_from(c, img)
+    if probs:
+        bad("It cannot be made a service from the panel, because it has " + "; ".join(dict.fromkeys(probs)) + ". Nothing was changed.")
+    made_by = lab.get("adminpanel.created-by") or ""
+    spec["by"] = made_by if PANEL_USER_RE.fullmatch(made_by) else by
+    if (spec.get("restart") or "no") == "no":
+        spec["restart"] = "unless-stopped"            # the point of a service: started at boot, restarted when it stops
+        print("Its restart policy was Never; as a service it is started at boot and restarted (you can change that in its Settings).", flush=True)
+    name = spec["name"]
+    unit = svc_unit(name)
+    if os.path.lexists(svc_path(name)):
+        bad(f"There is a service file for {name} already ({svc_path(name)}). Nothing was changed.")
+    text = quadlet_text(spec, labels)                # the same checks as a new container
+    make_missing()
+    image = qualified(spec["image"])
+    now_id = docker("image", "inspect", "--format", "{{.Id}}", image, timeout=30).stdout.strip()
+    if now_id and now_id != str(c.get("Image", "")):
+        print(f"Note: {image} now names a newer image than the one it runs; the service uses the newer one.", flush=True)
+    running = (c.get("State") or {}).get("Running") is True
+    old_name = f"{name}-old-{int(time.time())}"[:63]
+    print("Stopping the container..." if running else "Setting the container aside...", flush=True)
+    if running and docker("stop", cid, timeout=120).returncode != 0:
+        die("Could not stop the container. Nothing was changed.", 1)
+    if docker("rename", cid, old_name, timeout=30).returncode != 0:
+        if running:
+            docker("start", cid, timeout=60)
+        die("Could not rename the container. It was started again; nothing else was changed.", 1)
+
+    def put_back(why):
+        svc_drop(unit, name)
+        docker("rm", "-f", name, timeout=60)        # the service's container, if it made one (by name: never the old one)
+        docker("rename", cid, name, timeout=30)
+        if running:
+            docker("start", cid, timeout=60)
+        die(why + " The container is back as it was.", 1)
+
+    svc_write(name, text)
+    systemctl("daemon-reload", timeout=60)
+    new_id = ""
+    if running:
+        print(f"Starting the service {unit}...", flush=True)
+        r = systemctl("start", unit, timeout=900)
+        new_id = container_by_name(name) if r.returncode == 0 else ""
+        if not new_id:
+            put_back("The service did not start: " + svc_reason(unit, r) + ".")
+    else:
+        print(f"{unit} is made but not started, as the container was not running. Start it when you want it.", flush=True)
+    if docker("rm", cid, timeout=60).returncode != 0:
+        print(f"The old container is kept as {old_name}; remove it when you no longer need it.", flush=True)
+    else:
+        print("Removed the old container (its volumes are kept).", flush=True)
+    print(f"Done. {unit} runs it" + (", and starts it at boot." if "[Install]" in text else "."), flush=True)
+    print("RESULT " + json.dumps({"id": new_id or pseudo_id(unit)}), flush=True)
+
+
 # ---- 7.9.17: Podman containers as systemd services (Quadlet)
 # A file in QUADLET_DIR is turned into a service by Podman's systemd generator at every daemon-reload. The panel's
 # files are named ap-NAME.container (so ap-NAME.service never clashes with a service of the system), start with
@@ -1582,6 +1653,8 @@ def main():
         return cmd_logs(*a[1:])
     if len(a) == 3 and a[0] == "recreate":
         return cmd_recreate(a[1], a[2])
+    if len(a) == 3 and a[0] == "make-service":         # 7.9.19
+        return cmd_make_service(a[1], a[2])
     if len(a) == 4 and a[0] == "autoupdate":          # 6.88.0
         if not (a[3].isdigit() and 30 <= int(a[3]) <= 600):
             bad("The time to watch is 30 to 600 seconds.")

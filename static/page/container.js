@@ -52,6 +52,7 @@ function drawHead() {
   const a = $("hacts"); a.replaceChildren();
   a.append(run ? button("Stop", (b) => act("stop", b)) : button("Start", (b) => act("start", b)), button("Restart", (b) => act("restart", b)));
   if (isAdmin) a.append(button("Recreate", recreate, "Download the newest version of its image and make the container again with the same settings"));
+  if (isAdmin && c.can_service) a.append(button("Make it a service", makeService, "Let systemd run it: started at boot and restarted, with the same settings (Podman's Quadlet)"));   // 7.9.19
   if (isAdmin && !run) a.append(button("Remove", remove));
   const u = c.update || {};                         // 6.80.0: a newer version of its image
   $("updnote").hidden = !(u.status === "update" || u.status === "downloaded");
@@ -83,11 +84,20 @@ async function recreate(b) {
   if (!confirm(`Recreate "${c.name}"?\n\nThe newest version of ${c.image} is downloaded. If there is one, the container is stopped and made again ` +
                "from it with the same name, ports, folders, volumes, variables and limits, then the old one is removed (its volumes stay). " +
                "If anything goes wrong, the old container is put back.\n\nIts own files outside volumes and folders are lost, as with any new container.")) return;
+  return job(b, "/api/containers/recreate", "Recreate " + c.name);
+}
+async function makeService(b) {                     // 7.9.19
+  if (!confirm(`Make "${c.name}" a system service?\n\nsystemd then runs it as ap-${c.name}.service: it starts it at boot and restarts it. ` +
+               "The container is stopped and made again with the same name, ports, folders, volumes, variables, limits and health check; " +
+               "if the service does not start, the container is put back as it was.\n\nIts own files outside volumes and folders are lost, as with Recreate.")) return;
+  return job(b, "/api/containers/make-service", "Make " + c.name + " a service");
+}
+async function job(b, url, title) {
   b.disabled = true; $("err").textContent = "";
-  const r = await post("/api/containers/recreate", { id: c.id });
+  const r = await post(url, { id: c.id });
   if (!r.ok) { b.disabled = false; $("err").textContent = await errText(r); return; }
   const jid = (await r.json()).job;
-  $("jobsec").hidden = false; $("jobtitle").textContent = "Recreate " + c.name; $("jobbox").textContent = "Starting…";
+  $("jobsec").hidden = false; $("jobtitle").textContent = title; $("jobbox").textContent = "Starting…";
   for (;;) {
     const x = await api("/api/containers/jobs/" + jid);
     if (!x.ok) { $("jobbox").textContent = await errText(x); return; }
@@ -98,7 +108,7 @@ async function recreate(b) {
     if (j.status !== "running") {
       b.disabled = false;
       if (j.status === "failed" && j.error && !j.lines.includes(j.error)) $("jobbox").textContent += "\n\n" + j.error;
-      $("jobtitle").textContent = "Recreate " + c.name + (j.status === "done" ? ": done" : ": failed");
+      $("jobtitle").textContent = title + (j.status === "done" ? ": done" : ": failed");
       if (j.status === "done" && j.result && j.result.id && j.result.id !== c.id) { history.replaceState(null, "", "?id=" + j.result.id + location.hash); location.reload(); }
       return;
     }
