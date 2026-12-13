@@ -82,6 +82,13 @@ async function remove(b) {
 /* ---- recreate: a job, like a download */
 function dur(s) { return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s"; }
 async function recreate(b) {
+  if (c.schedule) {                                  // 7.9.26: a container on a schedule
+    if (c.schedule.running) { alert(`"${c.name}" is doing its scheduled run now. Recreate it once the run has ended.`); return; }
+    if (!confirm(`Recreate "${c.name}"?\n\nThe newest version of ${c.image} is downloaded. If there is one, the container is made again ` +
+                 "from it with the same settings, without starting it: its schedule stays, and its next run uses the new image. " +
+                 "If anything goes wrong, the old container is put back.")) return;
+    return job(b, "/api/containers/recreate", "Recreate " + c.name);
+  }
   if (!confirm(`Recreate "${c.name}"?\n\nThe newest version of ${c.image} is downloaded. If there is one, the container is stopped and made again ` +
                "from it with the same name, ports, folders, volumes, variables and limits, then the old one is removed (its volumes stay). " +
                "If anything goes wrong, the old container is put back.\n\nIts own files outside volumes and folders are lost, as with any new container.")) return;

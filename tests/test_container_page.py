@@ -84,7 +84,7 @@ def fake(*a, timeout=30):
         return ok(json.dumps([IMG]))
     if a[:2] == ("network", "ls"):
         return ok("media\nbridge\n")
-    if a[0] == "run":
+    if a[0] in ("run", "create"):                  # 7.9.26: a stopped one is made again with create
         return types.SimpleNamespace(returncode=1, stdout="", stderr="Error: port is already allocated\n") if STATE.get("runfail") else ok(NID + "\n")
     return ok()
 H["docker"] = fake
@@ -114,8 +114,8 @@ check("port is already allocated" in out and "back as it was" in out and seq[-3:
       and ("rm", CID) not in calls, f"a failed start puts the old container back: {seq} {out}")
 STATE.update(runfail=False, c=dict(copy.deepcopy(BASE), State={"Running": False}))
 out = recreate()
-seq = [x[0] for x in calls if x[0] in ("stop", "rename", "run", "rm")]
-check(seq == ["rename", "run", "stop", "rm"], f"a stopped container stays stopped: {seq}")
+seq = [x[0] for x in calls if x[0] in ("stop", "rename", "run", "create", "start", "rm")]
+check(seq == ["rename", "create", "rm"], f"a stopped container stays stopped: made with create, never started (7.9.26): {seq}")
 STATE.update(c=dict(copy.deepcopy(BASE), HostConfig=dict(BASE["HostConfig"], Privileged=True)))
 out = recreate()
 check("cannot be recreated" in out and "privileged" in out and "Nothing was changed" in out and not [x for x in calls if x[0] in ("pull", "stop", "run")], f"refused before anything: {out}")

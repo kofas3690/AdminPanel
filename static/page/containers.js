@@ -805,7 +805,9 @@ async function drawAutoForm() {
   $("auon").checked = s.enabled; $("autime").value = s.time; $("auwait").value = s.wait; $("auerr").textContent = "";
   const cs = $("aucs"); cs.replaceChildren();
   const own = ((data && data.containers) || []).filter((c) => !c.project).map((c) => c.name);
-  for (const n of [...new Set([...own, ...s.containers])].sort()) tick(cs, n, s.containers.includes(n), own.includes(n) ? "" : "(gone)");
+  const sched = new Set(((data && data.containers) || []).filter((c) => c.schedule).map((c) => c.name));   // 7.9.26
+  for (const n of [...new Set([...own, ...s.containers])].sort())
+    tick(cs, n, s.containers.includes(n), !own.includes(n) ? "(gone)" : sched.has(n) ? "(on a schedule: updated between its runs)" : "");
   if (!cs.children.length) cs.append(el("p", "No containers outside stacks.", "muted"));
   const st = $("austs"); st.replaceChildren();
   let names = [];

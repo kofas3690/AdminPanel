@@ -36,7 +36,11 @@ that time, it is removed and the old container is put back and started, as it wa
 7.9.17: with Podman 4.5 or newer, a container can run as a systemd service (Quadlet): `run` with "service": true writes
 /etc/containers/systemd/ap-NAME.container, and systemd makes ap-NAME.service from it. The service starts it at boot and
 restarts it, and its start and stop go through systemd. Podman removes such a container when it stops, so a stopped
-service is listed with an id of its own (the sha256 of its unit's name), which every command here accepts."""
+service is listed with an id of its own (the sha256 of its unit's name), which every command here accepts.
+
+7.9.26: recreate and autoupdate know containers on a schedule (7.9.24). One doing its scheduled run is left alone; one
+waiting is made again without being started (any stopped container is: "create", not "run" then "stop"), and its
+schedule stays. A Podman service on a schedule is never restarted: the image is downloaded for its next run."""
 import hashlib, json, os, re, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
@@ -1141,6 +1145,10 @@ def cmd_recreate(cid, by, watch_s=0):
     args = build_run(spec, labels)                  # the same checks as a new container (folders, names...)
     make_missing()
     name, image = spec["name"], qualified(spec["image"])
+    running = (c.get("State") or {}).get("Running") is True
+    sched = ours(timer_path(name))                    # 7.9.26: a container on a schedule
+    if sched and running:
+        bad(f"{name} is doing its scheduled run now. Recreate it once the run has ended. Nothing was changed.")
     print(f"Looking for a newer version of {image}...", flush=True)
     if stream_pull(image) != 0:
         die(f"Could not download {image}. Nothing was changed.", 1)
@@ -1149,7 +1157,6 @@ def cmd_recreate(cid, by, watch_s=0):
         print(f"{image} has no newer version. Nothing was changed.", flush=True)
         print("RESULT " + json.dumps({"id": cid, "unchanged": True}), flush=True)
         return
-    running = (c.get("State") or {}).get("Running") is True
     old_name = f"{name}-old-{int(time.time())}"[:63]
     print("Stopping the old container..." if running else "Setting the old container aside...", flush=True)
     if running and docker("stop", cid, timeout=120).returncode != 0:
@@ -1166,14 +1173,17 @@ def cmd_recreate(cid, by, watch_s=0):
             docker("start", cid, timeout=60)
         die(why + " The old container is back as it was.", code)
 
-    print("Starting the new container...", flush=True)
-    r = docker(*args, timeout=300)
+    # 7.9.26: a stopped container is made again without being started ("run -d" becomes "create"), so a container on a
+    # schedule does no run outside its schedule, and one that was stopped does not run its command for a moment
+    print("Starting the new container..." if running else "Making the new container (not started, as the old one was not running)...", flush=True)
+    r = docker(*(args if running else ["create", *args[2:]]), timeout=300)
     new_id = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
     if not ID_RE.fullmatch(new_id):
-        put_back("The new container did not start: " + docker_error((r.stderr or "") + "\n" + (r.stdout or ""), "docker run failed") + ".")
-    if not running:
-        docker("stop", new_id, timeout=120)
-    if watch_s:                                     # 6.88.0: an automatic update keeps the new one only if it stays up
+        put_back(("The new container did not start: " if running else "The new container could not be made: ") +
+                 docker_error((r.stderr or "") + "\n" + (r.stdout or ""), "docker run failed" if running else "docker create failed") + ".")
+    if watch_s and not running:
+        print("It was not running, so there is nothing to watch" + (": its schedule starts the new one." if sched else "."), flush=True)
+    elif watch_s:                                   # 6.88.0: an automatic update keeps the new one only if it stays up
         print(f"Watching the new container for {watch_s} seconds...", flush=True)
         why = watch(new_id, watch_s)
         if why:
@@ -1184,6 +1194,8 @@ def cmd_recreate(cid, by, watch_s=0):
         print(f"The old container is kept as {old_name}; remove it when you no longer need it.", flush=True)
     else:
         print("Removed the old container (its volumes are kept).", flush=True)
+    if sched:
+        print("Its schedule stays as it was; the next run uses the new image.", flush=True)
     print("Done. The old image is still here; remove it on the Images page if nothing else needs it.", flush=True)
     print("RESULT " + json.dumps({"id": new_id}), flush=True)
 
@@ -1403,15 +1415,22 @@ def sched_run(spec, expr):
     print("RESULT " + json.dumps({"id": cid if ID_RE.fullmatch(cid) else pseudo_id(svc_unit(name))}), flush=True)
 
 
-def cmd_schedule(cid, expr):
-    """Change a scheduled container's times, or end its schedule ("off": the container stays)."""
-    known(cid)
+def sched_name(cid):
+    """7.9.26: the name of a container (or service) that has a schedule of the panel's, else ''."""
     svc = svc_for(cid)
     name = svc[1] if svc else ""
     if not name:
         r = docker("inspect", "--format", "{{.Name}}", cid, timeout=20)
         name = r.stdout.strip().lstrip("/")
-    if not NAME_RE.fullmatch(name or "") or not ours(timer_path(name)):
+    return name if NAME_RE.fullmatch(name or "") and ours(timer_path(name)) else ""
+
+
+def cmd_schedule(cid, expr):
+    """Change a scheduled container's times, or end its schedule ("off": the container stays)."""
+    known(cid)
+    svc = svc_for(cid)
+    name = sched_name(cid)
+    if not name:
         bad("This container has no schedule. A schedule is chosen when a container is made, in the Run form.")
     if expr == "off":
         sched_drop(name)
@@ -1721,6 +1740,9 @@ def svc_logs(unit, tail, since):
 def svc_recreate(cid, svc, watch_s):
     """A newer image for a service: downloaded, then the service restarted, so it makes the container from it."""
     unit, name, d, is_ctr = svc
+    sched = ours(timer_path(name))                    # 7.9.26: a service on a schedule is never restarted for an update
+    if sched and is_ctr and docker("inspect", "--format", "{{.State.Running}}", cid, timeout=30).stdout.strip() == "true":
+        bad(f"{name} is doing its scheduled run now. Update it once the run has ended. Nothing was changed.")
     image = qualified(str(d["spec"].get("image", "")))
     old_image = docker("image", "inspect", "--format", "{{.Id}}", image, timeout=30).stdout.strip()
     print(f"Looking for a newer version of {image}...", flush=True)
@@ -1733,7 +1755,7 @@ def svc_recreate(cid, svc, watch_s):
         return
     running = is_ctr and docker("inspect", "--format", "{{.State.Running}}", cid, timeout=30).stdout.strip() == "true"
     if not running:
-        print(f"Downloaded. {unit} uses it when it starts next.", flush=True)
+        print("Downloaded. Its next scheduled run uses it." if sched else f"Downloaded. {unit} uses it when it starts next.", flush=True)
         print("RESULT " + json.dumps({"id": cid}), flush=True)
         return
     print(f"Restarting {unit} with the new image...", flush=True)
@@ -1845,8 +1867,8 @@ def main():
             bad("The time to watch is 30 to 600 seconds.")
         known(a[1])
         st = docker("inspect", "--format", "{{.State.Running}}", a[1], timeout=30).stdout.strip()
-        if st != "true":
-            bad("Only a running container is updated automatically.")
+        if st != "true" and not sched_name(a[1]):     # 7.9.26: or one on a schedule, between its runs
+            bad("Only a running container, or one on a schedule, is updated automatically.")
         return cmd_recreate(a[1], a[2], int(a[3]))
     if len(a) == 5 and a[0] == "limits":              # 6.96.0
         return cmd_limits(*a[1:])

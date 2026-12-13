@@ -7,7 +7,9 @@ and when (once a day, at a time of this server's clock). At that time the panel 
     new container is watched; if it stops, restarts or turns unhealthy, the old container is put back as it was;
   * a stack: the stacks helper's `autoupdate NAME SECONDS`: pull and up -d, then its containers are watched; if one
     breaks, the previous images come back.
-Only running containers and stacks are updated. An update that was rolled back is "held": it is not tried again until
+Only running containers and stacks are updated, and (7.9.26) containers on a schedule while they wait for their next
+run: they are made again without being started (a Podman one only gets the new image), and are not watched, as there
+is nothing running to watch; one in the middle of its run is skipped that day. An update that was rolled back is "held": it is not tried again until
 the registry has yet another version (or an administrator presses Try again), and it is an alert (Alerts page, email
 or chat, the phone: container_update_rolled_back) while it is held. An update that worked is a phone event
 (container_auto_updated). Every run is in the audit log, and the last 50 results are kept for the page."""
@@ -85,8 +87,10 @@ def plan(cfg, results, listing, st):
             skipped.append((n, "it is gone"))
         elif c.get("project"):
             skipped.append((n, "it belongs to a Compose project; choose its stack instead"))
-        elif c.get("state") != "running":
-            skipped.append((n, "it is not running"))
+        elif (c.get("schedule") or {}).get("running") or (c.get("schedule") and c.get("state") == "running"):
+            skipped.append((n, "it was doing its scheduled run; it is updated after the run"))       # 7.9.26
+        elif c.get("state") != "running" and not c.get("schedule"):
+            skipped.append((n, "it is not running"))      # 7.9.26: one on a schedule waits for its timer, and is updated
         elif r.get("status") not in ("update", "downloaded"):
             continue
         elif st["held"].get("c:" + n, {}).get("remote") == [r.get("remote", "")]:
