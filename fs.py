@@ -1,4 +1,4 @@
-import asyncio, base64, errno, grp, posixpath, pwd, re, secrets, shlex, socket, stat, threading, time
+import asyncio, base64, errno, grp, logging, posixpath, pwd, re, secrets, shlex, socket, stat, threading, time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -13,6 +13,8 @@ from auth import current_user, sessions
 import loginlock
 from loginlock import ACCOUNT_MAX_FAILS, MAX_FAILS
 from sshkeys import load_pkey
+
+log = logging.getLogger("adminpanel.fs")
 
 router = APIRouter(prefix="/api/fs")
 
@@ -73,6 +75,39 @@ OPEN_TIMEOUT = 15              # 7.9.16: seconds to open a session on the connec
 SFTPClient = paramiko.SFTPClient
 
 
+def iter_dir(s, path):
+    """7.9.20: a folder's entries, one READDIR request at a time (as paramiko's listdir_attr asks, but as a generator).
+    paramiko's listdir_iter sends 50 requests at once and, at the end of the folder, leaves the other answers unread on
+    the session; with OpenSSH 10's sftp-server (Kali) it then waited forever, and the next request on that session read
+    a stale answer ("The operation failed")."""
+    if not hasattr(s, "_request"):                  # a stand-in in the tests
+        yield from s.listdir_iter(path)
+        return
+    from paramiko.sftp import CMD_OPENDIR, CMD_READDIR, CMD_CLOSE, CMD_HANDLE, CMD_NAME, SFTPError
+    t, msg = s._request(CMD_OPENDIR, path)
+    if t != CMD_HANDLE:
+        raise SFTPError("Expected handle")
+    handle = msg.get_binary()
+    try:
+        while True:
+            try:
+                t, msg = s._request(CMD_READDIR, handle)
+            except EOFError:                        # the end of the folder
+                return
+            if t != CMD_NAME:
+                raise SFTPError("Expected name response")
+            for _ in range(msg.get_int()):
+                filename, longname = msg.get_text(), msg.get_text()
+                attr = paramiko.SFTPAttributes._from_msg(msg, filename, longname)
+                if filename not in (".", ".."):
+                    yield attr
+    finally:
+        try:
+            s._request(CMD_CLOSE, handle)
+        except Exception:
+            pass
+
+
 def open_channel(c):
     """A new session channel on the connection, given up on after OPEN_TIMEOUT."""
     t = c.client.get_transport()
@@ -128,7 +163,12 @@ def fail(e):
     if isinstance(e, OSError):
         if e.errno == errno.ENOSPC:
             raise HTTPException(507, "No space left on device")
-        raise HTTPException(400, "The operation failed (it may already exist, or a folder may not be empty)")
+        # 7.9.20: the SFTP server's own words, and the error in the panel's log (no paths or names: just its kind)
+        said = str(e.args[0] if e.args and isinstance(e.args[0], str) else e.strerror or "")[:120]
+        log.warning("File manager: %s %s", type(e).__name__, said)
+        raise HTTPException(400, "The operation failed (it may already exist, or a folder may not be empty)" +
+                            (f". The SSH server said: {said}" if said and said.lower() not in ("failure", "") else ""))
+    log.warning("File manager: unexpected %s", type(e).__name__)
     raise HTTPException(500, "Unexpected error")
 
 
@@ -414,7 +454,7 @@ def list_dir(path: str = "/", dirs_only: bool = False,
     try:
         with sftp_for(c) as s:
             scanned = 0
-            for a in s.listdir_iter(p):          # a generator: a folder with millions of files is not loaded whole
+            for a in iter_dir(s, p):             # a generator: a folder with millions of files is not loaded whole
                 scanned += 1
                 if scanned > MAX_SCAN:
                     truncated = True

@@ -1,0 +1,437 @@
+#!/usr/bin/python3 -I
+"""Root helper (7.9.20): SELinux, for the SELinux page (Fedora, RHEL, AlmaLinux, Rocky Linux).
+
+  status                  the mode, what the panel needs from SELinux, the folders containers use and their labels,
+                          and the denials of the last day or two, in plain words, each with its fix where one is known
+  fix ITEM                one of the panel's needs: httpd (the web server reaches the panel), proxyd (the VPN ports'
+                          forwarder may use their ports), webport (the panel's port is a web port), wg (the VPN keys'
+                          folder may be read by systemd-networkd)
+  switch NAME on|off      an SELinux switch (boolean), kept after a reboot (setsebool -P)
+  relabel PATH            a folder a container uses gets the container label, kept (semanage fcontext, restorecon)
+  mode enforcing|permissive   until the next reboot (setenforce); the mode at boot is in /etc/selinux/config
+  check                   the helper answers
+
+It never turns SELinux off, changes the mode at boot, loads policy modules or relabels a system folder."""
+import json, os, re, subprocess, sys, time
+
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+SELINUX_FS = "/sys/fs/selinux"
+CONFIG = "/etc/selinux/config"
+NGINX_SITE = "/etc/nginx/conf.d/adminpanel.conf"
+WG_DIR = "/var/lib/adminpanel/wg"
+VPNPORT_GLOB_DIR, VPNPORT_PREFIX = "/etc/systemd/system", "adminpanel-vpnport-"
+CONTAINER_TYPES = ("container_file_t", "container_ro_file_t", "svirt_sandbox_file_t")
+SYSTEM_DIRS = ("/etc", "/root", "/boot", "/proc", "/sys", "/dev", "/run", "/var/run", "/usr", "/bin", "/sbin", "/lib",
+               "/lib32", "/lib64", "/var/lib/docker", "/var/lib/containerd", "/opt/adminpanel", "/var/lib/adminpanel",
+               "/var/lib/containers", "/home/adminpanel", "/var/log", "/var/spool", "/var/lib/rpm", "/var/lib/selinux")
+NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,79}")
+CAP_DENIALS = 40
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def run(*a, timeout=60, stdin=None):
+    try:
+        return subprocess.run(list(a), capture_output=True, text=True, errors="replace", env=ENV, timeout=timeout,
+                              input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(a, 127, "", str(e))
+
+
+def have(prog):
+    return any(os.access(os.path.join(d, prog), os.X_OK) for d in ENV["PATH"].split(":"))
+
+
+def cut(s, n):
+    s = str(s or "")
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+# ---- the mode
+def mode_now():
+    if not os.path.isdir(SELINUX_FS) or not os.path.exists(os.path.join(SELINUX_FS, "enforce")):
+        return "disabled"
+    try:
+        with open(os.path.join(SELINUX_FS, "enforce")) as f:
+            return "enforcing" if f.read().strip() == "1" else "permissive"
+    except OSError:
+        return "disabled"
+
+
+def config():
+    out = {"boot_mode": "", "policy": ""}
+    try:
+        with open(CONFIG) as f:
+            for line in f:
+                m = re.match(r"\s*SELINUX(TYPE)?\s*=\s*([A-Za-z0-9_-]+)", line)
+                if m:
+                    out["policy" if m.group(1) else "boot_mode"] = m.group(2).lower()
+    except OSError:
+        pass
+    return out
+
+
+def switch_on(name):
+    r = run("getsebool", name, timeout=15)
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip().endswith(" on")
+
+
+def label_type(path):
+    try:
+        v = os.getxattr(path, "security.selinux").decode(errors="replace").rstrip("\x00")
+    except OSError:
+        return ""
+    parts = v.split(":")
+    return parts[2] if len(parts) >= 3 else ""
+
+
+# ---- what the panel itself needs
+def panel_port():
+    try:
+        with open(NGINX_SITE) as f:
+            m = re.search(r"(?:^|[;{])\s*listen\s+(?:\[::\]:|0\.0\.0\.0:)?(\d{1,5})\s+ssl", f.read(), re.M)
+            return int(m.group(1)) if m else 0
+    except OSError:
+        return 0
+
+
+def web_ports():
+    r = run("semanage", "port", "-l", timeout=60)
+    ports = set()
+    for line in (r.stdout or "").splitlines():
+        f = line.split(None, 2)
+        if len(f) == 3 and f[0] == "http_port_t" and f[1] == "tcp":
+            for p in f[2].replace(",", " ").split():
+                if "-" in p:
+                    a, b = p.split("-", 1)
+                    if a.isdigit() and b.isdigit():
+                        ports.update(range(int(a), int(b) + 1))
+                elif p.isdigit():
+                    ports.add(int(p))
+    return ports if r.returncode == 0 else None
+
+
+def vpn_ports_exist():
+    try:
+        return any(f.startswith(VPNPORT_PREFIX) and f.endswith(".socket") for f in os.listdir(VPNPORT_GLOB_DIR))
+    except OSError:
+        return False
+
+
+def needs():
+    out = []
+    on = switch_on("httpd_can_network_connect")
+    out.append({"id": "httpd", "title": "The web server may pass requests to the panel", "ok": on,
+                "about": "nginx hands every request on to the panel at 127.0.0.1:8000; SELinux allows that only with the switch "
+                         "httpd_can_network_connect on. Without it the panel answers 502.",
+                "fix": None if on is not False else "Turn on httpd_can_network_connect"})
+    b, c = switch_on("systemd_socket_proxyd_bind_any"), switch_on("systemd_socket_proxyd_connect_any")
+    ok = None if b is None or c is None else (b and c)
+    out.append({"id": "proxyd", "title": "Container ports on the Quick VPN may be forwarded", "ok": ok, "needed": vpn_ports_exist(),
+                "about": "A container's port on the Quick VPN is forwarded by systemd-socket-proxyd, which SELinux keeps to a few "
+                         "ports unless systemd_socket_proxyd_bind_any and systemd_socket_proxyd_connect_any are on.",
+                "fix": None if ok is not False else "Turn both on"})
+    port = panel_port()
+    if port:
+        wp = web_ports()
+        ok = None if wp is None else port in wp
+        out.append({"id": "webport", "title": f"The panel's port {port} is a web port", "ok": ok,
+                    "about": f"nginx may listen only on ports SELinux knows as web ports (http_port_t). Without it nginx does not "
+                             f"start on {port}." + (" (semanage is missing: install policycoreutils-python-utils to check.)" if wp is None else ""),
+                    "fix": None if ok is not False else f"Make {port} a web port"})
+    if os.path.isdir(WG_DIR):
+        t = label_type(WG_DIR)
+        ok = t == "etc_t" if t else None
+        out.append({"id": "wg", "title": "The VPN's keys may be read by systemd-networkd", "ok": ok,
+                    "about": f"{WG_DIR} holds the Quick VPN's keys. systemd-networkd may read them only if they are labelled "
+                             f"etc_t; now: {t or 'unknown'}.", "fix": None if ok is not False else "Label it etc_t"})
+    return out
+
+
+# ---- the folders containers use
+def engines():
+    out = []
+    if os.path.exists("/usr/bin/podman"):
+        out.append(["/usr/bin/podman"])
+    d = "/usr/bin/docker"
+    if os.path.exists(d):
+        try:
+            with open(d, "rb") as f:
+                head = f.read(4096)
+        except OSError:
+            head = b""
+        if not (head.startswith(b"#!") and b"podman" in head):
+            out.append([d])
+    return out
+
+
+def system_dir(p):
+    return p in ("/", "/home", "/var", "/srv", "/opt", "/mnt", "/media", "/tmp") or any(p == s or p.startswith(s + "/") for s in SYSTEM_DIRS)
+
+
+def relabel_ok(p):
+    parts = [x for x in p.split("/") if x]
+    return len(parts) >= 2 and not (parts[0] == "home" and len(parts) == 2) and not system_dir(p)
+
+
+def folders():
+    by = {}
+    for eng in engines():
+        ids = run(*eng, "ps", "-aq", "--no-trunc", timeout=30).stdout.split()
+        ids = [i for i in ids if re.fullmatch(r"[0-9a-f]{12,64}", i)][:300]
+        if not ids:
+            continue
+        r = run(*eng, "inspect", *ids, timeout=60)
+        try:
+            items = json.loads(r.stdout or "[]")
+        except ValueError:
+            continue
+        for c in items or []:
+            name = str(c.get("Name") or "").lstrip("/")
+            for m in c.get("Mounts") or []:
+                if m.get("Type") != "bind":
+                    continue
+                src = os.path.normpath(str(m.get("Source") or ""))
+                if not src.startswith("/") or not os.path.isdir(src):
+                    continue
+                by.setdefault(src, set()).add(name)
+    out = []
+    for src in sorted(by):
+        t = label_type(src)
+        ok = t in CONTAINER_TYPES
+        out.append({"path": cut(src, 300), "type": t or "unknown", "ok": ok, "containers": sorted(cut(n, 100) for n in by[src])[:20],
+                    "can_fix": (not ok) and relabel_ok(src),
+                    "why_not": "" if ok or relabel_ok(src) else
+                    ("a home folder itself (its .ssh must stay readable for SSH)" if src.startswith("/home/") else "a system folder")})
+    return out[:200]
+
+
+# ---- the denials
+AVC_RE = re.compile(r"avc:\s+denied\s+\{\s*([^}]*)\}\s+for\s+(.*)")
+TYPE_OF = lambda ctx: (ctx.split(":") + ["", "", ""])[2]
+
+
+def kv(s):
+    d = {}
+    for m in re.finditer(r'(\w+)=("([^"]*)"|\S+)', s):
+        d[m.group(1)] = m.group(3) if m.group(3) is not None else m.group(2)
+    return d
+
+
+def raw_denials():
+    """(source, [event text]) of the last day or two: the audit log, or the kernel log when auditd is not running."""
+    if have("ausearch"):
+        r = run("ausearch", "-m", "AVC,USER_AVC,SELINUX_ERR", "-ts", "yesterday", "--format", "raw", timeout=60)
+        if r.returncode == 0 or "<no matches>" in (r.stderr or ""):
+            events, cur = [], []
+            for line in (r.stdout or "").splitlines():
+                if line.startswith("----"):
+                    if cur:
+                        events.append("\n".join(cur))
+                    cur = []
+                elif line.strip():
+                    cur.append(line)
+            if cur:
+                events.append("\n".join(cur))
+            if not events and r.stdout.strip():
+                events = r.stdout.strip().splitlines()
+            return "the audit log", events[-2000:]
+    r = run("journalctl", "-k", "--since", "-36h", "-g", "avc:  denied", "--no-pager", "-o", "cat", timeout=60)
+    if r.returncode == 0:
+        return "the kernel log", (r.stdout or "").splitlines()[-2000:]
+    return "", []
+
+
+def explain(d):
+    dom, t, perm, cls, name, comm = d["domain"], d["ttype"], d["perm"], d["tclass"], d["name"], d["comm"]
+    what = f"'{name}'" if name else (f"port {d['dest']}" if d["dest"] else f"a {cls}")
+    if dom in ("container_t", "spc_t", "container_init_t") and t not in CONTAINER_TYPES and cls in ("dir", "file", "lnk_file", "sock_file", "fifo_file"):
+        return (f"A container ({comm or 'a program in it'}) was refused {perm} on {what}, which is labelled {t}. A folder a container uses needs the "
+                "container label: see Folders containers use below."), {"kind": "folders"}
+    if dom == "systemd_socket_proxyd_t" and cls in ("tcp_socket",):
+        return (f"The forwarder of a container's port on the Quick VPN was refused {perm} on {what}. Its two switches allow it: "
+                "see What the panel needs."), {"kind": "need", "id": "proxyd"}
+    if dom == "init_t" and comm.startswith("systemd-socket"):
+        return ("The forwarder of a container's port on the Quick VPN runs as init_t, not in its own SELinux domain, so it may not "
+                "connect to the container. The panel's update to 7.9.16 or later rewrites its unit; if it was made by hand, remove the port and add it again."), None
+    if dom == "httpd_t" and perm.startswith("name_connect"):
+        return (f"The web server (nginx) was refused a connection to {what}. If it should pass requests there, turn on httpd_can_network_connect."), \
+               {"kind": "switch", "names": ["httpd_can_network_connect"]}
+    if dom == "httpd_t" and perm.startswith("name_bind"):
+        return (f"The web server (nginx) was refused listening on {what}, which is not a web port."), None
+    who = {"httpd_t": "The web server (nginx)", "init_t": "systemd", "unconfined_service_t": "A service", "sshd_t": "SSH",
+           "systemd_networkd_t": "systemd-networkd (the network)"}.get(dom, f"{comm or 'A program'} ({dom})")
+    return f"{who} was refused {perm} on {what} ({cls}, labelled {t}).", "ask"
+
+
+def denials():
+    src, events = raw_denials()
+    groups = {}
+    for ev in events:
+        m = AVC_RE.search(ev)
+        if not m:
+            continue
+        perm = " ".join(m.group(1).split())
+        f = kv(m.group(2))
+        sc, tc = f.get("scontext", ""), f.get("tcontext", "")
+        ts = re.search(r"audit\((\d+)\.\d+:\d+\)", ev)
+        path = ""
+        for pm in re.finditer(r"type=PATH .*?\bname=(\"[^\"]*\"|\S+)", ev):
+            v = pm.group(1).strip('"')
+            if v.startswith("/"):
+                path = v
+        d = {"domain": TYPE_OF(sc), "ttype": TYPE_OF(tc), "perm": perm, "tclass": f.get("tclass", ""), "comm": f.get("comm", ""),
+             "name": f.get("name", "") or f.get("path", ""), "dest": f.get("dest", "") or f.get("src", ""),
+             "permissive": f.get("permissive") == "1"}
+        key = "|".join((d["domain"], d["ttype"], d["perm"], d["tclass"], d["comm"], d["name"], d["dest"]))
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = dict(d, count=0, first=0, last=0, path=path, raw=m.group(0)[:600])
+        g["count"] += 1
+        t = int(ts.group(1)) if ts else 0
+        g["last"] = max(g["last"], t)
+        g["first"] = min(g["first"] or t, t)
+        if path:
+            g["path"] = path
+    out = sorted(groups.values(), key=lambda g: -g["last"])[:CAP_DENIALS]
+    why = have("audit2why")
+    for g in out:
+        words, fix = explain(g)
+        ask, fix = fix == "ask", (None if fix == "ask" else fix)
+        if ask and why and g["raw"].startswith("avc:"):           # only where the panel has no words of its own
+            r = run("audit2why", stdin=f"type=AVC msg=audit({g['last'] or int(time.time())}.000:1): {g['raw']}\n", timeout=30)
+            names = [n for n in re.findall(r"setsebool -P (\w+) 1", r.stdout or "") if NAME_RE.fullmatch(n)]
+            if names:
+                fix = {"kind": "switch", "names": sorted(set(names))[:4]}
+                words += " SELinux's own advice: turn on " + " or ".join(fix["names"]) + "."
+            elif "Missing type enforcement" in (r.stdout or ""):
+                words += " SELinux has no switch for this: it is not allowed by its rules at all."
+        g["words"], g["fix"] = cut(words, 600), fix
+        for k in ("name", "path", "comm", "dest", "raw"):
+            g[k] = cut(g[k], 300)
+    return src, out
+
+
+def cmd_status():
+    m = mode_now()
+    present = m != "disabled" or os.path.exists(CONFIG)
+    out = {"present": present, "mode": m, **config(),
+           "tools": {"semanage": have("semanage"), "audit2why": have("audit2why"), "ausearch": have("ausearch"), "setsebool": have("setsebool")}}
+    if m == "disabled":
+        out.update(needs=[], folders=[], denials=[], source="")
+    else:
+        out["needs"] = needs()
+        out["folders"] = folders()
+        out["source"], out["denials"] = denials()
+    print(json.dumps(out))
+
+
+# ---- changes
+def setbool(*names):
+    r = run("setsebool", "-P", *[f"{n}=1" for n in names], timeout=300)
+    if r.returncode != 0:
+        die("setsebool: " + cut((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "failed", 300), 1)
+
+
+def fcontext(typ, spec):
+    r = run("semanage", "fcontext", "-a", "-t", typ, spec, timeout=300)
+    if r.returncode != 0:
+        r = run("semanage", "fcontext", "-m", "-t", typ, spec, timeout=300)
+    if r.returncode != 0:
+        die("semanage: " + cut((r.stderr or "failed").strip().splitlines()[-1], 300), 1)
+
+
+def cmd_fix(item):
+    if not have("setsebool") and item in ("httpd", "proxyd"):
+        die("setsebool is missing (sudo dnf install policycoreutils).", 1)
+    if item == "httpd":
+        setbool("httpd_can_network_connect")
+    elif item == "proxyd":
+        setbool("systemd_socket_proxyd_bind_any", "systemd_socket_proxyd_connect_any")
+    elif item == "webport":
+        port = panel_port()
+        if not port:
+            die("The panel's port is not in its nginx site.", 1)
+        if not have("semanage"):
+            die("semanage is missing (sudo dnf install policycoreutils-python-utils).", 1)
+        r = run("semanage", "port", "-a", "-t", "http_port_t", "-p", "tcp", str(port), timeout=300)
+        if r.returncode != 0:
+            r = run("semanage", "port", "-m", "-t", "http_port_t", "-p", "tcp", str(port), timeout=300)
+        if r.returncode != 0:
+            die("semanage: " + cut((r.stderr or "failed").strip().splitlines()[-1], 300), 1)
+    elif item == "wg":
+        if not os.path.isdir(WG_DIR):
+            die("There is no Quick VPN folder.", 1)
+        if not have("semanage"):
+            die("semanage is missing (sudo dnf install policycoreutils-python-utils).", 1)
+        fcontext("etc_t", WG_DIR + "(/.*)?")
+        run("restorecon", "-R", WG_DIR, timeout=120)
+    else:
+        die("unknown item", 3)
+    print("ok")
+
+
+def cmd_switch(name, value):
+    if not NAME_RE.fullmatch(name or "") or value not in ("on", "off"):
+        die("usage: switch NAME on|off", 3)
+    if switch_on(name) is None:
+        die(f"There is no SELinux switch called {name}.", 3)
+    r = run("setsebool", "-P", f"{name}={1 if value == 'on' else 0}", timeout=300)
+    if r.returncode != 0:
+        die("setsebool: " + cut((r.stderr or "failed").strip().splitlines()[-1], 300), 1)
+    print("ok")
+
+
+def cmd_relabel(path):
+    p = os.path.normpath(path or "")
+    if not p.startswith("/") or p != path.rstrip("/") or "\n" in p:
+        die("A full path is needed.", 3)
+    if not relabel_ok(p):
+        die("That is a system folder or a home folder itself; the panel does not relabel it.", 3)
+    if not any(f["path"] == p for f in folders()):
+        die("Only a folder that a container uses can be relabelled here.", 3)
+    if os.path.islink(p):
+        die("That is a link; relabel the folder it points to.", 3)
+    if not have("semanage"):
+        die("semanage is missing (sudo dnf install policycoreutils-python-utils).", 1)
+    fcontext("container_file_t", re.escape(p) + "(/.*)?")
+    r = run("restorecon", "-R", p, timeout=1800)
+    if r.returncode != 0:
+        die("restorecon: " + cut((r.stderr or "failed").strip().splitlines()[-1], 300), 1)
+    print("ok")
+
+
+def cmd_mode(m):
+    if m not in ("enforcing", "permissive"):
+        die("usage: mode enforcing|permissive", 3)
+    if mode_now() == "disabled":
+        die("SELinux is disabled; it can be turned on only in /etc/selinux/config and with a reboot.", 3)
+    r = run("setenforce", "1" if m == "enforcing" else "0", timeout=30)
+    if r.returncode != 0:
+        die("setenforce: " + cut((r.stderr or "failed").strip(), 300), 1)
+    print("ok")
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["status"]:
+        return cmd_status()
+    if a == ["check"]:
+        return print(json.dumps({"ok": True, "mode": mode_now()}))
+    if len(a) == 2 and a[0] == "fix":
+        return cmd_fix(a[1])
+    if len(a) == 3 and a[0] == "switch":
+        return cmd_switch(a[1], a[2])
+    if len(a) == 2 and a[0] == "relabel":
+        return cmd_relabel(a[1])
+    if len(a) == 2 and a[0] == "mode":
+        return cmd_mode(a[1])
+    die("usage: status | fix ITEM | switch NAME on|off | relabel PATH | mode enforcing|permissive | check", 3)
+
+
+main()

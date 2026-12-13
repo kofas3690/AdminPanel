@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SELinux</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .ok { color: var(--ok); } .warn { color: var(--warn, #c98a00); }
+  code { overflow-wrap: anywhere; font-size: 12.5px; }
+  td.words { min-width: 320px; }
+  details.raw summary { cursor: pointer; color: var(--muted, #888); font-size: 12.5px; }
+  details.raw pre { white-space: pre-wrap; font-size: 12px; margin: 4px 0 0; }
+  .modebox { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+</style>
+<p class="subtabs"><a href="/firewall.html">Firewall</a><a href="/blocked.html">Blocked addresses</a><a href="/listening.html">Listening ports</a><a href="/selinux.html" class="on" data-selinux>SELinux</a></p>
+<h1>SELinux</h1>
+<p class="muted">SELinux decides what each program may touch, beyond file permissions: a web server may not read your home folder, a container
+may not write a folder that is not labelled for containers. When it refuses something, the program usually just reports "permission denied".
+This page shows what it refused lately, in plain words, and fixes what the panel itself needs. It never turns SELinux off.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+<div id="none" hidden><p>This server has no SELinux (Debian and Ubuntu use AppArmor instead). Nothing to do here.</p></div>
+<div id="body" hidden>
+  <h2>Mode</h2>
+  <div class="modebox"><span id="mode"></span><span id="modebtn"></span></div>
+  <p class="muted" id="modehelp"></p>
+  <h2>What the panel needs</h2>
+  <div class="tbl-wrap"><table><thead><tr><th></th><th>What</th><th>Why</th><th></th></tr></thead><tbody id="needs"></tbody></table></div>
+  <h2>Folders containers use</h2>
+  <p class="muted">A container may use a folder of this server only if the folder is labelled for containers (container_file_t).
+  The panel labels folders when you start a container from its Run form (since 7.9.16); folders of containers made elsewhere may need it here.
+  <b>Label for containers</b> keeps the label, also after a full relabel of the system.</p>
+  <div class="tbl-wrap"><table><thead><tr><th></th><th>Folder</th><th>Label</th><th>Used by</th><th></th></tr></thead><tbody id="folders"></tbody></table></div>
+  <h2>Refused lately</h2>
+  <p class="muted" id="densrc"></p>
+  <div class="tbl-wrap"><table><thead><tr><th>Last</th><th>Times</th><th>What happened</th><th></th></tr></thead><tbody id="denials"></tbody></table></div>
+</div>
+<script src="/page/selinux.js"></script>

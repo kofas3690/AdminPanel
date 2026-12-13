@@ -237,3 +237,9 @@ window.apInstall = function () {
       document.body.appendChild(button("float"));
   });
 })();
+
+/* 7.9.20: the SELinux page belongs to Fedora and the RHEL family; elsewhere its tab is hidden */
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.AP_PKG && AP_PKG.family === "fedora") return;
+  for (const a of document.querySelectorAll("a[data-selinux]")) a.hidden = true;
+});

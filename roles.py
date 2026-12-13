@@ -26,7 +26,7 @@ ADMIN_ONLY = ("/api/terminal", "/api/fs", "/api/auditlog", "/api/ipallow", "/api
 # Administrators only may change these; operators and viewers can still look.
 ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
                "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",
-               "/api/fleet", "/api/remote", "/api/hosts", "/api/freespace", "/api/selfupdate",
+               "/api/fleet", "/api/remote", "/api/hosts", "/api/freespace", "/api/selfupdate", "/api/selinux",
                "/api/containers/pull", "/api/containers/run", "/api/containers/remove", "/api/containers/recreate", "/api/containers/make-service",
                "/api/images/prune-unused", "/api/containers/logos", "/api/containers/updates/settings",
                "/api/containers/vpnports", "/api/containers/health/settings",

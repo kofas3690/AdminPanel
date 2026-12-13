@@ -44,7 +44,7 @@ if out=$(runuser -u adminpanel -- /bin/sh -c "cd $APP && timeout 60 $PY -c 'impo
 else bad "the application does not load: $(printf '%s' "$out" | tail -n 1)"; fi
 
 # ---- sudo rules and root helpers ----
-for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-vpnports adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace adminpanel-dockerclean adminpanel-offsite; do
+for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-vpnports adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace adminpanel-dockerclean adminpanel-offsite adminpanel-selinux; do
     [ -f "/etc/sudoers.d/$n" ] || bad "missing sudo rule /etc/sudoers.d/$n"
 done
 if visudo -c >/dev/null 2>&1; then ok "the sudo configuration is valid"; else bad "the sudo configuration is invalid"; fi
@@ -52,7 +52,7 @@ if visudo -c >/dev/null 2>&1; then ok "the sudo configuration is valid"; else ba
 if sudo -u adminpanel sudo -n /usr/bin/id >/dev/null 2>&1; then bad "the panel account can run arbitrary commands as root!"
 else ok "the panel account cannot run arbitrary commands as root"; fi
 
-for h in apt ufw users net disk userunits units backup proc smart cron time certs du share docker f2b ports autoupd swap audit sshkeys logclean nginx certbot weblogs hosts compose databases images volumes dnetworks stacks vpnports schedule aging sysctl sshd presets freespace; do
+for h in apt ufw users net disk userunits units backup proc smart cron time certs du share docker f2b ports autoupd swap audit sshkeys logclean nginx certbot weblogs hosts compose databases images volumes dnetworks stacks vpnports schedule aging sysctl sshd presets freespace selinux; do
     p="/usr/local/sbin/adminpanel-$h"
     if [ -x "$p" ] && [ "$(stat -c '%U:%a' "$p")" = "root:755" ]; then :; else bad "$p is missing or has wrong ownership or permissions"; fi
 done
@@ -102,6 +102,7 @@ smoke "VPN ports helper" /usr/local/sbin/adminpanel-vpnports check
 smoke "scheduled reboot helper" /usr/local/sbin/adminpanel-schedule check
 smoke "password aging helper" /usr/local/sbin/adminpanel-aging check
 smoke "kernel settings helper" /usr/local/sbin/adminpanel-sysctl check
+smoke "SELinux helper" /usr/local/sbin/adminpanel-selinux check
 smoke "SSH server settings helper" /usr/local/sbin/adminpanel-sshd check
 if [ -x /usr/bin/systemd-run ]; then ok "systemd-run is available (software updates survive a panel restart)"
 else bad "systemd-run is missing: software updates cannot run safely"; fi
@@ -180,6 +181,10 @@ if [ "$FAMILY" = fedora ]; then
                 bad "SELinux keeps the VPN ports' forwarder from its ports. Run: sudo setsebool -P systemd_socket_proxyd_bind_any=1 systemd_socket_proxyd_connect_any=1"
             fi
         fi
+        # 7.9.20: the SELinux page reads denials with ausearch (audit) and explains them with audit2why and semanage
+        if command -v ausearch >/dev/null 2>&1 && command -v audit2why >/dev/null 2>&1 && command -v semanage >/dev/null 2>&1; then
+            ok "the SELinux page can read and explain denials (audit, policycoreutils-python-utils)"
+        else note "the SELinux page explains less without audit and policycoreutils-python-utils. Run: sudo dnf install audit policycoreutils-python-utils"; fi
     fi
     if [ -n "$port" ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
         if firewall-cmd --query-port="$port/tcp" >/dev/null 2>&1 || { [ "$port" = 443 ] && firewall-cmd --list-services 2>/dev/null | grep -qw https; }; then ok "the firewall (firewalld) lets other machines reach port $port"
