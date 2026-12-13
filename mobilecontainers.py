@@ -9,8 +9,13 @@ no values of environment variables (names only), since a value can be a password
 7.9.27: a container's resource history (the web's History tab, 7.9.23) at GET /containers/{id}/history?rng=1h|6h|24h|7d,
 and its schedule (7.9.24): `schedule` in the list and the details (when it runs, next, last, how the last run ended), and
 POST /containers/{id}/schedule to change or end it (capability `container_schedule`: administrators on a full phone, as
-on the web; with an Idempotency-Key, in the audit log with the phone)."""
-import json
+on the web; with an Idempotency-Key, in the audit log with the phone).
+
+7.9.28: Recreate on the phone (capability `container_recreate`: administrators on a full phone, as on the web). POST
+/containers/{id}/recreate downloads the newest version of its image and makes the container again with the same settings,
+as the web's Recreate (6.77.0): a job the phone follows at /containers/jobs/{job}, whose result is the new container's id.
+A container of a Compose project is refused (its stack's Update does that), as the helper would."""
+import json, threading
 from typing import Literal
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -283,3 +288,37 @@ def set_schedule(cid: str, body: ScheduleBody, request: Request, user: str = Dep
         now = next((c for c in containers.listing(user).get("containers", []) if c["id"] == cid), None)
         return 200, {"schedule": _sched((now or {}).get("schedule")), "container": _row(now, None) if now else None}
     return idempotent(request, user, "container_schedule:" + cid, body.model_dump(), make)
+
+
+@router.post("/containers/{cid}/recreate")
+def recreate(cid: str, request: Request, user: str = Depends(current_user)):
+    """7.9.28: the web's Recreate, as a job: 202 {job}. If its image has no newer version, nothing changes (result.unchanged)."""
+    require(request, user, "container_recreate")
+    _valid(cid)
+    ph = getattr(request.state, "phone", None) or {}
+    row = next((c for c in containers.listing(user).get("containers", []) if c["id"] == cid), None)
+    if not row:
+        raise HTTPException(404, "Docker has no such container")
+    if row.get("project"):
+        raise HTTPException(409, f"{row['name']} belongs to the stack {row['project']}: update the stack instead (Stacks, Update).")
+
+    def make():
+        j = containers._new_job("recreate", "Recreate " + row["name"], user)
+        threading.Thread(target=containers._recreate_worker, args=(j, cid, row["name"], request.client.host), daemon=True).start()
+        audit(user, request.client.host, "phone_container_recreate", target=row["name"][:100], ok=True, phone=ph.get("id", ""))
+        return 202, {"job": j["id"]}
+    return idempotent(request, user, "container_recreate:" + cid, {"id": cid}, make)
+
+
+@router.get("/containers/jobs/{jid}")
+def recreate_job(jid: str, request: Request, user: str = Depends(current_user)):
+    """7.9.28: a Recreate: status running, done or failed, the last 40 lines, and when done {id: the new container's id,
+    unchanged: true when there was no newer image}."""
+    require(request, user, "container_recreate")
+    j = containers.JOBS.get(jid) if len(jid) <= 32 else None
+    if not j or j.get("kind") != "recreate":
+        raise HTTPException(404, "No such job (the panel may have restarted)")
+    res = j.get("result") if isinstance(j.get("result"), dict) else None
+    return reply(request, {"id": j["id"], "title": j["title"], "status": j["status"], "lines": list(j["lines"])[-40:], "error": j["error"],
+                           "started": j["started"], "ended": j["ended"],
+                           "result": {"id": str(res.get("id", "")), "unchanged": res.get("unchanged") is True} if res else None})
