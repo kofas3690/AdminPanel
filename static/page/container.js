@@ -52,6 +52,7 @@ function drawHead() {
   const a = $("hacts"); a.replaceChildren();
   a.append(run ? button("Stop", (b) => act("stop", b)) : button("Start", (b) => act("start", b)), button("Restart", (b) => act("restart", b)));
   if (isAdmin) a.append(button("Recreate", recreate, "Download the newest version of its image and make the container again with the same settings"));
+  if (isAdmin && c.schedule) a.append(button("Change schedule", changeSchedule, "Change when it runs, or end the schedule"));   // 7.9.24
   if (isAdmin && c.can_service) a.append(button("Make it a service", makeService, "Let systemd run it: started at boot and restarted, with the same settings (Podman's Quadlet)"));   // 7.9.19
   if (isAdmin && !run) a.append(button("Remove", remove));
   const u = c.update || {};                         // 6.80.0: a newer version of its image
@@ -220,7 +221,9 @@ function drawOverview() {
     ["Health check", c.healthcheck ? code(c.healthcheck.test) : ""],
     ["Checked", c.healthcheck ? `every ${c.healthcheck.interval} s; unhealthy after ${c.healthcheck.retries} failures in a row` : ""],
     ["Health", s.health ? s.health + (s.failing_streak ? `, ${s.failing_streak} checks failed in a row` : "") : ""],
-    ["Service", c.service ? c.service + " (systemd starts it at boot and restarts it; Podman removes the container when it stops)" : ""],
+    ["Schedule", c.schedule ? "runs " + c.schedule.calendar + (c.schedule.next && c.schedule.next !== "n/a" ? "; next " + c.schedule.next : "") +
+      (c.schedule.last && c.schedule.last !== "n/a" ? "; last " + c.schedule.last + (c.schedule.last_ok === false ? " (failed)" : c.schedule.last_ok ? " (ok)" : "") : "") : ""],
+    ["Service", c.service && !c.schedule ? c.service + " (systemd starts it at boot and restarts it; Podman removes the container when it stops)" : ""],
     ["Compose project", c.compose_project], ["Command", c.command && c.command.length ? code(c.command.join(" ")) : ""],
     ["Runs as", c.user || "root (the image's default)"], ["Folder", c.workdir], ["Host name", c.hostname], ["Network mode", c.network_mode],
     ["Ports", c.ports.filter((p) => p.host_port).map((p) => (p.host_ip && p.host_ip !== "0.0.0.0" && p.host_ip !== "::" ? p.host_ip + ":" : "") + p.host_port + " → " + p.container).filter((v, i, a) => a.indexOf(v) === i).join(", ") || "none published"],
@@ -508,4 +511,15 @@ function startHistory() {
           "The history follows the name, so it goes on after Recreate.";
     },
   });
+}
+
+/* ---- 7.9.24: a scheduled container's times */
+async function changeSchedule(b) {
+  const v = prompt(`When should "${c.name}" run? A systemd calendar time, such as:\n  daily\n  hourly\n  *-*-* 03:30:00   (every day at 03:30)\n  Mon..Fri *-*-* 18:00:00\n  Sun *-*-* 04:00:00\n\nType off to end the schedule (the container stays, and Start still runs it).`, c.schedule.calendar);
+  if (v === null || !v.trim() || v.trim() === c.schedule.calendar) return;
+  b.disabled = true; $("err").textContent = "";
+  const r = await post("/api/containers/schedule", { id: c.id, schedule: v.trim() });
+  b.disabled = false;
+  if (!r.ok) { $("err").textContent = await errText(r); return; }
+  load();
 }

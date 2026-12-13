@@ -161,7 +161,7 @@ function containerCard(c) {
   const ic = DK.logoBox(c.icon, "box");
   const mid = el("div"), nm = el("div", undefined, "cname");
   const nb = el("button", c.name, "namebtn"); nb.type = "button"; nb.title = "Details, log, live use and console"; nb.onclick = () => openDetail(c.id);
-  nm.append(nb, stateTag(c));
+  nm.append(nb, c.schedule && c.state !== "running" ? el("span", "Waiting", "state grey") : stateTag(c));   // 7.9.24: a job between runs
   if (hasUpdate(c)) {                                 // 6.80.0
     const u = el("span", c.update === "downloaded" ? "Newer image here" : "Update available", "state amber");
     u.title = c.update === "downloaded" ? "A newer version of its image is downloaded already: open it and use Recreate" : "Its registry has a newer version of its image: open it and use Recreate";
@@ -176,7 +176,13 @@ function containerCard(c) {
   if (c.project) { const p = el("span"); p.append(document.createTextNode("Compose: "), el("b", c.project)); m2.append(p); }
   if (c.networks) m2.append(el("span", "Network: " + c.networks));
   if (c.by) m2.append(el("span", "Made in the panel by " + c.by));
-  if (c.service) { const sv = el("span", "Service", "state grey"); sv.title = c.service + ": systemd starts and restarts it"; nm.append(sv); }    // 7.9.17
+  if (c.service && !c.schedule) { const sv = el("span", "Service", "state grey"); sv.title = c.service + ": systemd starts and restarts it"; nm.append(sv); }    // 7.9.17
+  if (c.schedule) {                                                                 // 7.9.24
+    const s = c.schedule, sv = el("span", s.running || c.state === "running" ? "Running its job" : "Scheduled", s.last_ok === false ? "state amber" : "state grey");
+    sv.title = "Runs " + s.calendar; nm.append(sv);
+    m2.append(el("span", (s.next && s.next !== "n/a" ? "Next run " + s.next : "No next run") +
+      (s.last && s.last !== "n/a" ? " · last " + s.last + (s.last_ok === false ? " (failed" + (s.exit_code != null ? ", code " + s.exit_code : "") + ")" : s.last_ok ? " (ok)" : "") : "")));
+  }
   mid.append(nm, m1); if (m2.childNodes.length) mid.append(m2);
   const s = stats[c.id], run = c.state === "running";
   const ports = c.ports ? new Set((c.ports.match(/\d+(?=->)/g) || [])).size : 0;
@@ -323,6 +329,20 @@ async function fillChoices() {
     for (const n of (await rn.json()).networks || []) if (!["none", "bridge"].includes(n.name)) s.append(new Option(n.name + (n.project ? " (" + n.project + ")" : ""), n.name));
   }
 }
+/* 7.9.24: when it runs: now and all the time, or on a schedule (a systemd calendar time) */
+function schedValue() {
+  const k = $("nsched").value, t = $("nschedtime").value || "03:00";
+  return k === "hourly" ? "hourly" : k === "daily" ? `*-*-* ${t}:00` : k === "weekly" ? `${$("nschedday").value} *-*-* ${t}:00` : k === "custom" ? $("nschedcal").value.trim() : "";
+}
+function schedRows() {
+  const k = $("nsched").value;
+  $("nschedmore").hidden = !(k === "daily" || k === "weekly" || k === "custom");
+  $("nschedday").hidden = k !== "weekly"; $("nschedtime").hidden = !(k === "daily" || k === "weekly"); $("nschedcal").hidden = k !== "custom";
+  $("nschedhelp").hidden = !k;
+  if (k) $("nrestart").value = "no";                 // a job runs until it finishes
+  $("nrestart").disabled = !!k;
+}
+$("nsched").onchange = schedRows;
 /* 7.9.18: the health check's ready-made commands (they run in the container's sh) */
 function healthHttp(p) { return `curl -fsS -o /dev/null http://localhost:${p}/ || wget -q -O /dev/null http://localhost:${p}/ || exit 1`; }
 function healthTcp(p) { return `nc -z 127.0.0.1 ${p} 2>/dev/null || bash -c 'echo > /dev/tcp/127.0.0.1/${p}' 2>/dev/null || exit 1`; }
@@ -404,13 +424,18 @@ async function startNew() {
     if (!cmd) { $("nerr").textContent = "Type the health check's command."; return; }
     spec.health = { cmd, interval: Math.round(+$("nhint").value || 30), retries: Math.round(+$("nhret").value || 3), start: Math.round(+$("nhstart").value || 0) };
   }
-  if (!$("nsvcrow").hidden && $("nsvc").checked) spec.service = true;                // 7.9.17
+  const sched = schedValue();                                                       // 7.9.24
+  if ($("nsched").value && !sched) { $("nerr").textContent = "Type the schedule, for example Mon..Fri *-*-* 02:30:00."; return; }
+  if (sched) { spec.schedule = sched; spec.restart = "no"; }
+  if (sched && !spec.name) { $("nerr").textContent = "A container that runs on a schedule needs a name."; return; }
+  if (!sched && !$("nsvcrow").hidden && $("nsvc").checked) spec.service = true;      // 7.9.17
   if (spec.service && !spec.name) { $("nerr").textContent = "A container that runs as a service needs a name."; return; }
   if (!spec.image) { $("nerr").textContent = "Choose an image."; return; }
   for (const p of spec.ports) if (!(p.host >= 1 && p.host <= 65535 && p.container >= 1 && p.container <= 65535)) { $("nerr").textContent = "Each port needs both numbers, from 1 to 65535."; return; }
   for (const v of spec.volumes) if (!v.source || !v.target.startsWith("/")) { $("nerr").textContent = "Each volume needs a name or folder, and a place in the container starting with /."; return; }
   const lines = [`Start a container from ${spec.image}` + (spec.name ? ` called ${spec.name}` : "") + "?"];
   if (spec.health) lines.push(`  health check every ${spec.health.interval} s: ${spec.health.cmd}`);
+  if (spec.schedule) lines.push(`  not started now: it runs on the schedule ${spec.schedule}`);
   if (spec.service) lines.push(`  as the service ap-${spec.name}.service` + (spec.restart === "no" ? "" : ", started at boot"));
   for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip === "vpn" ? "the VPN only (" + vpnInfo.address + ")" : p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
   for (const v of spec.volumes) lines.push(`  ${v.source} → ${v.target}${v.read_only ? " (read only)" : ""}`);
@@ -691,6 +716,7 @@ function useTemplate(t) {
   $("nimage").value = t.image; $("nname").value = name; $("nrestart").value = "unless-stopped"; $("nnet").value = "";
   for (const k of ["nmem", "ncpus", "nuser", "ncmd"]) $(k).value = "";
   $("nhkind").value = ""; $("nhport").value = ""; $("nhcmd").value = ""; healthRows();               // 7.9.18
+  $("nsched").value = ""; schedRows();                                                              // 7.9.24
   $("nshm").value = t.shm_mb || "";
   for (const p of t.ports) addPort(p);
   for (const v of t.volumes) { const row = addVol({ ...v, source: v.source.replaceAll("{name}", name) }); row.tpl = v.source; row.last = row.src.value; }

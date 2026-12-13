@@ -220,6 +220,8 @@ def cmd_list():
         svc_rows(out)                                # 7.9.17: services, and the stopped ones
     for c in out:
         c.pop("_unit", None)
+        if NAME_RE.fullmatch(c.get("name") or "") and ours(timer_path(c["name"])):
+            c["schedule"] = sched_info(c["name"])     # 7.9.24
     print(json.dumps({"installed": True, "running": True, "version": cut(v.stdout.strip(), 40), "engine": ENGINE,
                       "services": services_ok(), "containers": out}))
 
@@ -325,7 +327,9 @@ def cmd_inspect(cid):
         "size_root": c.get("SizeRootFs") if isinstance(c.get("SizeRootFs"), int) else None,
         "compose_project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100),
         "healthcheck": health_view(cfg.get("Healthcheck")),
-        "can_service": bool(not svc and services_ok() and not (cfg.get("Labels") or {}).get("com.docker.compose.project")),   # 7.9.19
+        "can_service": bool(not svc and services_ok() and not (cfg.get("Labels") or {}).get("com.docker.compose.project")
+                            and not ours(timer_path(str(c.get("Name") or "").lstrip("/")))),   # 7.9.19
+        "schedule": sched_info(str(c.get("Name") or "").lstrip("/")) if NAME_RE.fullmatch(str(c.get("Name") or "").lstrip("/")) else None,   # 7.9.24
         "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels,
         "service": svc[0] if svc else ""}))
 
@@ -694,6 +698,12 @@ def cmd_run():
         spec = json.loads(raw)
     except ValueError:
         bad("The description is not JSON.")
+    if isinstance(spec, dict) and spec.get("schedule"):  # 7.9.24: made now, started by a timer
+        expr = spec.pop("schedule")
+        spec.pop("service", None)
+        return sched_run(spec, expr)
+    if isinstance(spec, dict):
+        spec.pop("schedule", None)
     if isinstance(spec, dict) and "service" in spec:  # 7.9.17
         service = spec.pop("service")
         if not isinstance(service, bool):
@@ -725,22 +735,30 @@ def cmd_run():
     print("RESULT " + json.dumps({"id": cid if ID_RE.fullmatch(cid) else ""}), flush=True)
 
 
+docker_name_cache = {}
+
+
 def cmd_remove(cid):
     known(cid)
     svc = svc_for(cid)
     if svc:                                          # 7.9.17: the service goes with it (its volumes and folders stay)
         if svc[3] and docker("inspect", "--format", "{{.State.Running}}", cid, timeout=20).stdout.strip() != "false":
             bad("Stop the container first; only a container that is not running can be removed.")
+        sched_drop(svc[1]) if ours(timer_path(svc[1])) else None      # 7.9.24: and its schedule
         svc_drop(svc[0], svc[1])
         if svc[3]:
             docker("rm", "-f", cid, timeout=60)
         return print("ok")
-    r = docker("inspect", "--format", "{{.State.Running}}", cid, timeout=20)
-    if r.stdout.strip() != "false":
+    r = docker("inspect", "--format", "{{.State.Running}} {{.Name}}", cid, timeout=20)
+    if not r.stdout.strip().startswith("false"):
         bad("Stop the container first; only a container that is not running can be removed.")
+    docker_name_cache[cid] = r.stdout.strip().split(" ", 1)[-1].lstrip("/")
     r = docker("rm", cid, timeout=60)
     if r.returncode != 0:
         die(docker_error((r.stderr or "") + "\n" + (r.stdout or "")), 1)
+    name = docker_name_cache.get(cid, "")
+    if name and ours(timer_path(name)):              # 7.9.24: its schedule goes with it
+        sched_drop(name)
     print("ok")
 
 
@@ -1240,6 +1258,171 @@ def cmd_make_service(cid, by):
     print("RESULT " + json.dumps({"id": new_id or pseudo_id(unit)}), flush=True)
 
 
+# ---- 7.9.24: containers that run on a schedule (a systemd timer)
+# The timer is /etc/systemd/system/ap-NAME.timer. It starts ap-NAME.service at the times of its OnCalendar=, and the
+# container runs until it finishes. With Podman that service is the Quadlet one (7.9.17), with Restart=no and not started
+# at boot; with Docker it is a small unit of the panel's own that runs "docker start -a NAME" on a container made with
+# "docker create". Persistent=true: a run missed while the server was off happens when it is back.
+TIMER_DIR = "/etc/systemd/system"
+TIMER_HEAD = "# Made by AdminPanel"
+CAL_RE = re.compile(r"[A-Za-z0-9*:,./~ -]{1,100}")
+
+
+def have_systemd():
+    return os.path.isdir("/run/systemd/system")
+
+
+def timer_path(name):
+    return f"{TIMER_DIR}/{SVC_PREFIX}{name}.timer"
+
+
+def docker_unit_path(name):
+    return f"{TIMER_DIR}/{SVC_PREFIX}{name}.service"
+
+
+def calendar(expr):
+    """systemd's own reading of a schedule: (normalized form, next run in words), or refused."""
+    if not isinstance(expr, str) or not CAL_RE.fullmatch(expr.strip()):
+        bad("A schedule is a systemd calendar time such as daily, hourly, Mon 03:00 or *-*-* 03:30:00.")
+    r = subprocess.run(["systemd-analyze", "calendar", "--iterations=1", expr.strip()], capture_output=True, text=True,
+                       errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=20)
+    norm = re.search(r"Normalized form:\s*(.+)", r.stdout or "")
+    nxt = re.search(r"Next elapse:\s*(.+)", r.stdout or "")
+    if r.returncode != 0 or not norm:
+        bad(f"systemd does not understand the schedule \"{cut(expr, 60)}\". Examples: daily, hourly, Mon 03:00, *-*-* 03:30:00.")
+    return norm.group(1).strip(), (nxt.group(1).strip() if nxt else "never")
+
+
+def timer_text(name, norm):
+    return (f"{TIMER_HEAD} (7.9.24): the schedule of the container {name}.\n[Unit]\nDescription=AdminPanel schedule of the container {name}\n\n"
+            f"[Timer]\nOnCalendar={norm}\nPersistent=true\nUnit={svc_unit(name)}\n\n[Install]\nWantedBy=timers.target\n")
+
+
+def docker_unit_text(name):
+    return (f"{TIMER_HEAD} (7.9.24): a scheduled run of the container {name}.\n[Unit]\nDescription=AdminPanel scheduled run of the container {name}\n"
+            f"Requires=docker.service\nAfter=docker.service\n\n[Service]\nType=oneshot\nExecStart={DOCKER} start -a {name}\nTimeoutStartSec=12h\n")
+
+
+def ours(path):
+    try:
+        with open(path) as f:
+            return f.read(200).startswith(TIMER_HEAD)
+    except OSError:
+        return False
+
+
+def timer_set(name, norm):
+    with open(timer_path(name) + ".new", "w") as f:
+        f.write(timer_text(name, norm))
+    os.chmod(timer_path(name) + ".new", 0o644)
+    os.replace(timer_path(name) + ".new", timer_path(name))
+    systemctl("daemon-reload", timeout=60)
+    r = systemctl("enable", "--now", f"{SVC_PREFIX}{name}.timer", timeout=60)
+    if r.returncode != 0:
+        die("The schedule could not be switched on: " + svc_reason(f"{SVC_PREFIX}{name}.timer", r), 1)
+
+
+def sched_drop(name):
+    """The schedule of a container, gone (the container itself stays)."""
+    t = f"{SVC_PREFIX}{name}.timer"
+    if ours(timer_path(name)):
+        systemctl("disable", "--now", t, timeout=60)
+        os.unlink(timer_path(name))
+    if ENGINE != "podman" and ours(docker_unit_path(name)):
+        systemctl("stop", svc_unit(name), timeout=120)
+        os.unlink(docker_unit_path(name))
+    systemctl("daemon-reload", timeout=60)
+    systemctl("reset-failed", t, svc_unit(name), timeout=30)
+
+
+def sched_info(name):
+    """For the list: the schedule, when it runs next and how the last run ended; None without one."""
+    if not ours(timer_path(name)):
+        return None
+    try:
+        with open(timer_path(name)) as f:
+            m = re.search(r"^OnCalendar=(.*)$", f.read(), re.M)
+    except OSError:
+        m = None
+    kv = dict(x.split("=", 1) for x in systemctl("show", "-p", "NextElapseUSecRealtime", "-p", "LastTriggerUSec",
+                                                 "-p", "ActiveState", f"{SVC_PREFIX}{name}.timer", timeout=20).stdout.splitlines() if "=" in x)
+    sv = dict(x.split("=", 1) for x in systemctl("show", "-p", "Result", "-p", "ExecMainStatus", "-p", "ActiveState",
+                                                 svc_unit(name), timeout=20).stdout.splitlines() if "=" in x)
+    return {"calendar": cut(m.group(1) if m else "", 100), "next": cut(kv.get("NextElapseUSecRealtime", ""), 60),
+            "last": cut(kv.get("LastTriggerUSec", ""), 60), "on": kv.get("ActiveState") == "active",
+            "running": sv.get("ActiveState") in ("activating", "active"),
+            "last_ok": None if not kv.get("LastTriggerUSec") or kv.get("LastTriggerUSec") in ("n/a", "0") else sv.get("Result") == "success",
+            "exit_code": int(sv["ExecMainStatus"]) if sv.get("ExecMainStatus", "").isdigit() else None}
+
+
+def sched_run(spec, expr):
+    """A new container that runs on a schedule: made, not started; the timer starts it."""
+    name = spec.get("name") or ""
+    if not name:
+        bad("A container that runs on a schedule needs a name.")
+    norm, nxt = calendar(expr)
+    if (spec.get("restart") or "no") != "no":
+        bad("A container that runs on a schedule runs until it finishes: its restart policy must be Never.")
+    if os.path.lexists(timer_path(name)) or os.path.lexists(svc_path(name)) or container_by_name(name):
+        bad(f"There is a container, service or schedule called {name} already. Choose another name.")
+    if ENGINE == "podman":
+        if not services_ok():
+            bad("With Podman, a schedule needs Podman 4.5 or newer (with Quadlet) and systemd.")
+        text = quadlet_text(dict(spec, restart="no"))
+    else:
+        if not have_systemd():
+            bad("A schedule needs systemd.")
+        args = build_run(spec)
+    image = qualified(spec["image"]) if ENGINE == "podman" else args[-1 - len(spec.get("command") or [])]
+    if docker("image", "inspect", image, timeout=30).returncode != 0:
+        print(f"{image} is not here yet; downloading it first.", flush=True)
+        if stream_pull(image) != 0:
+            die(f"Could not download {image}.", 1)
+    make_missing()
+    if ENGINE == "podman":
+        svc_write(name, text)
+        cid = ""
+    else:
+        r = docker("create", *args[2:], timeout=300)          # "run -d" becomes "create": made, not started
+        if r.returncode != 0:
+            die(docker_error((r.stderr or "") + "\n" + (r.stdout or ""), "docker create failed"), 1)
+        cid = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+        with open(docker_unit_path(name), "w") as f:
+            f.write(docker_unit_text(name))
+        os.chmod(docker_unit_path(name), 0o644)
+    try:
+        timer_set(name, norm)
+    except SystemExit:
+        sched_drop(name)
+        if ENGINE == "podman":
+            svc_drop(svc_unit(name), name)
+        elif cid:
+            docker("rm", cid, timeout=60)
+        raise
+    print(f"Made, not started: it runs {norm}, next on {nxt}. Start runs it once now.", flush=True)
+    print("RESULT " + json.dumps({"id": cid if ID_RE.fullmatch(cid) else pseudo_id(svc_unit(name))}), flush=True)
+
+
+def cmd_schedule(cid, expr):
+    """Change a scheduled container's times, or end its schedule ("off": the container stays)."""
+    known(cid)
+    svc = svc_for(cid)
+    name = svc[1] if svc else ""
+    if not name:
+        r = docker("inspect", "--format", "{{.Name}}", cid, timeout=20)
+        name = r.stdout.strip().lstrip("/")
+    if not NAME_RE.fullmatch(name or "") or not ours(timer_path(name)):
+        bad("This container has no schedule. A schedule is chosen when a container is made, in the Run form.")
+    if expr == "off":
+        sched_drop(name)
+        if ENGINE == "podman" and svc:
+            pass                                     # the Quadlet service stays: Start runs it
+        return print("ok")
+    norm, nxt = calendar(expr)
+    timer_set(name, norm)
+    print(json.dumps({"calendar": norm, "next": nxt}))
+
+
 # ---- 7.9.17: Podman containers as systemd services (Quadlet)
 # A file in QUADLET_DIR is turned into a service by Podman's systemd generator at every daemon-reload. The panel's
 # files are named ap-NAME.container (so ap-NAME.service never clashes with a service of the system), start with
@@ -1521,7 +1704,7 @@ def svc_inspect(unit, name, d):
         "ports": [{"container": f"{p.get('container')}/{p.get('proto') or 'tcp'}", "host_ip": cut(p.get("ip") or "", 60), "host_port": str(p.get("host"))}
                   for p in sp.get("ports") or []],
         "networks": [], "mounts": mounts, "labels": sorted([[cut(k, 200), cut(v, 300)] for k, v in d.get("labels") or []])[:100],
-        "service": unit}))
+        "service": unit, "schedule": sched_info(name)}))
 
 
 def svc_logs(unit, tail, since):
@@ -1653,6 +1836,8 @@ def main():
         return cmd_logs(*a[1:])
     if len(a) == 3 and a[0] == "recreate":
         return cmd_recreate(a[1], a[2])
+    if len(a) == 3 and a[0] == "schedule":             # 7.9.24
+        return cmd_schedule(a[1], a[2])
     if len(a) == 3 and a[0] == "make-service":         # 7.9.19
         return cmd_make_service(a[1], a[2])
     if len(a) == 4 and a[0] == "autoupdate":          # 6.88.0

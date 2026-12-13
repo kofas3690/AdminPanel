@@ -124,6 +124,14 @@ Compose projects have their own tab.</p>
   <div class="frow"><label for="nrestart">Restart</label><select id="nrestart">
     <option value="unless-stopped">Unless stopped (also after a reboot)</option><option value="always">Always</option>
     <option value="on-failure">Only when it fails</option><option value="no">Never</option></select></div>
+  <div class="frow"><label for="nsched">When</label><span><select id="nsched">
+      <option value="">Start now, and keep it running</option><option value="hourly">On a schedule: every hour</option>
+      <option value="daily">On a schedule: every day at…</option><option value="weekly">On a schedule: every week on…</option>
+      <option value="custom">On a schedule: a systemd calendar time…</option></select>
+    <span id="nschedmore" hidden>&nbsp;<select id="nschedday" aria-label="Day"><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option><option>Sat</option><option>Sun</option></select>
+      <input id="nschedtime" type="time" value="03:00" aria-label="Time"><input id="nschedcal" placeholder="Mon..Fri *-*-* 02:30:00" style="width:16em" aria-label="Calendar time"></span>
+    <span class="help" style="display:block" id="nschedhelp" hidden>For a job such as a backup or a cleanup: the container is made but not started; a systemd timer
+    starts it at these times and it runs until it finishes. A run missed while the server was off happens when it is back. Start on its card runs it once at once.</span></span></div>
   <div class="frow" id="nsvcrow" hidden><label for="nsvc">Service</label><span><label><input type="checkbox" id="nsvc" checked> Run it as a system service</label>
     <span class="help" style="display:block">systemd starts it at boot (unless Restart is Never), restarts it, and keeps its output in the journal (Podman's Quadlet). It needs a name; the service is called ap-NAME.</span></span></div>
   <h3>Published ports</h3>

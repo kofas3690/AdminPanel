@@ -250,6 +250,7 @@ class RunSpec(BaseModel):
     shm_mb: Optional[int] = Field(None, ge=0, le=65536)              # 6.81.0: shared memory (/dev/shm) in MB
     service: bool = False                                            # 7.9.17: run by systemd (Podman's Quadlet)
     health: Optional[Health] = None
+    schedule: Optional[str] = Field(None, max_length=100, pattern=r"^[A-Za-z0-9*:,./~ -]{1,100}$")   # 7.9.24: a systemd calendar time
 
 
 def _run_worker(j, spec, ip, vpn_ports=()):
@@ -300,6 +301,8 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
         spec.pop("service")
     if not spec["health"]:
         spec.pop("health")
+    if not spec["schedule"]:
+        spec.pop("schedule")
     vpn_ports = [p["host"] for p in spec["ports"] if p["ip"] == "vpn"]
     if vpn_ports:                                    # 6.81.0: checked before anything starts
         if any(p["proto"] != "tcp" for p in spec["ports"] if p["ip"] == "vpn"):
@@ -430,6 +433,30 @@ def limits(body: Limits, request: Request, user: str = Depends(current_user)):
         audit(user, request.client.host, "container_limits", target=name[:100], ok=False, error=str(e.detail)[:200], **what)
         raise
     audit(user, request.client.host, "container_limits", target=name[:100], ok=True, **what)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"ok": True}
+
+
+class Schedule(BaseModel):
+    id: str = Field(pattern=ID)
+    schedule: str = Field(max_length=100, pattern=r"^([A-Za-z0-9*:,./~ -]{1,100}|off)$")   # a systemd calendar time, or off
+
+
+@router.post("/schedule")
+def schedule(body: Schedule, request: Request, user: str = Depends(current_user)):
+    """7.9.24: change when a scheduled container runs, or end its schedule ("off"; the container stays). Administrators
+    only (roles.ADMIN_WRITE). systemd itself checks the time (systemd-analyze calendar)."""
+    name = next((c["name"] for c in listing(user).get("containers", []) if c["id"] == body.id), "")
+    if not name:
+        raise HTTPException(404, "Docker has no such container")
+    try:
+        r = run("schedule", body.id, body.schedule, timeout=90)
+    except HTTPException as e:
+        audit(user, request.client.host, "container_schedule", target=name[:100], ok=False, schedule=body.schedule, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "container_schedule", target=name[:100], ok=True, schedule=body.schedule)
     try:
         return json.loads(r.stdout)
     except ValueError:
