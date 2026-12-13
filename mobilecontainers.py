@@ -43,6 +43,49 @@ def _vpn_of(ports_text, vpn):
     return sorted({vpn[int(m)] for m in re.findall(r"127\.0\.0\.1:(\d+)->", ports_text or "") if int(m) in vpn})
 
 
+_PORT_RE = None
+
+
+def open_links(ports, image="", vpn=None):
+    """7.9.25: what the phone's Open buttons need, as the web panel's (theme.js apOpenLinks): one entry per published
+    TCP port, [{"port", "host", "scheme", "vpn"}]. host "" means the address the phone reaches the panel with (a port
+    published on all addresses); a port on 127.0.0.1 is left out unless Quick VPN passes it on, then host is the VPN
+    address. https for container ports 443, 8443 and 9443 (not code-server's 8443, which is plain http). [ports] is
+    Docker's text ("0.0.0.0:3001->3001/tcp, ...") or the details' list of {container, host_ip, host_port}."""
+    import re
+    global _PORT_RE
+    _PORT_RE = _PORT_RE or re.compile(r"^(?:\[?([0-9a-fA-F:.]*)\]?:)?(\d+)(?:-\d+)?->(\d+)(?:-\d+)?/tcp$")
+    vpn = vpn or {}
+    items = []
+    if isinstance(ports, str):
+        for part in ports.split(","):
+            m = _PORT_RE.match(part.strip())
+            if m:
+                items.append((m.group(1) or "", int(m.group(2)), int(m.group(3))))
+    else:
+        for p in ports or []:
+            m = re.fullmatch(r"(\d+)/tcp", str(p.get("container") or ""))
+            hp = str(p.get("host_port") or "")
+            if m and hp.isdigit():
+                items.append((str(p.get("host_ip") or ""), int(hp), int(m.group(1))))
+    plain8443 = bool(re.search(r"code-server|openvscode", image or "", re.I))
+    out, seen = [], set()
+    for ip, host, inner in items:
+        on_vpn = False
+        if ip.startswith("127.") or ip == "::1":
+            if host not in vpn:
+                continue
+            ip, on_vpn = vpn[host].rsplit(":", 1)[0], True
+        elif ip in ("0.0.0.0", "::"):
+            ip = ""
+        if host in seen or not 0 < host < 65536:
+            continue
+        seen.add(host)
+        https = inner in (443, 8443, 9443) and not (inner == 8443 and plain8443)
+        out.append({"port": host, "host": ip, "scheme": "https" if https else "http", "vpn": on_vpn or ip.startswith(("10.", "100."))})
+    return out[:20]
+
+
 def _row(c, s):
     out = {"id": c["id"], "name": c.get("name", ""), "image": c.get("image", ""), "state": c.get("state", ""), "status": c.get("status", ""),
            "health": c.get("health", ""), "project": c.get("project", ""), "ports": c.get("ports", ""), "icon": c.get("icon"),
@@ -70,6 +113,7 @@ def list_containers(request: Request, user: str = Depends(current_user), stats: 
     vpn = _vpn()
     for r in rows:
         r["vpn"] = _vpn_of(r["ports"], vpn)               # 6.82.0: e.g. ["10.77.0.130:3001"]
+        r["open"] = open_links(r["ports"], r["image"], vpn) if r["state"] == "running" else []   # 7.9.25
     rows.sort(key=lambda x: (x["state"] != "running", x["name"].lower()))
     counts = {"running": sum(1 for x in rows if x["state"] == "running"), "stopped": sum(1 for x in rows if x["state"] != "running"),
               "unhealthy": sum(1 for x in rows if x["health"] == "unhealthy")}
@@ -106,6 +150,7 @@ def one(cid: str, request: Request, user: str = Depends(current_user)):
         except ValueError:
             hp = 0
         p["vpn"] = vpn.get(hp) if p.get("host_ip") == "127.0.0.1" else None
+    out["open"] = open_links(out.get("ports") or [], out.get("image") or "", vpn) if (c.get("state") or {}).get("status") == "running" else []   # 7.9.25
     out["update"] = None
     try:
         import imageupdates                            # 6.82.0: what the daily check found for its image
