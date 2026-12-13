@@ -4,11 +4,16 @@ Anyone who may view sees the containers (with their app logos and, when asked, l
 details and its log. Starting, stopping and restarting (capability `container_actions`: operators and administrators
 on a full phone, the same as the Containers page) need an Idempotency-Key and go in the audit log with the phone.
 Nothing else that Docker can do is offered on the phone: no new containers, no removal, no console, no recreate, and
-no values of environment variables (names only), since a value can be a password whose name does not give it away."""
+no values of environment variables (names only), since a value can be a password whose name does not give it away.
+
+7.9.27: a container's resource history (the web's History tab, 7.9.23) at GET /containers/{id}/history?rng=1h|6h|24h|7d,
+and its schedule (7.9.24): `schedule` in the list and the details (when it runs, next, last, how the last run ended), and
+POST /containers/{id}/schedule to change or end it (capability `container_schedule`: administrators on a full phone, as
+on the web; with an Idempotency-Key, in the audit log with the phone)."""
 import json
 from typing import Literal
 from fastapi import Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from auth import current_user
 from audit import audit
 from mobileapi import router, reply, require, idempotent
@@ -86,10 +91,21 @@ def open_links(ports, image="", vpn=None):
     return out[:20]
 
 
+def _sched(x):
+    """7.9.27: a schedule (7.9.24) as the phone gets it, or None. Times are systemd's own words, e.g. "Mon 2026-12-14 03:00:00 UTC"."""
+    if not isinstance(x, dict) or not x.get("calendar"):
+        return None
+    words = lambda v: "" if str(v or "") in ("", "n/a", "0") else str(v)[:60]
+    return {"calendar": str(x.get("calendar"))[:100], "next": words(x.get("next")), "last": words(x.get("last")),
+            "last_ok": x.get("last_ok") if isinstance(x.get("last_ok"), bool) else None, "running": bool(x.get("running")),
+            "on": bool(x.get("on")), "exit_code": x.get("exit_code") if isinstance(x.get("exit_code"), int) else None}
+
+
 def _row(c, s):
     out = {"id": c["id"], "name": c.get("name", ""), "image": c.get("image", ""), "state": c.get("state", ""), "status": c.get("status", ""),
            "health": c.get("health", ""), "project": c.get("project", ""), "ports": c.get("ports", ""), "icon": c.get("icon"),
            "update": c.get("update", "")}                          # 6.80.0: update, downloaded, current, unknown, pinned, local or empty
+    out["schedule"] = _sched(c.get("schedule"))          # 7.9.27
     if s is not None:
         st = s.get(c["id"]) or {}
         out.update(cpu=st.get("cpu"), mem=st.get("mem", ""), mem_pct=st.get("mem_pct"), pids=st.get("pids"))
@@ -151,6 +167,7 @@ def one(cid: str, request: Request, user: str = Depends(current_user)):
             hp = 0
         p["vpn"] = vpn.get(hp) if p.get("host_ip") == "127.0.0.1" else None
     out["open"] = open_links(out.get("ports") or [], out.get("image") or "", vpn) if (c.get("state") or {}).get("status") == "running" else []   # 7.9.25
+    out["schedule"] = _sched(c.get("schedule"))        # 7.9.27
     out["update"] = None
     try:
         import imageupdates                            # 6.82.0: what the daily check found for its image
@@ -217,3 +234,52 @@ def action(cid: str, body: Action, request: Request, user: str = Depends(current
         now = next((c for c in d.get("containers", []) if c["id"] == cid), None)
         return 200, {"action": body.action, "container": _row(now, None) if now else None}
     return idempotent(request, user, "container_action:" + cid, body.model_dump(), make)
+
+
+def _name_of(user, cid):
+    name = next((c.get("name", "") for c in containers.listing(user).get("containers", []) if c["id"] == cid), "")
+    if not name:
+        raise HTTPException(404, "Docker has no such container")
+    return name
+
+
+@router.get("/containers/{cid}/history")
+def history(cid: str, request: Request, user: str = Depends(current_user), rng: str = Query("1h")):
+    """7.9.27: the History tab's numbers: {name, range, step, points: [{t, cpu, mem, rx, tx}], mem_limit, peak: {cpu, mem}}.
+    cpu is a percentage of the whole machine, mem bytes, rx and tx bytes a second; a missing value is null (a gap)."""
+    require(request, user, "view")
+    _valid(cid)
+    import containerhistory
+    if rng not in containerhistory.RANGES:
+        raise HTTPException(400, "rng is 1h, 6h, 24h or 7d")
+    name = _name_of(user, cid)
+    if not containerhistory.NAME_RE.fullmatch(name):
+        raise HTTPException(400, "Invalid container name")
+    out = containerhistory.series(name, containerhistory.RANGES[rng])
+    return reply(request, {"name": name, "range": rng, **out})
+
+
+class ScheduleBody(BaseModel):
+    schedule: str = Field(max_length=100, pattern=r"^([A-Za-z0-9*:,./~ -]{1,100}|off)$")   # a systemd calendar time, or off
+
+
+@router.post("/containers/{cid}/schedule")
+def set_schedule(cid: str, body: ScheduleBody, request: Request, user: str = Depends(current_user)):
+    """7.9.27: change when a scheduled container runs, or end its schedule ("off"; the container stays), as Change schedule
+    on the web. systemd itself checks the time. Answers {schedule: the new one or null, container: its row}."""
+    require(request, user, "container_schedule")
+    _valid(cid)
+    ph = getattr(request.state, "phone", None) or {}
+    name = _name_of(user, cid)
+
+    def make():
+        try:
+            containers.run("schedule", cid, body.schedule.strip(), timeout=90)
+        except HTTPException as e:
+            audit(user, request.client.host, "container_schedule", target=name[:100], ok=False, schedule=body.schedule, phone=ph.get("id", ""),
+                  error=str(e.detail)[:200])
+            raise
+        audit(user, request.client.host, "container_schedule", target=name[:100], ok=True, schedule=body.schedule, phone=ph.get("id", ""))
+        now = next((c for c in containers.listing(user).get("containers", []) if c["id"] == cid), None)
+        return 200, {"schedule": _sched((now or {}).get("schedule")), "container": _row(now, None) if now else None}
+    return idempotent(request, user, "container_schedule:" + cid, body.model_dump(), make)
