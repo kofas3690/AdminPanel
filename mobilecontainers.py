@@ -76,7 +76,7 @@ def open_links(ports, image="", vpn=None):
             if host not in vpn:
                 continue
             ip, on_vpn = vpn[host].rsplit(":", 1)[0], True
-        elif ip in ("0.0.0.0", "::"):
+        elif ip in ("0.0.0.0", "::"):                 # nosec B104: reads the address Docker published a port on, binds nothing
             ip = ""
         if host in seen or not 0 < host < 65536:
             continue
