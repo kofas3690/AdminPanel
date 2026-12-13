@@ -322,6 +322,18 @@ async function fillChoices() {
     for (const n of (await rn.json()).networks || []) if (!["none", "bridge"].includes(n.name)) s.append(new Option(n.name + (n.project ? " (" + n.project + ")" : ""), n.name));
   }
 }
+/* 7.9.18: the health check's ready-made commands (they run in the container's sh) */
+function healthHttp(p) { return `curl -fsS -o /dev/null http://localhost:${p}/ || wget -q -O /dev/null http://localhost:${p}/ || exit 1`; }
+function healthTcp(p) { return `nc -z 127.0.0.1 ${p} 2>/dev/null || bash -c 'echo > /dev/tcp/127.0.0.1/${p}' 2>/dev/null || exit 1`; }
+function healthRows() {
+  const k = $("nhkind").value;
+  $("nhportrow").hidden = !(k === "http" || k === "tcp"); $("nhcmdrow").hidden = k !== "cmd"; $("nhtimerow").hidden = $("nhhelp").hidden = !k;
+  if (!$("nhportrow").hidden && !$("nhport").value) {
+    const first = [...$("nports").children].map((r) => r.get()).find((p) => p.container);
+    if (first) $("nhport").value = first.container;
+  }
+}
+$("nhkind").onchange = healthRows;
 function openForm() {
   $("pullbox").hidden = true; $("newform").hidden = false; $("nerr").textContent = "";
   $("nsvcrow").hidden = !(data && data.engine === "podman" && data.services);       // 7.9.17
@@ -383,12 +395,21 @@ async function startNew() {
     memory_mb: $("nmem").value ? Math.round(+$("nmem").value) : null, cpus: $("ncpus").value ? +$("ncpus").value : null,
     shm_mb: $("nshm").value ? Math.round(+$("nshm").value) : null,
   };
+  const hk = $("nhkind").value;                                                      // 7.9.18: a health check
+  if (hk) {
+    const port = Math.round(+$("nhport").value);
+    if (hk !== "cmd" && !(port >= 1 && port <= 65535)) { $("nerr").textContent = "The health check needs the port inside the container."; return; }
+    const cmd = hk === "http" ? healthHttp(port) : hk === "tcp" ? healthTcp(port) : $("nhcmd").value.trim();
+    if (!cmd) { $("nerr").textContent = "Type the health check's command."; return; }
+    spec.health = { cmd, interval: Math.round(+$("nhint").value || 30), retries: Math.round(+$("nhret").value || 3), start: Math.round(+$("nhstart").value || 0) };
+  }
   if (!$("nsvcrow").hidden && $("nsvc").checked) spec.service = true;                // 7.9.17
   if (spec.service && !spec.name) { $("nerr").textContent = "A container that runs as a service needs a name."; return; }
   if (!spec.image) { $("nerr").textContent = "Choose an image."; return; }
   for (const p of spec.ports) if (!(p.host >= 1 && p.host <= 65535 && p.container >= 1 && p.container <= 65535)) { $("nerr").textContent = "Each port needs both numbers, from 1 to 65535."; return; }
   for (const v of spec.volumes) if (!v.source || !v.target.startsWith("/")) { $("nerr").textContent = "Each volume needs a name or folder, and a place in the container starting with /."; return; }
   const lines = [`Start a container from ${spec.image}` + (spec.name ? ` called ${spec.name}` : "") + "?"];
+  if (spec.health) lines.push(`  health check every ${spec.health.interval} s: ${spec.health.cmd}`);
   if (spec.service) lines.push(`  as the service ap-${spec.name}.service` + (spec.restart === "no" ? "" : ", started at boot"));
   for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip === "vpn" ? "the VPN only (" + vpnInfo.address + ")" : p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
   for (const v of spec.volumes) lines.push(`  ${v.source} → ${v.target}${v.read_only ? " (read only)" : ""}`);
@@ -664,6 +685,7 @@ function useTemplate(t) {
   $("nports").replaceChildren(); $("nvols").replaceChildren(); $("nenv").replaceChildren();
   $("nimage").value = t.image; $("nname").value = name; $("nrestart").value = "unless-stopped"; $("nnet").value = "";
   for (const k of ["nmem", "ncpus", "nuser", "ncmd"]) $(k).value = "";
+  $("nhkind").value = ""; $("nhport").value = ""; $("nhcmd").value = ""; healthRows();               // 7.9.18
   $("nshm").value = t.shm_mb || "";
   for (const p of t.ports) addPort(p);
   for (const v of t.volumes) { const row = addVol({ ...v, source: v.source.replaceAll("{name}", name) }); row.tpl = v.source; row.last = row.src.value; }

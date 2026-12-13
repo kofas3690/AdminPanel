@@ -225,6 +225,15 @@ class Vol(BaseModel):
     read_only: bool = False
 
 
+class Health(BaseModel):                                              # 7.9.18: a health check of its own
+    model_config = ConfigDict(extra="forbid")
+    cmd: str = Field(min_length=1, max_length=1000)
+    interval: int = Field(30, ge=5, le=86400)
+    timeout: int = Field(10, ge=1, le=3600)
+    retries: int = Field(3, ge=1, le=100)
+    start: int = Field(0, ge=0, le=86400)
+
+
 class RunSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")          # privileged, cap_add, devices...: refused here already
     image: str = Field(pattern=IMAGE)
@@ -240,6 +249,7 @@ class RunSpec(BaseModel):
     command: List[str] = Field(default_factory=list, max_length=50)
     shm_mb: Optional[int] = Field(None, ge=0, le=65536)              # 6.81.0: shared memory (/dev/shm) in MB
     service: bool = False                                            # 7.9.17: run by systemd (Podman's Quadlet)
+    health: Optional[Health] = None
 
 
 def _run_worker(j, spec, ip, vpn_ports=()):
@@ -288,6 +298,8 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
             spec.pop(k)
     if not spec["service"]:
         spec.pop("service")
+    if not spec["health"]:
+        spec.pop("health")
     vpn_ports = [p["host"] for p in spec["ports"] if p["ip"] == "vpn"]
     if vpn_ports:                                    # 6.81.0: checked before anything starts
         if any(p["proto"] != "tcp" for p in spec["ports"] if p["ip"] == "vpn"):

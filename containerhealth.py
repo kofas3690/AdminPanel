@@ -9,7 +9,11 @@ written to disk but the settings. alerts.py asks alerts() for what is wrong now;
 container_memory_high, screen `containers`) are told once per problem, as for every other alert.
 
 Settings (administrators): on or off, the CPU and memory limits and for how many minutes, and containers muted (their
-problems still show on the Alerts page under muted, but nobody is told)."""
+problems still show on the Alerts page under muted, but nobody is told).
+
+7.9.18: Podman containers that run as systemd services (7.9.17). systemd restarts such a container by making a new one,
+so its own restart count stays 0: the service's restart count (NRestarts) is added to it, and kept while the service is
+between two containers. A service that systemd gave up on has no container at all; it is reported on its own."""
 import json, re, subprocess, threading, time
 from datetime import datetime, timezone
 from typing import List
@@ -34,7 +38,8 @@ EXITED_KEEP = 24 * 3600          # a stop with an error is reported for a day
 QUIET_CODES = (0, 137, 143)      # ended normally, or by docker stop (SIGKILL after the wait, SIGTERM)
 
 _lock = threading.Lock()
-_mem = {"sampled": 0, "ok": False, "error": "", "containers": [], "stats": {}, "restarts": {}, "over": {}, "oom": {}, "ncpu": 1}
+_mem = {"sampled": 0, "ok": False, "error": "", "containers": [], "stats": {}, "restarts": {}, "over": {}, "oom": {}, "ncpu": 1,
+        "services": []}
 
 
 def settings():
@@ -81,6 +86,12 @@ def sample(now=None, cfg=None):
             _mem.update(sampled=int(now), ok=False, error=str(e)[:300])
         return
     cs = h.get("containers", []) if h.get("running") else []
+    svcs = {s["name"]: s for s in (h.get("services") or []) if isinstance(s, dict) and s.get("name")}
+    for c in cs:                                     # 7.9.18: systemd's restarts of a service count as the container's own
+        sv = svcs.get(c.get("name"))
+        if sv:
+            c["restarts"] = (c.get("restarts") or 0) + (sv.get("restarts") or 0)
+            c["service"] = sv.get("unit", "")
     stats = {}
     if cfg["enabled"] and any(c.get("status") == "running" for c in cs):
         try:
@@ -88,7 +99,7 @@ def sample(now=None, cfg=None):
         except Exception:
             stats = {}
     with _lock:
-        names = {c["name"] for c in cs}
+        names = {c["name"] for c in cs} | set(svcs)
         for key in ("restarts", "over", "oom"):
             for n in [n for n in _mem[key] if n not in names]:      # removed containers are forgotten
                 del _mem[key][n]
@@ -114,7 +125,17 @@ def sample(now=None, cfg=None):
                 else:
                     o.pop(k, None)
                     o.pop(k + "_now", None)
-        _mem.update(sampled=int(now), ok=True, error="", containers=cs, stats=stats, ncpu=_ncpu())
+        have = {c["name"] for c in cs}
+        for n, sv in svcs.items():                   # a service between two containers, or given up on: its count still moves
+            if n in have:
+                continue
+            old = _mem["restarts"].get(n, [])
+            hist = [x for x in old if now - x[0] > LOOP_WINDOW][-1:] + [x for x in old if now - x[0] <= LOOP_WINDOW]
+            if not hist or hist[-1][1] != sv.get("restarts", 0):
+                hist.append((now, sv.get("restarts", 0)))
+            _mem["restarts"][n] = hist
+        _mem.update(sampled=int(now), ok=True, error="", containers=cs, stats=stats, ncpu=_ncpu(),
+                    services=[sv for n, sv in svcs.items() if n not in have])
 
 
 def _link(c):
@@ -130,6 +151,7 @@ def findings(now=None, cfg=None):
     out = []
     with _lock:
         cs, restarts, over, oom = list(_mem["containers"]), dict(_mem["restarts"]), dict(_mem["over"]), dict(_mem["oom"])
+        lone = list(_mem.get("services") or [])
     for c in cs:
         n = c["name"]
         base = {"kind": "container-health", "container": n, "link": _link(c), "muted": n in cfg["muted"]}
@@ -158,6 +180,20 @@ def findings(now=None, cfg=None):
             lim = "its memory limit" if c.get("memory_limit") else "this server's memory"
             out.append({**base, "id": "ctr-mem:" + n, "severity": "warning", "title": f"{n} uses {o['mem_now']:.0f}% of {lim}",
                         "detail": f"Over {cfg['mem']}% for {int((now - o['mem']) // 60)} minutes. Near the limit, it is stopped for running out of memory."})
+    for sv in lone:                                   # 7.9.18: services with no container now
+        n, unit = sv["name"], sv.get("unit", "")
+        base = {"kind": "container-health", "container": n, "link": "/containers.html", "muted": n in cfg["muted"]}
+        hist = restarts.get(n, [])
+        grew = (hist[-1][1] - hist[0][1]) if len(hist) > 1 else 0
+        code = sv.get("exit_code")
+        if sv.get("active") == "failed":
+            out.append({**base, "id": "ctr-svcfailed:" + n, "severity": "critical", "title": f"{n} is down: its service failed",
+                        "detail": f"systemd stopped trying to start {unit}" + (f" (it last ended with code {code})" if code else "") +
+                                  f". Its log says why: sudo journalctl -u {unit} -n 50. Start it again on the Containers page."})
+        elif sv.get("sub") == "auto-restart" or grew >= LOOP_COUNT:
+            out.append({**base, "id": "ctr-restarting:" + n, "severity": "critical", "title": f"{n} keeps restarting",
+                        "detail": (f"systemd restarted it {grew} times in the last 15 minutes" if grew >= LOOP_COUNT else f"systemd is about to start {unit} again") +
+                                  (f"; it last ended with code {code}." if code else ".") + f" Its log says why: sudo journalctl -u {unit} -n 50."})
     return out
 
 

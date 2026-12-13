@@ -206,6 +206,8 @@ function drawOverview() {
     ["Image", c.image], ["Started", s.status === "running" ? when(s.started) : ""], ["Ended", s.status !== "running" ? when(s.finished) : ""],
     ["Exit code", exit], ["Error", s.error], ["Restarts", c.restarts ? String(c.restarts) : ""],
     ["Restart policy", c.restart_policy && c.restart_policy !== "no" ? c.restart_policy + (c.restart_max ? ` (at most ${c.restart_max})` : "") : (c.service ? "never restarted" : "never restarted by Docker")],
+    ["Health check", c.healthcheck ? code(c.healthcheck.test) : ""],
+    ["Checked", c.healthcheck ? `every ${c.healthcheck.interval} s; unhealthy after ${c.healthcheck.retries} failures in a row` : ""],
     ["Health", s.health ? s.health + (s.failing_streak ? `, ${s.failing_streak} checks failed in a row` : "") : ""],
     ["Service", c.service ? c.service + " (systemd starts it at boot and restarts it; Podman removes the container when it stops)" : ""],
     ["Compose project", c.compose_project], ["Command", c.command && c.command.length ? code(c.command.join(" ")) : ""],

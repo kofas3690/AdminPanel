@@ -324,8 +324,20 @@ def cmd_inspect(cid):
         "size_rw": c.get("SizeRw") if isinstance(c.get("SizeRw"), int) else None,
         "size_root": c.get("SizeRootFs") if isinstance(c.get("SizeRootFs"), int) else None,
         "compose_project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100),
+        "healthcheck": health_view(cfg.get("Healthcheck")),
         "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels,
         "service": svc[0] if svc else ""}))
+
+
+def health_view(hc):
+    """7.9.18: the health check in words for the details page: {"test", "interval", "retries"} or None."""
+    if not isinstance(hc, dict) or not hc.get("Test") or hc["Test"] == ["NONE"]:
+        return None
+    t = hc["Test"]
+    test = t[1] if t[0] == "CMD-SHELL" and len(t) == 2 else " ".join(str(x) for x in t[1:]) if t[0] == "CMD" else " ".join(str(x) for x in t)
+    iv = hc.get("Interval")
+    return {"test": cut(test, 500), "interval": int(iv // 1_000_000_000) if isinstance(iv, int) and iv else 30,
+            "retries": hc.get("Retries") if isinstance(hc.get("Retries"), int) and hc.get("Retries") else 3}
 
 
 def cmd_health():
@@ -362,7 +374,7 @@ def cmd_health():
                         "restart_policy": cut((hc.get("RestartPolicy") or {}).get("Name", ""), 30),
                         "memory_limit": hc.get("Memory") if isinstance(hc.get("Memory"), int) else 0,
                         "project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100)})
-    print(json.dumps({"installed": True, "running": True, "containers": out}))
+    print(json.dumps({"installed": True, "running": True, "containers": out, "services": svc_health()}))
 
 
 PCT = re.compile(r"^\d+(\.\d+)?%$")
@@ -484,7 +496,8 @@ def build_run(spec, labels=()):
     the container's own labels carried over by recreate; the page itself cannot send any."""
     if not isinstance(spec, dict):
         bad("The description is not an object.")
-    known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by", "shm_mb", "log_opts"}
+    known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by", "shm_mb", "log_opts",
+                  "health"}
     extra = sorted(set(spec) - known_keys)
     if extra:
         bad("Unknown settings: " + ", ".join(cut(x, 30) for x in extra[:5]))
@@ -578,6 +591,7 @@ def build_run(spec, labels=()):
         if not isinstance(shm, int) or isinstance(shm, bool) or not 1 <= shm <= 65536:
             bad("Shared memory is a number of MB from 1 to 65536.")
         args += ["--shm-size", f"{shm}m"]
+    args += health_args(spec.get("health"))         # 7.9.18
     net = spec.get("network") or ""
     if net:
         if not isinstance(net, str) or not VOLNAME_RE.fullmatch(net):
@@ -596,6 +610,51 @@ def build_run(spec, labels=()):
     if not isinstance(cmd, list) or len(cmd) > 50 or not all(isinstance(x, str) and len(x) <= 1000 and not CTRL.search(x) for x in cmd):
         bad("The command is at most 50 words.")
     return args + cmd
+
+
+# ---- 7.9.18: a health check of the container's own (Docker and Podman: --health-cmd and friends, a shell command)
+HEALTH_KEYS = {"cmd": None, "interval": (30, 5, 86400), "timeout": (10, 1, 3600), "retries": (3, 1, 100), "start": (0, 0, 86400)}
+
+
+def health_args(h):
+    if h in (None, {}):
+        return []
+    if not isinstance(h, dict) or not set(h) <= set(HEALTH_KEYS):
+        bad("A health check is a command, and how often (interval), how long it may take (timeout), how many failures in a row "
+            "make the container unhealthy (retries) and how long to wait after a start (start), in seconds.")
+    cmd = h.get("cmd")
+    if not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 1000 or CTRL.search(cmd) or "\n" in cmd:
+        bad("The health check is one line of shell command, up to 1000 characters.")
+    v = {}
+    for k, (default, lo, hi) in ((k, x) for k, x in HEALTH_KEYS.items() if x):
+        n = h.get(k, default)
+        if n is None:
+            n = default
+        if not isinstance(n, int) or isinstance(n, bool) or not lo <= n <= hi:
+            bad(f"The health check's {k} is a whole number from {lo} to {hi}.")
+        v[k] = n
+    args = ["--health-cmd", cmd.strip(), "--health-interval", f"{v['interval']}s", "--health-timeout", f"{v['timeout']}s",
+            "--health-retries", str(v["retries"])]
+    if v["start"]:
+        args += ["--health-start-period", f"{v['start']}s"]
+    return args
+
+
+def health_spec(hc):
+    """A container's own health check as the "health" of a description, or None when it cannot be one (exec form, NONE...)."""
+    t = hc.get("Test") or []
+    if len(t) != 2 or t[0] != "CMD-SHELL" or not isinstance(t[1], str):
+        return None
+    sec = lambda ns, d: int(ns // 1_000_000_000) if isinstance(ns, int) and ns > 0 and ns % 1_000_000_000 == 0 else (d if not ns else None)
+    h = {"cmd": t[1], "interval": sec(hc.get("Interval"), 30), "timeout": sec(hc.get("Timeout"), 30), "retries": hc.get("Retries") or 3,
+         "start": sec(hc.get("StartPeriod"), 0)}
+    if None in h.values():
+        return None
+    try:
+        health_args(h)
+    except SystemExit:
+        return None
+    return h
 
 
 PULL_LIMIT = 3600          # 6.71.1: an hour (a 2.5 GB image on a slow line takes a while); it was 15 minutes
@@ -887,6 +946,10 @@ RECREATE_REFUSE = (("Privileged", "privileged mode"), ("CapAdd", "extra capabili
                    ("MemoryReservation", "a memory reservation"), ("CpuShares", "CPU shares"), ("PidsLimit", "a process limit"))
 
 
+# 7.9.18: what Podman puts on every container by itself; a recreate of a Podman container was refused for these
+PODMAN_DEFAULTS = {"PidsLimit": (2048, 4096), "ShmSize": (65536000, 67108864), "WorkingDir": ("/",), "StopSignal": (15, "15", "SIGTERM")}
+
+
 def spec_from(c, img):
     """(spec for build_run, labels, problems) from docker inspect of a container and of its image."""
     cfg, hc, ic = c.get("Config") or {}, c.get("HostConfig") or {}, (img.get("Config") or {})
@@ -895,12 +958,17 @@ def spec_from(c, img):
     if labels.get("com.docker.compose.project"):
         probs.append("it belongs to the Compose project " + cut(labels["com.docker.compose.project"], 60) + ": use Pull images, then Apply, on the Compose page")
     for k, what in RECREATE_REFUSE:
-        if hc.get(k) not in (None, False, 0, "", [], {}):
+        v = hc.get(k)
+        if ENGINE == "podman" and k == "PidsLimit" and v in PODMAN_DEFAULTS["PidsLimit"]:
+            continue                                  # 7.9.18: Podman's own default (containers.conf), on every container
+        if v not in (None, False, 0, "", [], {}):
             probs.append(what)
     for k, what in (("PidMode", "the host's processes"), ("IpcMode", "shared memory"), ("UsernsMode", "a user namespace")):
         if hc.get(k) not in (None, "", "private", "shareable"):
             probs.append(what)
     shm = hc.get("ShmSize") or 0
+    if ENGINE == "podman" and shm in PODMAN_DEFAULTS["ShmSize"]:
+        shm = 0                                       # 7.9.18: Podman's default /dev/shm (64000 KiB)
     if shm not in (0, 67108864) and (shm % 1048576 or not 1 <= shm // 1048576 <= 65536):
         probs.append("a /dev/shm size that is not whole MB")
     lc, log_opts = hc.get("LogConfig") or {}, None
@@ -910,16 +978,24 @@ def spec_from(c, img):
             log_opts = opts
         else:
             probs.append("log options")
-    if hc.get("Runtime") not in (None, "", "runc"):
+    if hc.get("Runtime") not in (None, "", "runc") + (("oci", "crun") if ENGINE == "podman" else ()):
         probs.append("the runtime " + cut(hc.get("Runtime"), 30))
     mem = hc.get("Memory") or 0
     if hc.get("MemorySwap") not in (None, 0, -1, 2 * mem):
         probs.append("a swap limit")
-    for k, what in (("Entrypoint", "its own entry point"), ("WorkingDir", "its own working folder"), ("Healthcheck", "its own health check"),
+    health = None
+    if cfg.get("Healthcheck") not in (None, "", [], {}) and cfg.get("Healthcheck") != ic.get("Healthcheck"):
+        health = health_spec(cfg["Healthcheck"])      # 7.9.18: a shell-command health check is carried over
+        if health is None:
+            probs.append("its own health check")
+    for k, what in (("Entrypoint", "its own entry point"), ("WorkingDir", "its own working folder"),
                     ("StopSignal", "its own stop signal"), ("Domainname", "a domain name")):
-        if cfg.get(k) not in (None, "", []) and cfg.get(k) != ic.get(k):
+        v = cfg.get(k)
+        if ENGINE == "podman" and v in PODMAN_DEFAULTS.get(k, ()) and ic.get(k) in (None, "", [], *PODMAN_DEFAULTS[k]):
+            continue                                  # 7.9.18: what Podman fills in when the image says nothing
+        if v not in (None, "", []) and v != ic.get(k):
             probs.append(what)
-    if cfg.get("StopTimeout") is not None:
+    if cfg.get("StopTimeout") is not None and not (ENGINE == "podman" and cfg.get("StopTimeout") == 10):
         probs.append("its own stop timeout")
     if cfg.get("Tty") or cfg.get("OpenStdin"):
         probs.append("a terminal (-it)")
@@ -945,12 +1021,19 @@ def spec_from(c, img):
         else:
             probs.append(f"the {cut(t, 20)} mount at {cut(dst, 80)}")
     base_env = set(ic.get("Env") or [])
+    if ENGINE == "podman":                            # 7.9.18: what Podman adds to every container by itself
+        img_names = {str(e).partition("=")[0] for e in base_env}
+        base_env |= {"container=podman", "HOME=", f"HOSTNAME={cfg.get('Hostname') or ''}"}
+        if "PATH" not in img_names:
+            base_env.add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
     env = [list(str(e).partition("=")[::2]) for e in (cfg.get("Env") or []) if e not in base_env]
     nm = str(hc.get("NetworkMode") or "")
     nets = list(((c.get("NetworkSettings") or {}).get("Networks") or {}).items())
     network = ""
-    if nm in ("", "default", "bridge"):
-        if [n for n, _ in nets if n != "bridge"]:
+    if ENGINE == "podman" and nm == "bridge" and len(nets) == 1 and nets[0][0] != "podman":
+        nm = nets[0][0]                               # 7.9.18: Podman says "bridge" for every network of its own
+    if nm in ("", "default", "bridge", "podman"):
+        if [n for n, _ in nets if n not in ("bridge", "podman")]:
             probs.append("more than one network")
     elif nm.startswith(("host", "container:", "none")):
         probs.append("the network mode " + cut(nm, 40))
@@ -976,6 +1059,8 @@ def spec_from(c, img):
         spec["shm_mb"] = shm // 1048576                 # 6.81.0: carried over
     if log_opts:
         spec["log_opts"] = log_opts                     # 6.98.0: carried over
+    if health:
+        spec["health"] = health                         # 7.9.18: carried over
     keep = [(k, v) for k, v in sorted(labels.items()) if k not in (ic.get("Labels") or {}) or (ic.get("Labels") or {}).get(k) != v]
     keep = [(k, v) for k, v in keep if k != "adminpanel.created-by"]
     for k, v in keep:
@@ -1326,6 +1411,21 @@ def svc_rows(rows):
                      "service": unit})
 
 
+def svc_health():
+    """7.9.18: for the container alerts: each service's state and how often systemd restarted it (each restart is a new
+    container, so the container's own restart count stays 0)."""
+    out = []
+    for unit, (name, _d) in svc_all().items():
+        r = systemctl("show", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "-p", "NRestarts", "-p", "ExecMainStatus", unit, timeout=20)
+        kv = dict(x.split("=", 1) for x in (r.stdout or "").splitlines() if "=" in x)
+        n = kv.get("NRestarts", "0")
+        code = kv.get("ExecMainStatus", "")
+        out.append({"unit": unit, "name": cut(name, 200), "active": cut(kv.get("ActiveState", ""), 20), "sub": cut(kv.get("SubState", ""), 20),
+                    "result": cut(kv.get("Result", ""), 30), "restarts": int(n) if n.isdigit() else 0,
+                    "exit_code": int(code) if code.isdigit() else None})
+    return out
+
+
 def svc_inspect(unit, name, d):
     """What the details page shows for a stopped service, from its saved description."""
     sp = d["spec"]
@@ -1344,6 +1444,8 @@ def svc_inspect(unit, name, d):
         "user": cut(sp.get("user", ""), 100), "workdir": "", "hostname": "", "privileged": False, "read_only": False, "cap_add": [],
         "network_mode": cut(sp.get("network") or "", 100), "memory_limit": int(sp.get("memory_mb") or 0) * 1048576,
         "cpus": sp.get("cpus") or 0, "log_driver": "", "size_rw": None, "size_root": None, "compose_project": "",
+        "healthcheck": {"test": cut(sp["health"]["cmd"], 500), "interval": sp["health"].get("interval") or 30,
+                        "retries": sp["health"].get("retries") or 3} if isinstance(sp.get("health"), dict) and sp["health"].get("cmd") else None,
         "env": env_items([f"{k}={v}" for k, v in (sp.get("env") or [])]),
         "ports": [{"container": f"{p.get('container')}/{p.get('proto') or 'tcp'}", "host_ip": cut(p.get("ip") or "", 60), "host_port": str(p.get("host"))}
                   for p in sp.get("ports") or []],

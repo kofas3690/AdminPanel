@@ -146,6 +146,17 @@ Compose projects have their own tab.</p>
   <div class="frow"><label for="nuser">Run as user</label><input id="nuser" placeholder="the image's default (e.g. 1000 or 1000:1000)" autocomplete="off"></div>
   <div class="frow"><label for="ncmd">Command</label><input id="ncmd" placeholder="the image's default" autocomplete="off"></div>
   <p class="help">The command is split into words like a shell would ("quotes" keep spaces), but no shell runs it.</p>
+  <h3>Health check</h3>
+  <div class="frow"><label for="nhkind">Check</label><select id="nhkind"><option value="">none of its own (the image's, if it has one)</option>
+    <option value="http">it answers on http://localhost:PORT</option><option value="tcp">it listens on a port</option>
+    <option value="cmd">a command of my own</option></select></div>
+  <div class="frow" id="nhportrow" hidden><label for="nhport">Port in the container</label><input id="nhport" type="number" min="1" max="65535" placeholder="80"></div>
+  <div class="frow" id="nhcmdrow" hidden><label for="nhcmd">Command</label><input id="nhcmd" placeholder="pg_isready -U postgres" autocomplete="off"></div>
+  <div class="frow" id="nhtimerow" hidden><label for="nhint">Every (seconds)</label><span><input id="nhint" type="number" min="5" max="86400" value="30" style="width:7em">
+    &nbsp;unhealthy after <input id="nhret" type="number" min="1" max="100" value="3" style="width:5em" aria-label="failures in a row"> failures in a row,
+    &nbsp;first after <input id="nhstart" type="number" min="0" max="86400" value="0" style="width:6em" aria-label="seconds to wait after a start"> seconds</span></div>
+  <p class="help" id="nhhelp" hidden>It runs inside the container with its shell (sh); exit code 0 is healthy. The list then shows Up or Unhealthy, and
+  the Alerts page tells you when it turns unhealthy. The web check needs curl or wget in the image, the port check nc or bash.</p>
   <p id="nerr" class="crit"></p>
   <p><button id="ngo">Start the container</button> <button id="ncancel" type="button">Close</button></p>
 </section>

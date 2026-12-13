@@ -101,7 +101,7 @@ def classify(a):
         return "fleet_clock", "host", a.get("host"), "fleet", None
     if kind == "container-health":            # 6.84.0: a container in trouble; opens the phone's Containers screen
         t = {"ctr-unhealthy": "container_unhealthy", "ctr-restarting": "container_restarting", "ctr-oom": "container_oom",
-             "ctr-exited": "container_exited", "ctr-cpu": "container_cpu_high", "ctr-mem": "container_memory_high"}.get(aid.split(":", 1)[0])
+             "ctr-exited": "container_exited", "ctr-svcfailed": "container_exited", "ctr-cpu": "container_cpu_high", "ctr-mem": "container_memory_high"}.get(aid.split(":", 1)[0])
         if t:
             return t, "container", a.get("container"), "containers", None
     if kind == "auto-update":                 # 6.88.0: an automatic update was rolled back; opens the phone's Containers screen
