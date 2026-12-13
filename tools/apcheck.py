@@ -220,6 +220,8 @@ def jobs_part(podman):
     unit, timer = f"ap-{JOB}.service", f"ap-{JOB}.timer"
     s = (c or {}).get("schedule") or {}
     mark("PASS" if c and s.get("calendar") and c.get("state") != "running" else "FAIL", "listed, waiting, with its schedule", json.dumps(s)[:200])
+    mark("PASS" if not s.get("last") else "FAIL", "a new job has no last run (7.9.32: not one left by an earlier timer of that name)",
+         s.get("last") or "none")
     _, act = sh("systemctl", "is-active", timer)
     mark("PASS" if act.strip() == "active" else "FAIL", "its timer is active", act.strip())
     _, nxt = sh("systemctl", "list-timers", timer, "--no-pager")

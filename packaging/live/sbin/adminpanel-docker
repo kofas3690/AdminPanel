@@ -1276,6 +1276,17 @@ def cmd_make_service(cid, by):
 # at boot; with Docker it is a small unit of the panel's own that runs "docker start -a NAME" on a container made with
 # "docker create". Persistent=true: a run missed while the server was off happens when it is back.
 TIMER_DIR = "/etc/systemd/system"
+STAMP_DIR = "/var/lib/systemd/timers"            # 7.9.32: where systemd keeps when a Persistent= timer last fired
+
+
+def stamp_drop(name):
+    """7.9.32: forget when the timer of NAME last fired. systemd keeps it in a file of its own that outlives the timer,
+    so a new schedule with the same name took over the old one's last run. (systemctl clean does this too, but not on
+    systemd 239, RHEL 8's.)"""
+    try:
+        os.unlink(os.path.join(STAMP_DIR, f"stamp-{SVC_PREFIX}{name}.timer"))
+    except OSError:
+        pass
 TIMER_HEAD = "# Made by AdminPanel"
 CAL_RE = re.compile(r"[A-Za-z0-9*:,./~ -]{1,100}")
 
@@ -1345,6 +1356,7 @@ def sched_drop(name):
         os.unlink(docker_unit_path(name))
     systemctl("daemon-reload", timeout=60)
     systemctl("reset-failed", t, svc_unit(name), timeout=30)
+    stamp_drop(name)
 
 
 def sched_info(name):
@@ -1543,6 +1555,7 @@ def sched_run(spec, expr):
         with open(docker_unit_path(name), "w") as f:
             f.write(docker_unit_text(name))
         os.chmod(docker_unit_path(name), 0o644)
+    stamp_drop(name)                                  # 7.9.32: one left by a schedule of that name removed before
     try:
         timer_set(name, norm)
     except SystemExit:
