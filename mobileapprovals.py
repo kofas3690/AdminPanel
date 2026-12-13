@@ -83,6 +83,21 @@ def _sweep(now):
     q("UPDATE approvals SET state='expired', decided=? WHERE state='pending' AND expires <= ?", (now, now))
 
 
+def alerts():
+    """7.9.22: one alert per request that waits for a second administrator (alerts.py)."""
+    now = int(time.time())
+    _sweep(now)
+    out = []
+    for r in q(f"SELECT {COLS} FROM approvals WHERE state='pending' ORDER BY id"):  # nosec B608: COLS is a fixed module constant
+        a = view(_row(r), "", "viewer", True, now)
+        out.append({"id": f"approval-{a['id']}", "severity": "warning", "kind": "approval",
+                    "title": f"{a['label']} waits for a second administrator",
+                    "detail": f"Asked by {a['requester']} from a phone; it expires in {max(1, round(a['seconds_left'] / 60))} min. "
+                              "Another administrator can approve or reject it on Approvals, or in the phone app.",
+                    "link": "/approvals.html"})
+    return out
+
+
 def _caller(request, user):
     ph = getattr(request.state, "phone", None)
     role = roles.role_of(auth.load_users().get(user))

@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approvals</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .tbl-wrap { overflow-x: auto; }
+  .ok { color: var(--ok); } .warn { color: var(--warn, #c98a00); }
+  .apreq { border: 1px solid var(--line, #333); border-radius: 10px; padding: 14px 16px; margin: 10px 0; }
+  .apreq h3 { margin: 0 0 4px; font-size: 16px; }
+  .apreq .acts { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .apreq .note { margin: 6px 0 0; }
+</style>
+<p class="subtabs"><a href="/users.html">Users</a><a href="/logins.html">Login history</a><a href="/groups.html">Groups</a><a href="/sudo.html">Sudo activity</a><a href="/sshkeys.html">SSH keys</a><a href="/sshd.html">SSH server</a><a href="/aging.html">Password aging</a><a href="/seccheck.html">Security check</a><a href="/panel.html">Panel access</a><a href="/audit.html">Audit log</a><a href="/approvals.html" class="on">Approvals</a></p>
+<h1>Approvals</h1>
+<p class="muted">Some actions asked for from a phone (a reboot or shutdown, and, if you choose below, installing updates or running a
+backup) run only when a second administrator agrees. Nobody can approve their own request, and a request expires after 10 minutes.
+An approved action runs at once, under the approver's name, and every step is in the audit log. This page is the same as Approvals
+in the phone app. Actions done here in the web panel itself never need an approval.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+<h2>Waiting</h2>
+<div id="pending"></div>
+<h2>Policy</h2>
+<p class="muted">From a phone, restarting and shutting down always need an approval (unless an administrator lets phones do it directly,
+on Panel access). These two can need one too. The web panel is never affected.</p>
+<div class="tbl-wrap"><table><tbody id="policy"></tbody></table></div>
+<h2>Recent</h2>
+<div class="tbl-wrap"><table><thead><tr><th>Asked</th><th>What</th><th>By</th><th>Outcome</th></tr></thead><tbody id="recent"></tbody></table></div>
+<script src="/page/approvals.js"></script>

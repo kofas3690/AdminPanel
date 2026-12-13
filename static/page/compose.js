@@ -76,7 +76,7 @@ function draw(d) {
       tr.append(el("td", s.service), el("td", s.container), el("td", s.image));
       const st = el("td"); st.append(el("span", s.state, s.state === "running" ? "ok" : s.state === "exited" || s.state === "dead" ? "bad" : "muted"), el("div", s.status, "muted")); tr.append(st);
       const pc = el("td", s.ports, "ports");                       // 7.9.15: and a link to open each published port
-      if (s.ports && s.state === "running") { const op = apOpenLinks(s.ports); if (op.length) { pc.append(document.createElement("br")); pc.append(...op); } }
+      if (s.ports && s.state === "running") { const op = apOpenLinks(s.ports, { image: s.image }); if (op.length) { pc.append(document.createElement("br")); pc.append(...op); } }
       tr.append(pc); tb.append(tr);
     }
     if (!p.services.length) { const tr = el("tr"), td = el("td", "No containers.", "muted"); td.colSpan = 5; tr.append(td); tb.append(tr); }

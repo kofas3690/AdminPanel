@@ -164,21 +164,29 @@ window.apInstall = function () {
 /* 7.9.15: apOpenLinks(ports) turns a container's published ports ("0.0.0.0:8088->80/tcp, [::]:8088->80/tcp") into
    links to open them, so nobody types the server's address and port. A port on every address opens at the address this
    page came from; one on a single address (the Quick VPN's) opens there; one on 127.0.0.1 only is skipped, because the
-   browser cannot reach it. https for container ports 443, 8443 and 9443, else http. */
-window.apOpenLinks = function (ports) {
+   browser cannot reach it. https for container ports 443, 8443 and 9443, else http.
+   7.9.22: opt.vpn = {address, ports: [n...]}: a port on 127.0.0.1 that the Quick VPN passes on (a container's port on the
+   VPN only) opens at the VPN address; opt.image: 8443 of code-server (LinuxServer.io) is plain http. */
+window.apOpenLinks = function (ports, opt) {
+  opt = opt || {};
+  var vpn = opt.vpn && opt.vpn.address ? opt.vpn : null;
+  var plain8443 = /code-server|openvscode/i.test(opt.image || "");
   var seen = {}, out = [];
   String(ports || "").split(/,\s*/).forEach(function (p) {
     var m = /^(?:\[?([0-9a-fA-F:.]*)\]?:)?(\d+)(?:-\d+)?->(\d+)(?:-\d+)?\/tcp$/.exec(p.trim());
     if (!m) return;
     var ip = m[1] || "", host = m[2], inner = +m[3];
-    if (/^127\.|^::1$/.test(ip)) return;
+    if (/^127\.|^::1$/.test(ip)) {
+      if (!vpn || (vpn.ports || []).indexOf(+host) < 0) return;
+      ip = vpn.address;                                 // passed on by the Quick VPN: open it there
+    }
     var any = !ip || ip === "0.0.0.0" || ip === "::";
     var addr = any ? location.hostname : (ip.indexOf(":") >= 0 ? "[" + ip + "]" : ip);
     if (!any && !/^[0-9a-fA-F:.\[\]]+$/.test(addr)) return;
     var key = addr + ":" + host;
     if (seen[key]) return;
     seen[key] = 1;
-    var scheme = [443, 8443, 9443].indexOf(inner) >= 0 ? "https" : "http";
+    var scheme = [443, 8443, 9443].indexOf(inner) >= 0 && !(inner === 8443 && plain8443) ? "https" : "http";
     var a = document.createElement("a");
     a.className = "openport"; a.target = "_blank"; a.rel = "noopener noreferrer";
     a.href = scheme + "://" + (any && location.hostname.indexOf(":") >= 0 ? "[" + location.hostname + "]" : addr) + ":" + host + "/";

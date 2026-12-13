@@ -172,7 +172,7 @@ function containerCard(c) {
   const t2 = el("span"); t2.append(icon("image"), document.createTextNode(" ")); t2.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px"; t2.append(el("b", c.image));
   m1.append(t1, t2);
   if (c.ports) m1.append(el("span", c.ports.replace(/0\.0\.0\.0:|\[?::\]?:/g, "").split(", ").filter((v, i, a) => a.indexOf(v) === i).join(", ")));
-  if (c.ports && c.state === "running") { const op = apOpenLinks(c.ports); if (op.length) { const s = el("span", undefined, "openports"); s.append(...op); m1.append(s); } }   // 7.9.15
+  if (c.ports && c.state === "running") { const op = apOpenLinks(c.ports, { image: c.image, vpn: vpnOpen() }); if (op.length) { const s = el("span", undefined, "openports"); s.append(...op); m1.append(s); } }   // 7.9.15
   if (c.project) { const p = el("span"); p.append(document.createTextNode("Compose: "), el("b", c.project)); m2.append(p); }
   if (c.networks) m2.append(el("span", "Network: " + c.networks));
   if (c.by) m2.append(el("span", "Made in the panel by " + c.by));
@@ -459,7 +459,7 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
   drawUpdateBar();
   loadHealth(); setInterval(loadHealth, 60000);       // 6.84.0: container alerts
   if (isAdmin) loadAuto();                              // 6.88.0
-  if (isAdmin) loadVpn();
+  loadVpn();                                            // 7.9.22: everyone, for the Open buttons; the section is for administrators
   if (isAdmin) {                                    // 6.76.0: app logos on or off (for everyone; administrators choose)
     try { const r = await api("/api/containers/logos"); if (r.ok) $("logoson").checked = (await r.json()).enabled; } catch (e) {}
     $("logoson").onchange = async () => {
@@ -512,12 +512,16 @@ $("upddaily").onchange = async () => {
 };
 
 /* ---- 6.81.0: container ports on the Quick VPN only (administrators) */
+function vpnOpen() {                                  // 7.9.22: what the Open buttons need: the VPN address and its working ports
+  return vpnInfo && vpnInfo.vpn ? { address: vpnInfo.address, ports: vpnInfo.ports.filter((p) => p.active).map((p) => p.port) } : null;
+}
 async function loadVpn() {
   const r = await api("/api/containers/vpnports");
   if (!r.ok) return;
   vpnInfo = await r.json();
-  $("vpnsec").hidden = !vpnInfo.vpn;
-  if (!vpnInfo.vpn) return;
+  if (data) draw();                                   // 7.9.22: the Open buttons of ports on the VPN
+  $("vpnsec").hidden = !vpnInfo.vpn || !isAdmin;
+  if (!vpnInfo.vpn || !isAdmin) return;
   $("vpnaddr").textContent = vpnInfo.address;
   const box = $("vpnlist"); box.replaceChildren();
   if (!vpnInfo.ports.length) box.append(el("p", "None yet.", "muted"));
