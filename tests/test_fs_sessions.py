@@ -51,7 +51,7 @@ fs.SFTPClient = Sftp
 class Transport:
     def __init__(self, client): self.client, self.open_timeouts = client, []
     def is_active(self): return not self.client.closed
-    def open_session(self, timeout=None):
+    def open_session(self, timeout=None, window_size=None):
         self.open_timeouts.append(timeout)
         if self.client.open_err:
             raise self.client.open_err

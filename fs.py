@@ -108,17 +108,20 @@ def iter_dir(s, path):
             pass
 
 
-def open_channel(c):
+SFTP_WINDOW = 16 * 1048576     # 7.9.21: paramiko's 2 MB window made downloads wait for window updates (4 MB/s; 16 MB: ~27)
+
+
+def open_channel(c, window=None):
     """A new session channel on the connection, given up on after OPEN_TIMEOUT."""
     t = c.client.get_transport()
     if t is None or not t.is_active():
         raise EOFError("connection closed")
-    return t.open_session(timeout=OPEN_TIMEOUT)
+    return t.open_session(timeout=OPEN_TIMEOUT, **({"window_size": window} if window else {}))
 
 
 def new_sftp(c):
     """open_sftp() with time limits: opening the channel and every request after it."""
-    ch = open_channel(c)
+    ch = open_channel(c, SFTP_WINDOW)
     try:
         ch.settimeout(IO_TIMEOUT)
         ch.invoke_subsystem("sftp")
@@ -560,8 +563,8 @@ def _open_file(c, p):
 def _stream(s, f, size, name):
     def gen():
         try:
-            if size:
-                f.prefetch(size, max_concurrent_requests=32)
+            # 7.9.21: plain reads, one request after another: faster here than prefetch's 32 at once (the SSH server
+            # is this machine, so a request costs no network round trip), and nothing is left unread if it stops early
             while True:
                 chunk = f.read(262144)
                 if not chunk:
