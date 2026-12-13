@@ -161,6 +161,34 @@ window.apInstall = function () {
   };
 })();
 
+/* 7.9.15: apOpenLinks(ports) turns a container's published ports ("0.0.0.0:8088->80/tcp, [::]:8088->80/tcp") into
+   links to open them, so nobody types the server's address and port. A port on every address opens at the address this
+   page came from; one on a single address (the Quick VPN's) opens there; one on 127.0.0.1 only is skipped, because the
+   browser cannot reach it. https for container ports 443, 8443 and 9443, else http. */
+window.apOpenLinks = function (ports) {
+  var seen = {}, out = [];
+  String(ports || "").split(/,\s*/).forEach(function (p) {
+    var m = /^(?:\[?([0-9a-fA-F:.]*)\]?:)?(\d+)(?:-\d+)?->(\d+)(?:-\d+)?\/tcp$/.exec(p.trim());
+    if (!m) return;
+    var ip = m[1] || "", host = m[2], inner = +m[3];
+    if (/^127\.|^::1$/.test(ip)) return;
+    var any = !ip || ip === "0.0.0.0" || ip === "::";
+    var addr = any ? location.hostname : (ip.indexOf(":") >= 0 ? "[" + ip + "]" : ip);
+    if (!any && !/^[0-9a-fA-F:.\[\]]+$/.test(addr)) return;
+    var key = addr + ":" + host;
+    if (seen[key]) return;
+    seen[key] = 1;
+    var scheme = [443, 8443, 9443].indexOf(inner) >= 0 ? "https" : "http";
+    var a = document.createElement("a");
+    a.className = "openport"; a.target = "_blank"; a.rel = "noopener noreferrer";
+    a.href = scheme + "://" + (any && location.hostname.indexOf(":") >= 0 ? "[" + location.hostname + "]" : addr) + ":" + host + "/";
+    a.textContent = "Open " + host + (any ? "" : " (" + (ip.indexOf("10.") === 0 || ip.indexOf("100.") === 0 ? "VPN" : ip) + ")");
+    a.title = "Open " + a.href + " in a new tab (port " + host + " here goes to " + inner + " in the container)";
+    out.push(a);
+  });
+  return out;
+};
+
 /* Dark / Light theme.
    Loaded first on every page (no "defer"), so the theme is set before anything is drawn.
    The choice is kept in this browser only (localStorage). Dark is the default. */

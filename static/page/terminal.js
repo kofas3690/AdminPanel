@@ -14,13 +14,36 @@ const fsStart = (() => {
   try { const v = parseInt(localStorage.getItem("adminpanel.termFont"), 10); if (v >= FS_MIN && v <= FS_MAX) return v; } catch (e) {}
   return window.innerWidth < 600 ? 15 : 14;
 })();
-const term = new Terminal({ cursorBlink: true, fontSize: fsStart, scrollback: 5000,
-                            theme: TERM_THEMES[AdminTheme.get()] });
+/* 7.9.15: a monospace font with every box-drawing glyph (Kali's prompt is drawn with them), so no character falls
+   back to another font of another width; wide ones like the prompt's circled sign are scaled into their cell. */
+const TERM_FONT = '"DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Cascadia Mono", Menlo, Consolas, "Courier New", monospace';
+const term = new Terminal({ cursorBlink: true, fontSize: fsStart, scrollback: 5000, fontFamily: TERM_FONT,
+                            rescaleOverlappingGlyphs: true, theme: TERM_THEMES[AdminTheme.get()] });
 window.addEventListener("themechange", (e) => { term.options.theme = TERM_THEMES[e.detail]; });
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
-term.open(document.getElementById("term"));
+term.open(document.getElementById("termin"));
+
+/* 7.9.15: the box fills the window down to the command line and keys below it, and the terminal is fitted again
+   whenever its box changes size: the window, the browser's zoom, the text size, or the fonts finishing loading.
+   Before, only a window resize did, and with the box's padding counted the last row and columns were cut off. */
+let fitQueued = false;
+function refit() {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => { fitQueued = false; try { fit.fit(); } catch (e) {} });
+}
+function layout() {
+  const box = document.getElementById("term");
+  const below = document.querySelector("#tbar .termline").offsetHeight + document.querySelector("#tbar .termkeys").offsetHeight + 28;
+  const h = Math.floor(window.innerHeight - box.getBoundingClientRect().top - below);
+  box.style.height = Math.max(320, h) + "px";
+  refit();
+}
+layout();
 fit.fit();
+if (window.ResizeObserver) new ResizeObserver(refit).observe(document.getElementById("termin"));
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { term.clearTextureAtlas && term.clearTextureAtlas(); refit(); });
 
 const enc = new TextEncoder();
 let ws = null;
@@ -124,7 +147,7 @@ term.onResize(({ cols, rows }) => {
     ws.send(JSON.stringify({ type: "resize", cols, rows }));
 });
 
-window.addEventListener("resize", () => fit.fit());
+window.addEventListener("resize", layout);
 /* Start with the account used last time in this browser; empty on a first visit. */
 (function () {
   const box = document.getElementById("luser");

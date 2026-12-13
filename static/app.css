@@ -239,7 +239,10 @@ canvas { max-width: 100%; vertical-align: middle; }
 #form { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 14px 0; max-width: 680px; }
 #form label { display: block; margin: 10px 0; }
 #form input[type=text], #form textarea, #form select { width: 100%; margin-top: 4px; }
-#term { height: calc(100vh - 380px); min-height: 320px; background: var(--term-bg); padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+#term { height: calc(100vh - 380px); min-height: 320px; background: var(--term-bg); padding: 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+/* 7.9.15: xterm.js lives in an inner box with no padding, so its fit addon measures only the space it can use (with
+   border-box sizing it counted #term's padding, and the last row and columns were cut off) */
+#termin { width: 100%; height: 100%; }
 section { margin: 0; }
 
 /* live traffic graph (Networking > Activity) */
@@ -337,3 +340,7 @@ pre.updtail { max-height: 14em; overflow: auto; font-size: .85em; white-space: p
 .apinst-plan { margin-left: .4em; }
 .apinst-msg { margin-left: .4em; }
 .apinst-cmd { white-space: pre-wrap; margin: .4em 0; }
+/* 7.9.15: links that open a container's published ports */
+.openports { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+a.openport { display: inline-block; padding: 1px 8px; border: 1px solid var(--line2); border-radius: 999px; font-size: 12px; text-decoration: none; white-space: nowrap; }
+a.openport:hover { border-color: var(--accent, #4aa3ff); }

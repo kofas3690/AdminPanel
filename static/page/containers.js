@@ -172,6 +172,7 @@ function containerCard(c) {
   const t2 = el("span"); t2.append(icon("image"), document.createTextNode(" ")); t2.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px"; t2.append(el("b", c.image));
   m1.append(t1, t2);
   if (c.ports) m1.append(el("span", c.ports.replace(/0\.0\.0\.0:|\[?::\]?:/g, "").split(", ").filter((v, i, a) => a.indexOf(v) === i).join(", ")));
+  if (c.ports && c.state === "running") { const op = apOpenLinks(c.ports); if (op.length) { const s = el("span", undefined, "openports"); s.append(...op); m1.append(s); } }   // 7.9.15
   if (c.project) { const p = el("span"); p.append(document.createTextNode("Compose: "), el("b", c.project)); m2.append(p); }
   if (c.networks) m2.append(el("span", "Network: " + c.networks));
   if (c.by) m2.append(el("span", "Made in the panel by " + c.by));
