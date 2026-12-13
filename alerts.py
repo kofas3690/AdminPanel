@@ -83,9 +83,14 @@ def failed_alerts(cfg):
     except (HTTPException, ValueError):
         rows = []
     out = []
+    try:
+        import containerhealth                        # 7.9.29: a failed run of a container on a schedule is its own alert
+        jobs = containerhealth.job_units()
+    except Exception:
+        jobs = set()
     for u in rows:
         name = u.get("unit") or ""
-        if not units.UNIT_RE.fullmatch(name):
+        if not units.UNIT_RE.fullmatch(name) or name in jobs:
             continue
         out.append({"id": "unit:" + name, "severity": "critical" if name.endswith(".service") else "warning",
                     "kind": "unit", "unit": name, "muted": name in cfg["muted"],

@@ -21,6 +21,7 @@
   .tabs button { all: unset; cursor: pointer; padding: 8px 14px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 600; }
   .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
   .tabs button:focus-visible { outline: 2px solid var(--accent); }
+  pre.runlog { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin-top: 8px; }   /* 7.9.29 */
   .tiles.wide { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); margin-bottom: 14px; }
   dl.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 18px; margin: 0; }
   dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
@@ -91,6 +92,7 @@
   <p id="chnote" class="muted"></p>
   <div class="hist" id="chist"></div>
 </section>
+<section id="tab-runs" hidden></section>
 <section id="tab-console" hidden></section>
 <section id="tab-settings" hidden></section>
 <section id="tab-backups" hidden></section>

@@ -5,7 +5,7 @@ only for a container id Docker itself lists. If Docker is not installed or its s
 """
 import json, subprocess
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from auth import current_user
 from audit import audit
@@ -133,6 +133,32 @@ def logs(id: str, tail: str = "300", since: int = 0, user: str = Depends(current
     now = int(time.time())
     args = ["logs", id, tail] + ([str(since)] if since else [])
     return {"log": run(*args, timeout=70).stdout, "now": now}
+
+
+@router.get("/runs")
+def runs(id: str, user: str = Depends(current_user)):
+    """7.9.29: the runs of a container on a schedule, newest first (the last 50 in 31 days, from its service's journal):
+    {name, unit, runs: [{run, start, end, seconds, status, exit_code, signal, reason, lines}]}. status is running, ok,
+    failed, or unknown (the journal no longer has how it ended)."""
+    import re
+    if not re.fullmatch(ID[1:-1], id):
+        raise HTTPException(400, "Invalid container id")
+    try:
+        return json.loads(run("runs", id, timeout=100).stdout)
+    except ValueError:
+        raise HTTPException(500, "The Docker helper returned something unexpected")
+
+
+@router.get("/runlog")
+def runlog(id: str, run_id: str = Query(..., alias="run"), user: str = Depends(current_user)):
+    """7.9.29: what one run wrote, oldest first: {name, run, lines: [{t, text, systemd}], cut}. systemd marks its own lines."""
+    import re
+    if not re.fullmatch(ID[1:-1], id) or not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise HTTPException(400, "Invalid container or run")
+    try:
+        return json.loads(run("runlog", id, run_id, timeout=100).stdout)
+    except ValueError:
+        raise HTTPException(500, "The Docker helper returned something unexpected")
 
 
 # ---- 6.70.0: pull an image, run a new container, remove one (administrators only; see roles.ADMIN_WRITE)

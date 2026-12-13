@@ -13,8 +13,13 @@ problems still show on the Alerts page under muted, but nobody is told).
 
 7.9.18: Podman containers that run as systemd services (7.9.17). systemd restarts such a container by making a new one,
 so its own restart count stays 0: the service's restart count (NRestarts) is added to it, and kept while the service is
-between two containers. A service that systemd gave up on has no container at all; it is reported on its own."""
-import json, re, subprocess, threading, time
+between two containers. A service that systemd gave up on has no container at all; it is reported on its own.
+
+7.9.29: containers on a schedule (7.9.24). Such a container is stopped between its runs, and a failed run leaves its
+service failed, so it used to be reported as "stopped with an error", "is down: its service failed" and, on the Alerts
+page, as a failed systemd unit. Now its last run is what counts: one alert, "The job NAME failed its last run", until a
+run ends well (event container_job_failed, warning, screen containers), linked to its Runs tab."""
+import hashlib, json, re, subprocess, threading, time
 from datetime import datetime, timezone
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -39,7 +44,7 @@ QUIET_CODES = (0, 137, 143)      # ended normally, or by docker stop (SIGKILL af
 
 _lock = threading.Lock()
 _mem = {"sampled": 0, "ok": False, "error": "", "containers": [], "stats": {}, "restarts": {}, "over": {}, "oom": {}, "ncpu": 1,
-        "services": []}
+        "services": [], "jobs": {}}
 
 
 def settings():
@@ -86,6 +91,7 @@ def sample(now=None, cfg=None):
             _mem.update(sampled=int(now), ok=False, error=str(e)[:300])
         return
     cs = h.get("containers", []) if h.get("running") else []
+    jobs = {n: j for n, j in (h.get("jobs") or {}).items() if isinstance(j, dict) and NAME.fullmatch(str(n))}   # 7.9.29
     svcs = {s["name"]: s for s in (h.get("services") or []) if isinstance(s, dict) and s.get("name")}
     for c in cs:                                     # 7.9.18: systemd's restarts of a service count as the container's own
         sv = svcs.get(c.get("name"))
@@ -140,7 +146,17 @@ def sample(now=None, cfg=None):
                 hist.append((now, sv.get("restarts", 0)))
             _mem["restarts"][n] = hist
         _mem.update(sampled=int(now), ok=True, error="", containers=cs, stats=stats, ncpu=_ncpu(),
-                    services=[sv for n, sv in svcs.items() if n not in have])
+                    services=[sv for n, sv in svcs.items() if n not in have], jobs=jobs)
+
+
+def job_units():
+    """7.9.29: the systemd units of the containers on a schedule; alerts.py does not report them as failed units."""
+    with _lock:
+        return {j.get("unit") for j in (_mem.get("jobs") or {}).values() if j.get("unit")}
+
+
+def _pseudo(unit):
+    return hashlib.sha256(("adminpanel-service:" + unit).encode()).hexdigest()
 
 
 def _link(c):
@@ -157,8 +173,21 @@ def findings(now=None, cfg=None):
     with _lock:
         cs, restarts, over, oom = list(_mem["containers"]), dict(_mem["restarts"]), dict(_mem["over"]), dict(_mem["oom"])
         lone = list(_mem.get("services") or [])
+        jobs = dict(_mem.get("jobs") or {})
+    ids = {c["name"]: c["id"] for c in cs}
+    for n, j in sorted(jobs.items()):                 # 7.9.29: a job is judged by its last run
+        if j.get("last_ok") is not False or j.get("running"):
+            continue
+        code = j.get("exit_code")
+        cid = ids.get(n) or _pseudo(j.get("unit") or f"ap-{n}.service")
+        out.append({"kind": "container-health", "container": n, "muted": n in cfg["muted"], "link": f"/container.html?id={cid}#runs",
+                    "id": "ctr-job:" + n, "severity": "warning", "title": f"The job {n} failed its last run" + (f" (code {code})" if code else ""),
+                    "detail": f"Its run at {j.get('last') or 'its last time'} did not end well. The Runs tab on its page shows each run and what it wrote." +
+                              (f" It runs again {j['next']}." if j.get("next") else "")})
     for c in cs:
         n = c["name"]
+        if n in jobs:                                 # 7.9.29: stopped between runs is normal; a failed run is reported above
+            continue
         base = {"kind": "container-health", "container": n, "link": _link(c), "muted": n in cfg["muted"]}
         hist = restarts.get(n, [])
         grew = (hist[-1][1] - hist[0][1]) if len(hist) > 1 else 0
@@ -187,6 +216,8 @@ def findings(now=None, cfg=None):
                         "detail": f"Over {cfg['mem']}% for {int((now - o['mem']) // 60)} minutes. Near the limit, it is stopped for running out of memory."})
     for sv in lone:                                   # 7.9.18: services with no container now
         n, unit = sv["name"], sv.get("unit", "")
+        if n in jobs:                                 # 7.9.29: a job between runs, or after a failed run (reported above)
+            continue
         base = {"kind": "container-health", "container": n, "link": "/containers.html", "muted": n in cfg["muted"]}
         hist = restarts.get(n, [])
         grew = (hist[-1][1] - hist[0][1]) if len(hist) > 1 else 0

@@ -125,12 +125,14 @@ async function job(b, url, title) {
 }
 
 /* ---- tabs */
-const TABS = [["overview", "Overview"], ["log", "Log"], ["stats", "Live use"], ["history", "History"], ["console", "Console"], ["settings", "Settings"], ["backups", "Backups"]];
+const TABS = [["overview", "Overview"], ["runs", "Runs"], ["log", "Log"], ["stats", "Live use"], ["history", "History"], ["console", "Console"], ["settings", "Settings"], ["backups", "Backups"]];
 const ADMIN_TABS = ["console", "backups"];
+const JOB_TABS = ["runs"];                           // 7.9.29: only for a container on a schedule
 function drawTabs() {
   const nav = $("tabs"); nav.hidden = false; nav.replaceChildren();
   for (const [k, label] of TABS) {
     if (ADMIN_TABS.includes(k) && !isAdmin) continue;
+    if (JOB_TABS.includes(k) && !(c && c.schedule)) continue;
     const b = el("button", label); b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(tab === k));
     if (tab === k) b.classList.add("on");
     b.onclick = () => { show(k); history.replaceState(null, "", "#" + k); };
@@ -139,6 +141,7 @@ function drawTabs() {
 }
 function show(k) {
   if (ADMIN_TABS.includes(k) && !isAdmin) k = "overview";
+  if (JOB_TABS.includes(k) && !(c && c.schedule)) k = "overview";
   if (!TABS.some(([x]) => x === k)) k = "overview";
   tab = k; drawTabs();
   for (const [x] of TABS) $("tab-" + x).hidden = x !== k;
@@ -150,6 +153,58 @@ function show(k) {
   if (k === "console") drawConsole();
   if (k === "settings") drawSettings();
   if (k === "backups") drawBackups();
+  if (k === "runs") drawRuns();
+}
+
+/* ---- 7.9.29: the runs of a container on a schedule, from its service's journal: one row a run, and what each run wrote */
+const RUN_WORD = { running: "Running now", ok: "Ended well", failed: "Failed", unknown: "Not known" };
+function runResult(r) {
+  if (r.status === "failed") return "Failed" + (r.exit_code ? ` (code ${r.exit_code})` : r.signal ? ` (stopped by ${r.signal})` : r.reason ? ` (${r.reason})` : "");
+  return RUN_WORD[r.status] || r.status;
+}
+async function drawRuns() {
+  const box = $("tab-runs"); box.replaceChildren();
+  const s = c.schedule || {};
+  box.append(el("p", `It runs ${s.calendar || "on a schedule"}` + (s.next ? `; next ${s.next}` : "") + ". Each run below is one start by its timer " +
+    "(or by Start), as systemd recorded it: when it began, how long it took and how it ended. View shows what that run wrote. " +
+    "The journal keeps the last 31 days here, as far back as this server's journal goes.", "muted"));
+  const bar = el("p"), again = button("Refresh", () => drawRuns());
+  bar.append(again); box.append(bar);
+  const r = await api("/api/containers/runs?id=" + encodeURIComponent(c.id));
+  if (tab !== "runs") return;
+  if (!r.ok) { box.append(el("p", "Could not read its runs: " + (await errText(r)), "crit")); return; }
+  const d = await r.json();
+  if (!d.runs.length) { box.append(el("p", "No runs yet in the journal. Its first run is " + (s.next || "at its next time") + "; Start runs it once now.", "muted")); return; }
+  const fails = d.runs.filter((x) => x.status === "failed").length;
+  box.append(el("p", `${d.runs.length} run${d.runs.length === 1 ? "" : "s"}` + (fails ? `, ${fails} failed` : ", none failed") + ` (${d.unit}).`));
+  const t = el("table"), tb = el("tbody"), out = el("div");
+  t.append(el("thead")); t.tHead.append(el("tr")); for (const h of ["Started", "Took", "Result", "Lines", ""]) t.tHead.rows[0].append(el("th", h));
+  for (const x of d.runs) {
+    const tr = el("tr"), td = el("td");
+    const res = el("td", runResult(x), x.status === "failed" ? "crit" : x.status === "running" ? "warn" : x.status === "ok" ? "" : "muted");
+    td.append(button("View", () => viewRun(x, out)));
+    tr.append(el("td", new Date(x.start * 1000).toLocaleString()), el("td", x.status === "running" ? "so far " + dur(x.seconds) : dur(x.seconds)), res,
+              el("td", String(x.lines)), td);
+    tb.append(tr);
+  }
+  t.append(tb); box.append(t, out);
+}
+async function viewRun(x, out) {
+  out.replaceChildren(el("p", "Reading the run of " + new Date(x.start * 1000).toLocaleString() + "…", "muted"));
+  const r = await api("/api/containers/runlog?id=" + encodeURIComponent(c.id) + "&run=" + encodeURIComponent(x.run));
+  if (!r.ok) { out.replaceChildren(el("p", "Could not read that run: " + (await errText(r)), "crit")); return; }
+  const d = await r.json();
+  const text = d.lines.map((l) => new Date(l.t * 1000).toLocaleTimeString() + "  " + (l.systemd ? "[systemd] " : "") + l.text).join("\n");
+  const h = el("h3", "The run of " + new Date(x.start * 1000).toLocaleString() + ": " + runResult(d.run || x));
+  const dl = button("Download", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" }));
+    a.download = `${c.name}-run-${new Date(x.start * 1000).toISOString().slice(0, 19).replace(/[:T]/g, "-")}.txt`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  const pre = el("pre", text || "(it wrote nothing)"); pre.className = "runlog"; pre.tabIndex = 0;
+  out.replaceChildren(h, el("p", (d.cut ? `The first ${d.cut} lines are left out; ` : "") + "lines marked [systemd] are systemd's own, about starting and ending it.", "muted"), dl, pre);
+  pre.scrollTop = pre.scrollHeight;
 }
 
 /* ---- 6.92.0: backups of this container's folders and volumes, in the server's backup place */
@@ -492,7 +547,7 @@ async function load() {
 (async () => {
   if (!/^[0-9a-f]{64}$/.test(ID)) { $("err").textContent = "No container chosen. Go back to all containers."; return; }
   try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; } } catch (e) {}
-  if (await load()) show((location.hash || "#overview").slice(1));
+  if (await load()) show((location.hash || "#overview").slice(1));   // #runs (7.9.29) is where a failed run's alert leads
 })();
 
 /* ---- 7.9.23: History: CPU, memory and network of this container, a sample a minute, kept seven days (containerhistory.py) */

@@ -383,7 +383,7 @@ def cmd_health():
                         "restart_policy": cut((hc.get("RestartPolicy") or {}).get("Name", ""), 30),
                         "memory_limit": hc.get("Memory") if isinstance(hc.get("Memory"), int) else 0,
                         "project": cut((cfg.get("Labels") or {}).get("com.docker.compose.project", ""), 100)})
-    print(json.dumps({"installed": True, "running": True, "containers": out, "services": svc_health()}))
+    print(json.dumps({"installed": True, "running": True, "containers": out, "services": svc_health(), "jobs": jobs_now()}))
 
 
 PCT = re.compile(r"^\d+(\.\d+)?%$")
@@ -1367,6 +1367,143 @@ def sched_info(name):
             "exit_code": int(sv["ExecMainStatus"]) if sv.get("ExecMainStatus", "").isdigit() else None}
 
 
+# ---- 7.9.29: the runs of a container on a schedule, from its service's journal (one systemd invocation is one run)
+INV_RE = re.compile(r"^[0-9a-f]{32}$")
+RUNS_KEEP = 50
+RUN_LINES = 2000
+EXITED = re.compile(r"code=(exited|killed|dumped), status=(\d+)(?:/([A-Z0-9_]+))?")
+
+
+def _jmsg(e):
+    m = e.get("MESSAGE", "")
+    if isinstance(m, list):                         # journald gives a message that is not text as its bytes
+        m = bytes(x for x in m if isinstance(x, int) and 0 <= x < 256).decode("utf-8", "replace")
+    return CTRL.sub("", ANSI.sub("", m if isinstance(m, str) else ""))
+
+
+def _journal(unit):
+    """The unit's journal of the last 31 days (at most the last 20000 entries), as JSON objects, oldest first."""
+    r = subprocess.run(["journalctl", "-u", unit, "--no-pager", "-o", "json", "--since", "-31d", "-n", "20000"],
+                       capture_output=True, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=90)
+    out = []
+    for line in (r.stdout or "").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
+def _inv(e):
+    """The run an entry belongs to, and whether systemd itself wrote it (Starting, Finished, the exit status)."""
+    if INV_RE.fullmatch(str(e.get("INVOCATION_ID", ""))):
+        return e["INVOCATION_ID"], True
+    if INV_RE.fullmatch(str(e.get("_SYSTEMD_INVOCATION_ID", ""))):
+        return e["_SYSTEMD_INVOCATION_ID"], False
+    return "", False
+
+
+def job_runs(name, entries=None):
+    """Its runs, newest first: {run, start, end, seconds, status (running, ok, failed or unknown), exit_code, signal, reason, lines}."""
+    unit = svc_unit(name)
+    entries = _journal(unit) if entries is None else entries
+    now = dict(x.split("=", 1) for x in systemctl("show", "-p", "InvocationID", "-p", "ActiveState", unit, timeout=20).stdout.splitlines() if "=" in x)
+    runs = {}
+    for e in entries:
+        inv, own = _inv(e)
+        if not inv:
+            continue
+        try:
+            t = int(e.get("__REALTIME_TIMESTAMP", "0")) // 1_000_000
+        except ValueError:
+            continue
+        r = runs.setdefault(inv, {"run": inv, "start": t, "end": t, "exit_code": None, "signal": "", "reason": "", "done": None, "lines": 0})
+        r["start"], r["end"] = min(r["start"], t), max(r["end"], t)
+        if not own:
+            r["lines"] += 1
+            continue
+        msg = _jmsg(e)
+        code, status = str(e.get("EXIT_CODE", "")), str(e.get("EXIT_STATUS", ""))
+        m = EXITED.search(msg)
+        if not code and m:
+            code, status = m.group(1), m.group(3) if m.group(1) != "exited" and m.group(3) else m.group(2)
+        if code == "exited" and status.isdigit():
+            r["exit_code"] = int(status)
+        elif code in ("killed", "dumped") and status:
+            r["signal"] = cut(status, 20)
+        res = str(e.get("UNIT_RESULT", "")) or (re.search(r"Failed with result '([a-z-]+)'", msg) or [None, ""])[1]
+        if res:
+            r["done"], r["reason"] = False, cut(res, 40)
+        elif e.get("JOB_TYPE") == "start" and e.get("JOB_RESULT") in ("done", "failed"):
+            r["done"] = r["done"] if r["done"] is False else e["JOB_RESULT"] == "done"
+        elif r["done"] is None and (msg.startswith("Finished ") or msg.endswith("Deactivated successfully.")):
+            r["done"] = True
+        elif msg.startswith("Failed to start "):
+            r["done"] = False
+    out = []
+    for r in sorted(runs.values(), key=lambda x: x["start"], reverse=True)[:RUNS_KEEP]:
+        if r["run"] == now.get("InvocationID") and now.get("ActiveState") in ("activating", "active", "deactivating"):
+            st = "running"
+        elif r["done"] is False or (r["exit_code"] not in (None, 0)) or r["signal"]:
+            st = "failed"
+        elif r["done"] or r["exit_code"] == 0:
+            st = "ok"
+        else:
+            st = "unknown"
+        out.append({"run": r["run"], "start": r["start"], "end": r["end"], "seconds": r["end"] - r["start"], "status": st,
+                    "exit_code": r["exit_code"], "signal": r["signal"], "reason": "" if st == "ok" else r["reason"], "lines": r["lines"]})
+    return out
+
+
+def cmd_runs(cid):
+    """7.9.29: the runs of a container on a schedule (newest first, the last 50 of 31 days)."""
+    known(cid)
+    name = sched_name(cid)
+    if not name:
+        bad("This container does not run on a schedule.")
+    print(json.dumps({"name": name, "unit": svc_unit(name), "runs": job_runs(name)}))
+
+
+def cmd_runlog(cid, run):
+    """7.9.29: what one run wrote, with systemd's own lines about it (marked), the last 2000 lines."""
+    known(cid)
+    if not INV_RE.fullmatch(run):
+        bad("Not a run.")
+    name = sched_name(cid)
+    if not name:
+        bad("This container does not run on a schedule.")
+    entries = _journal(svc_unit(name))
+    mine = [e for e in entries if _inv(e)[0] == run]
+    if not mine:
+        bad("The journal has nothing of that run (it may be older than the journal keeps).")
+    lines = []
+    for e in mine:
+        try:
+            t = int(e.get("__REALTIME_TIMESTAMP", "0")) / 1_000_000
+        except ValueError:
+            t = 0
+        lines.append({"t": round(t, 3), "text": cut(_jmsg(e), 2000), "systemd": _inv(e)[1]})
+    summary = next((x for x in job_runs(name, entries) if x["run"] == run), None)
+    print(json.dumps({"name": name, "run": summary, "lines": lines[-RUN_LINES:], "cut": max(0, len(lines) - RUN_LINES)}))
+
+
+def jobs_now():
+    """7.9.29: every container on a schedule of the panel's, with how its last run ended (for the alerts)."""
+    out = {}
+    try:
+        names = sorted(f[len(SVC_PREFIX):-len(".timer")] for f in os.listdir(TIMER_DIR) if f.startswith(SVC_PREFIX) and f.endswith(".timer"))
+    except OSError:
+        return out
+    for n in names[:MAX]:
+        if NAME_RE.fullmatch(n) and ours(timer_path(n)):
+            info = sched_info(n)
+            if info:
+                out[n] = {**info, "unit": svc_unit(n)}
+    return out
+
+
 def sched_run(spec, expr):
     """A new container that runs on a schedule: made, not started; the timer starts it."""
     name = spec.get("name") or ""
@@ -1858,6 +1995,10 @@ def main():
         return cmd_logs(*a[1:])
     if len(a) == 3 and a[0] == "recreate":
         return cmd_recreate(a[1], a[2])
+    if len(a) == 2 and a[0] == "runs":                 # 7.9.29
+        return cmd_runs(a[1])
+    if len(a) == 3 and a[0] == "runlog":               # 7.9.29
+        return cmd_runlog(a[1], a[2])
     if len(a) == 3 and a[0] == "schedule":             # 7.9.24
         return cmd_schedule(a[1], a[2])
     if len(a) == 3 and a[0] == "make-service":         # 7.9.19
@@ -1874,7 +2015,7 @@ def main():
         return cmd_limits(*a[1:])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | autoupdate ID BY SECONDS | limits ID MB|- CPUS|- RESTART|- | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | runs ID | runlog ID RUN | autoupdate ID BY SECONDS | limits ID MB|- CPUS|- RESTART|- | check")
 
 
 main()
