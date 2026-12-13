@@ -1359,11 +1359,15 @@ def sched_info(name):
     kv = dict(x.split("=", 1) for x in systemctl("show", "-p", "NextElapseUSecRealtime", "-p", "LastTriggerUSec",
                                                  "-p", "ActiveState", f"{SVC_PREFIX}{name}.timer", timeout=20).stdout.splitlines() if "=" in x)
     sv = dict(x.split("=", 1) for x in systemctl("show", "-p", "Result", "-p", "ExecMainStatus", "-p", "ActiveState",
-                                                 svc_unit(name), timeout=20).stdout.splitlines() if "=" in x)
+                                                 "-p", "ExecMainStartTimestamp", svc_unit(name), timeout=20).stdout.splitlines() if "=" in x)
+    # 7.9.31: the last run is the service's last start, by its timer or by Start (the web's Start, the phone's Run once
+    # now); the timer's LastTriggerUSec alone missed a run started by hand, so its failure raised no alert
+    when = lambda v: "" if (v or "").strip() in ("", "n/a", "0") else v.strip()
+    last = when(sv.get("ExecMainStartTimestamp")) or when(kv.get("LastTriggerUSec"))
+    running = sv.get("ActiveState") in ("activating", "active", "deactivating")
     return {"calendar": cut(m.group(1) if m else "", 100), "next": cut(kv.get("NextElapseUSecRealtime", ""), 60),
-            "last": cut(kv.get("LastTriggerUSec", ""), 60), "on": kv.get("ActiveState") == "active",
-            "running": sv.get("ActiveState") in ("activating", "active"),
-            "last_ok": None if not kv.get("LastTriggerUSec") or kv.get("LastTriggerUSec") in ("n/a", "0") else sv.get("Result") == "success",
+            "last": cut(last, 60), "on": kv.get("ActiveState") == "active", "running": running,
+            "last_ok": None if not last or running else sv.get("Result") == "success",
             "exit_code": int(sv["ExecMainStatus"]) if sv.get("ExecMainStatus", "").isdigit() else None}
 
 
