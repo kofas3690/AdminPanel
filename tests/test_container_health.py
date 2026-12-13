@@ -144,7 +144,8 @@ ch.store["cfg"] = {**ch.DEFAULTS, "enabled": False}
 check(ch.findings(now=T + 9900) == [], "off: nothing")
 world["stats_asked"] = 0
 ch.sample(now=T + 9960)
-check(world["stats_asked"] == 0, "off: docker stats is not asked")
+check(world["stats_asked"] == 1 and ch.findings(now=T + 9960) == [],
+      "off: still one docker stats a minute, for the resource history (7.9.23), but no alerts")
 ch.store["cfg"] = {**ch.DEFAULTS}
 def broken(*a, timeout=90):
     raise RuntimeError("Cannot connect to the Docker daemon")

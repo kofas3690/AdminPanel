@@ -93,11 +93,16 @@ def sample(now=None, cfg=None):
             c["restarts"] = (c.get("restarts") or 0) + (sv.get("restarts") or 0)
             c["service"] = sv.get("unit", "")
     stats = {}
-    if cfg["enabled"] and any(c.get("status") == "running" for c in cs):
+    if any(c.get("status") == "running" for c in cs):  # 7.9.23: also for the resource history, with the alerts off
         try:
             stats = _run("stats", timeout=60).get("stats", {})
         except Exception:
             stats = {}
+        try:
+            import containerhistory, psutil
+            containerhistory.record(now, cs, stats, _ncpu(), psutil.virtual_memory().total)
+        except Exception:
+            pass
     with _lock:
         names = {c["name"] for c in cs} | set(svcs)
         for key in ("restarts", "over", "oom"):
@@ -209,8 +214,7 @@ def watcher():
     time.sleep(45)
     while True:
         try:
-            if settings()["enabled"]:
-                sample()
+            sample()                           # 7.9.23: always, for the resource history; findings() heeds "enabled"
         except Exception:                      # keep the loop alive whatever happens
             pass
         time.sleep(EVERY)

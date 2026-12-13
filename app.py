@@ -111,6 +111,7 @@ from chatalerts import router as chatalerts_router
 from aging import router as aging_router
 from sysctl import router as sysctl_router
 from selinuxpage import router as selinux_router         # 7.9.20
+from containerhistory import router as ctrhistory_router  # 7.9.23
 from sshdconf import router as sshd_router
 from nettools import router as nettools_router
 
@@ -206,6 +207,7 @@ app.include_router(chatalerts_router)
 app.include_router(aging_router)
 app.include_router(sysctl_router)
 app.include_router(selinux_router)
+app.include_router(ctrhistory_router)
 app.include_router(sshd_router)
 app.include_router(nettools_router)
 

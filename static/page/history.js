@@ -1,25 +1,28 @@
 // History graphs for the Overview page: CPU, memory, disk and network, from /api/metrics.
-(function () {
+// 7.9.23: also a container's (its details page): window.apHistory({box, sel, note, url, charts, noteText}).
+window.apHistory = function (o) {
+  o = o || {};
   const NS = "http://www.w3.org/2000/svg";
-  const CHARTS = [
+  const CHARTS = o.charts || [
     { key: "cpu", title: "CPU", unit: "%", max: 100, series: [["cpu", "--d1", "CPU"]] },
     { key: "mem", title: "Memory", unit: "%", max: 100, series: [["mem", "--d2", "Used"]] },
     { key: "disk", title: "Disk (/)", unit: "%", max: 100, series: [["disk", "--d3", "Used"]] },
     { key: "net", title: "Network", unit: "B/s", max: 0, smooth: true, fill: true, series: [["rx", "--d1", "Down"], ["tx", "--d2", "Up"]] },
   ];
   let DATA = { step: 60, points: [] };
-  const box = document.getElementById("hist");
-  const sel = document.getElementById("hrange");
-  const note = document.getElementById("hnote");
+  const box = o.box || document.getElementById("hist");
+  const sel = o.sel || document.getElementById("hrange");
+  const note = o.note || document.getElementById("hnote");
+  const url = o.url || ((rng) => "/api/metrics?rng=" + rng);
   const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
-  function fmtBytes(n) {
+  function fmtBytes(n, plain) {
     if (n == null) return "–";
-    const u = ["B/s", "kB/s", "MB/s", "GB/s"]; let i = 0;
+    const u = plain ? ["B", "kB", "MB", "GB", "TB"] : ["B/s", "kB/s", "MB/s", "GB/s"]; let i = 0;
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
     return (n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i];
   }
-  const fmtVal = (c, v) => v == null ? "–" : c.unit === "%" ? v.toFixed(1) + " %" : fmtBytes(v);
+  const fmtVal = (c, v) => v == null ? "–" : c.unit === "%" ? v.toFixed(1) + " %" : fmtBytes(v, c.unit === "B");
   const span = () => (DATA.points.length ? DATA.points[DATA.points.length - 1].t - DATA.points[0].t : 0);
   function fmtTime(t) {
     const d = new Date(t * 1000);
@@ -54,7 +57,7 @@
     const pts = DATA.points;
     const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": c.title + " history" });
     if (!pts.length) { card.appendChild(svg); return; }
-    let max = c.max;
+    let max = c.maxKey ? DATA[c.maxKey] || 0 : c.max;     // 7.9.23: a container's memory limit, when it has one
     if (!max) { max = 0; for (const p of pts) for (const s of c.series) if (p[s[0]] != null && p[s[0]] > max) max = p[s[0]]; max = niceMax(max * 1.1); }
     const t0 = pts[0].t, t1 = Math.max(pts[pts.length - 1].t, t0 + DATA.step);
     const x = (t) => L + (t - t0) / (t1 - t0) * (W - L - R);
@@ -63,7 +66,7 @@
       svg.appendChild(svgEl("line", { x1: L, x2: W - R, y1: y(max * f), y2: y(max * f), style: "stroke:var(--line)", "stroke-width": 1 }));
     }
     const lab = (txt, xx, yy, anchor) => { const e = svgEl("text", { x: xx, y: yy, "text-anchor": anchor, style: "fill:var(--muted)", "font-size": 10 }); e.textContent = txt; svg.appendChild(e); };
-    lab(c.unit === "%" ? "100 %" : fmtBytes(max), L + 2, T + 9, "start");
+    lab(c.unit === "%" ? max + " %" : fmtBytes(max, c.unit === "B") + (c.maxKey && DATA[c.maxKey] ? " (limit)" : ""), L + 2, T + 9, "start");
     lab(fmtTime(t0), L, H - 4, "start"); lab(fmtTime(t1), W - R, H - 4, "end");
     const gap = DATA.step * 2.5, base = y(0);
     c.series.forEach(([k, color], si) => {
@@ -132,11 +135,11 @@
 
   async function load() {
     let r;
-    try { r = await fetch("/api/metrics?rng=" + sel.value); } catch (e) { return; }
+    try { r = await fetch(url(sel.value)); } catch (e) { return; }
     if (r.status === 401) { location.href = "/login.html"; return; }
     if (!r.ok) { note.textContent = "History is not available."; return; }
     DATA = await r.json();
-    note.textContent = DATA.points.length < 2
+    note.textContent = o.noteText ? o.noteText(DATA) : DATA.points.length < 2
       ? "Collecting data: the first points appear after a couple of minutes. The panel records one sample a minute and keeps seven days."
       : "One point per " + (DATA.step >= 3600 ? DATA.step / 3600 + " h" : DATA.step / 60 + " min") + " (averages). Gaps mean the panel or the machine was not running.";
     redraw();
@@ -145,4 +148,6 @@
   window.addEventListener("resize", redraw);
   build(); load();
   setInterval(() => { if (!document.hidden) load(); }, 60000);
-})();
+  return { load };
+};
+if (document.getElementById("hist") && document.getElementById("hrange")) window.apHistory();   // the Overview

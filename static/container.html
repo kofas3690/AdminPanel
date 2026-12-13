@@ -80,10 +80,22 @@
   <div class="chart"><div class="legend"><span><i class="sw" style="background:var(--ok)"></i>Memory (% of its limit, or of this machine)</span><span class="scale"></span></div><svg id="memchart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Memory use over the last minutes"></svg></div>
   <p class="muted" id="snote">A sample every 5 seconds while this tab is open; the last 10 minutes are kept on this page.</p>
 </section>
+<section id="tab-history" hidden>
+  <div class="histhead">
+    <select id="chrange" title="Time range">
+      <option value="1h">Last hour</option><option value="6h">Last 6 hours</option>
+      <option value="24h" selected>Last 24 hours</option><option value="7d">Last 7 days</option>
+    </select>
+    <span class="muted" id="chpeak"></span>
+  </div>
+  <p id="chnote" class="muted"></p>
+  <div class="hist" id="chist"></div>
+</section>
 <section id="tab-console" hidden></section>
 <section id="tab-settings" hidden></section>
 <section id="tab-backups" hidden></section>
 <script src="/vendor/xterm.js"></script>
 <script src="/vendor/addon-fit.js"></script>
 <script src="/dockercards.js"></script>
+<script src="/page/history.js"></script>
 <script src="/page/container.js"></script>

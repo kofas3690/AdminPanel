@@ -117,7 +117,7 @@ async function job(b, url, title) {
 }
 
 /* ---- tabs */
-const TABS = [["overview", "Overview"], ["log", "Log"], ["stats", "Live use"], ["console", "Console"], ["settings", "Settings"], ["backups", "Backups"]];
+const TABS = [["overview", "Overview"], ["log", "Log"], ["stats", "Live use"], ["history", "History"], ["console", "Console"], ["settings", "Settings"], ["backups", "Backups"]];
 const ADMIN_TABS = ["console", "backups"];
 function drawTabs() {
   const nav = $("tabs"); nav.hidden = false; nav.replaceChildren();
@@ -138,6 +138,7 @@ function show(k) {
   if (k === "overview") drawOverview();
   if (k === "log") startLog();
   if (k === "stats") startStats();
+  if (k === "history") startHistory();
   if (k === "console") drawConsole();
   if (k === "settings") drawSettings();
   if (k === "backups") drawBackups();
@@ -483,3 +484,28 @@ async function load() {
   try { const s = await api("/api/system"); if (s.ok) { const d = await s.json(); isAdmin = !d.panel_role || d.panel_role === "admin"; } } catch (e) {}
   if (await load()) show((location.hash || "#overview").slice(1));
 })();
+
+/* ---- 7.9.23: History: CPU, memory and network of this container, a sample a minute, kept seven days (containerhistory.py) */
+let histView = null;
+function mb(n) { return n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.round(n / 1e6) + " MB"; }
+function startHistory() {
+  if (histView) return histView.load();
+  histView = apHistory({
+    box: $("chist"), sel: $("chrange"), note: $("chnote"),
+    url: (rng) => "/api/containers/history?name=" + encodeURIComponent(c.name) + "&rng=" + rng,
+    charts: [
+      { key: "cpu", title: "CPU (% of this machine)", unit: "%", max: 0, series: [["cpu", "--d1", "CPU"]] },
+      { key: "mem", title: "Memory", unit: "B", max: 0, maxKey: "mem_limit", series: [["mem", "--d2", "Used"]] },
+      { key: "net", title: "Network", unit: "B/s", max: 0, smooth: true, fill: true, series: [["rx", "--d1", "In"], ["tx", "--d2", "Out"]] },
+    ],
+    noteText: (d) => {
+      const pk = d.peak || {};
+      $("chpeak").textContent = pk.mem ? `Highest in this time: memory ${mb(pk.mem)}` + (pk.cpu != null ? `, CPU ${pk.cpu.toFixed(1)} %` : "") +
+        (d.mem_limit ? ` (limit ${mb(d.mem_limit)})` : ". A memory limit of about " + mb(pk.mem * 1.5) + " would leave it room.") : "";
+      return d.points.length < 2
+        ? "Collecting data: a sample is taken once a minute while the container runs, and kept seven days. The first points appear after a couple of minutes."
+        : "One point per " + (d.step >= 3600 ? d.step / 3600 + " h" : d.step / 60 + " min") + " (averages). Gaps mean the container or the panel was not running. " +
+          "The history follows the name, so it goes on after Recreate.";
+    },
+  });
+}
