@@ -12,7 +12,12 @@ run: they are made again without being started (a Podman one only gets the new i
 is nothing running to watch; one in the middle of its run is skipped that day. An update that was rolled back is "held": it is not tried again until
 the registry has yet another version (or an administrator presses Try again), and it is an alert (Alerts page, email
 or chat, the phone: container_update_rolled_back) while it is held. An update that worked is a phone event
-(container_auto_updated). Every run is in the audit log, and the last 50 results are kept for the page."""
+(container_auto_updated). Every run is in the audit log, and the last 50 results are kept for the page.
+
+7.9.33: Update all (on the phone): the same run, now, for every container and stack with a newer image in the last check,
+not only the chosen ones, with the same watching and rolling back. It shares the lock with the daily run, so the two
+never overlap, and it does not count as the day's run. Its progress (which one now, each result) is kept in memory for
+the phone to follow; the last one stays until the next."""
 import json, subprocess, threading, time
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -33,6 +38,7 @@ STACK = r"^[a-z0-9][a-z0-9_-]{0,63}$"
 KEEP = 50
 _lock = threading.Lock()
 _run = {"on": False}
+_progress = {}                                       # 7.9.33: the last run's progress, for the phone to follow
 
 
 def settings():
@@ -112,23 +118,51 @@ def plan(cfg, results, listing, st):
     return todo, skipped
 
 
-def run_once(who="system", ip="-"):
+def everything(results, listing):
+    """7.9.33: Update all: every container (not of a Compose project) and every stack with a newer image."""
+    res = results.get("containers") or {}
+    ups = {n: r for n, r in res.items() if r.get("status") in ("update", "downloaded")}
+    names = {c.get("name") for c in listing}
+    return {"containers": sorted(n for n, r in ups.items() if not r.get("project") and n in names),
+            "stacks": sorted({r["project"] for r in ups.values() if r.get("project")})}
+
+
+def progress():
+    """7.9.33: {on, all, by, started, ended, total, current, done: [...], skipped: [{name, why}]}, or {} before any run."""
+    with _lock:
+        return json.loads(json.dumps(_progress)) if _progress else {}
+
+
+def run_once(who="system", ip="-", all_now=False):
     """One run: check the registries, then update each chosen container and stack that has a newer image. Returns the
-    results (or None when a run is going on already)."""
+    results (or None when a run is going on already). all_now (7.9.33, Update all): every one with a newer image in the
+    last check (checked again only when there is none to trust), and not counted as the day's run."""
     with _lock:
         if _run["on"]:
             return None
         _run["on"] = True
+        _progress.clear()
+        _progress.update(on=True, all=all_now, by=who, started=int(time.time()), ended=0, total=0, current="", done=[], skipped=[])
     try:
         cfg, st = settings(), state()
-        st["last_day"] = _today()
-        _save_state(st)
         import imageupdates, containers
-        imageupdates.run_check(who)
+        if not all_now:
+            st["last_day"] = _today()
+            _save_state(st)
+        if not all_now or not imageupdates.results():
+            with _lock:
+                _progress["current"] = "checking the registries"
+            imageupdates.run_check(who)
         listing = json.loads(containers.run("list", timeout=60).stdout).get("containers", [])
+        if all_now:
+            cfg = {**cfg, **everything(imageupdates.results(), listing)}
         todo, skipped = plan(cfg, imageupdates.results(), listing, st)
+        with _lock:
+            _progress.update(total=len(todo), current="", skipped=[{"name": n, "why": w} for n, w in skipped])
         done = []
         for kind, name, cid, remotes in todo:
+            with _lock:
+                _progress["current"] = f"{kind} {name}"
             if kind == "container":
                 code, lines = _helper(DOCKER, "autoupdate", cid, who, str(cfg["wait"]))
             else:
@@ -146,25 +180,30 @@ def run_once(who="system", ip="-"):
                     imageupdates.forget([name]) if kind == "container" else imageupdates.forget(project=name)
                 except Exception:
                     pass
-            audit(who, ip, "container_auto_update", target=f"{kind} {name}"[:100], ok=code == 0, **({"rolled_back": True} if rolled else {}),
-                  **({"error": why[:200]} if code else {}))
-            _event(r)
+            audit(who, ip, "container_update_all" if all_now else "container_auto_update", target=f"{kind} {name}"[:100], ok=code == 0,
+                  **({"rolled_back": True} if rolled else {}), **({"error": why[:200]} if code else {}))
+            _event(r, all_now)
+            with _lock:
+                _progress["done"].append(r)
         for name, why in skipped:
             done.append({"t": int(time.time()), "kind": "skip", "name": name, "ok": True, "rolled_back": False, "why": why})
+        st = {**state(), "held": st["held"]}           # the history and holds of this run, on today's state as it is now
         st["history"] = (done + st["history"])[:KEEP]
         _save_state(st)
         return done
     finally:
-        _run["on"] = False
+        with _lock:
+            _run["on"] = False
+            _progress.update(on=False, current="", ended=int(time.time()))
 
 
-def _event(r):
+def _event(r, all_now=False):
     """A phone event for an update that worked (a rolled-back one is an alert while it is held)."""
     if not r["ok"]:
         return
     try:
         import mobileevents
-        mobileevents.emit("container_auto_updated", "info", f"{r['name']} was updated automatically",
+        mobileevents.emit("container_auto_updated", "info", f"{r['name']} was updated" + ("" if all_now else " automatically"),
                           "The newest image runs, and it stayed up while it was watched.", "container", r["name"], "containers")
     except Exception:
         pass

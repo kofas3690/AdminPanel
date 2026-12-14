@@ -18,8 +18,12 @@ A container of a Compose project is refused (its stack's Update does that), as t
 
 7.9.30: the runs of a container on a schedule (the web's Runs tab, 7.9.29), for anyone who may view: GET
 /containers/{id}/runs (the last 50 in 31 days, from its service's journal) and GET /containers/{id}/runs/{run} (what that
-run wrote, the last 500 lines, each cut to 500 characters, so a phone is never sent megabytes)."""
-import json, re, threading
+run wrote, the last 500 lines, each cut to 500 characters, so a phone is never sent megabytes).
+
+7.9.33: Update all (capability `container_update_all`: administrators on a full phone). POST /containers/update-all starts
+the automatic update's run (autoupdate.py) for every container and stack with a newer image, one after another, each
+watched and rolled back if it does not stay up; GET /containers/update-all is its progress."""
+import json, re, threading, time
 from typing import Literal
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -149,6 +153,55 @@ def _valid(cid):
     import re
     if not re.fullmatch(ID, cid or ""):
         raise HTTPException(400, "Not a container id")
+
+
+def _progress_out():
+    import autoupdate
+    p = autoupdate.progress()
+    if not p:
+        return {"on": False, "started": 0}
+    done = [{"kind": r.get("kind", ""), "name": r.get("name", ""), "ok": r.get("ok") is True, "rolled_back": r.get("rolled_back") is True,
+             "why": str(r.get("why") or "")[:300], "t": r.get("t", 0)} for r in p.get("done", [])]
+    return {"on": p.get("on") is True, "all": p.get("all") is True, "by": p.get("by", ""), "started": p.get("started", 0), "ended": p.get("ended", 0),
+            "total": p.get("total", 0), "current": p.get("current", ""), "done": done,
+            "skipped": [{"name": x.get("name", ""), "why": str(x.get("why") or "")[:200]} for x in p.get("skipped", [])]}
+
+
+@router.get("/containers/update-all")
+def update_all_progress(request: Request, user: str = Depends(current_user)):
+    """7.9.33: the progress of the last update run (Update all, or the daily automatic one): {on, all, by, started, ended,
+    total, current, done: [{kind, name, ok, rolled_back, why, t}], skipped: [{name, why}]}; {on: false, started: 0} before any."""
+    require(request, user, "view")
+    return reply(request, _progress_out())
+
+
+@router.post("/containers/update-all")
+def update_all(request: Request, user: str = Depends(current_user)):
+    """7.9.33: Update all, now: 202 {...its progress, containers, stacks: what it will update}. 409 while an update run is going on; 400 when no
+    container or stack has a newer image in the last check."""
+    require(request, user, "container_update_all")
+    import autoupdate, imageupdates
+    ph = getattr(request.state, "phone", None) or {}
+    res = imageupdates.results()
+    if not res:
+        raise HTTPException(409, "There is no recent check for newer images. Check now first (Containers, on the web), then Update all.")
+
+    def make():
+        if autoupdate.progress().get("on"):
+            raise HTTPException(409, "An update is going on already. Follow it, or wait until it ends.")
+        listing = containers.listing(user).get("containers", [])
+        want = autoupdate.everything(res, listing)
+        if not (want["containers"] or want["stacks"]):
+            raise HTTPException(400, "No container or stack has a newer image.")
+        threading.Thread(target=autoupdate.run_once, args=(user, request.client.host, True), daemon=True).start()
+        audit(user, request.client.host, "phone_container_update_all", ok=True, containers=len(want["containers"]), stacks=len(want["stacks"]),
+              phone=ph.get("id", ""))
+        for _ in range(20):                           # the run has its progress within a moment
+            if autoupdate.progress().get("on") or autoupdate.progress().get("ended"):
+                break
+            time.sleep(0.05)
+        return 202, {**_progress_out(), "containers": want["containers"], "stacks": want["stacks"]}
+    return idempotent(request, user, "container_update_all", {}, make)
 
 
 @router.get("/containers/{cid}")
@@ -361,3 +414,4 @@ def job_runlog(cid: str, run: str, request: Request, user: str = Depends(current
     lines = [{"t": x.get("t", 0), "text": str(x.get("text", ""))[:500], "systemd": x.get("systemd") is True} for x in d.get("lines", [])]
     keep = lines[-PHONE_RUN_LINES:]
     return reply(request, {"name": d.get("name", ""), "run": d.get("run"), "lines": keep, "cut": int(d.get("cut") or 0) + len(lines) - len(keep)})
+
