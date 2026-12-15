@@ -438,6 +438,17 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `available` is false where there is no `timedatectl` (a container); then nothing else means anything.
 - The alerts `clock_wrong`, `clock_ntp_off` and `clock_unsynced` (section 7) open the `clock` screen since 6.66.0.
 
+**Time servers (since 7.9.36, `features.clock_servers`).** The same as Time servers on the Date & time page (7.9.35).
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /clock` | anyone who may view | also `servers` and `chrony` (below) |
+| `POST /clock/servers` `{servers}` | `clock_servers` (administrators on a full phone); Idempotency-Key | `{servers, reached, clock}`: `clock` is the same as GET, after the change |
+
+- `servers`: the panel's own time servers, used beside the system's own (plain NTP, UDP port 123); empty when there are none. `chrony`: chrony's time servers, up to 20, each `{name, state, words}`: `state` is chrony's mark (`*` in use, `+` usable, `-` usable but not chosen, `?` not reached, `x` seems wrong, `~` too variable) and `words` says it; empty without chrony.
+- `POST /clock/servers` with 1 to 5 host names or addresses sets them (lower-cased); with `[]` it goes back to the system's own. A name that is not a host name or an address is refused (400); more than 5 is 422. The server waits up to 20 seconds for one to answer: `reached` is true when one did, false when none did yet, null when it cannot tell (systemd-timesyncd). A server without chrony or systemd-timesyncd refuses with 400 and the reason.
+- Why: Ubuntu's chrony (25.10 and later) uses NTS time servers only, and NTS needs TCP port 4460 out. Where a network blocks it, no server is reached and the clock never synchronizes; `pool.ntp.org` usually is.
+
 ## 35. Docker containers (since 6.79.0, `features.containers`)
 
 | Call | Who | Answer |

@@ -88,5 +88,46 @@ rows = [x for x in map(json.loads, A.AUDIT.read_text().splitlines()) if x.get("e
 check(len(rows) == 3 and all(x.get("phone") for x in rows) and [x["ok"] for x in rows] == [True, False, True], f"the audit log has each, with the phone: {rows}")
 import mobileevents
 check(mobileevents.classify({"kind": "clock", "id": "clock-far"})[3] == "clock", "the clock alerts open the clock screen")
+
+# ---- 7.9.36: time servers from the phone (Time servers on the Date & time page, 7.9.35)
+OWN = {"v": None}
+clock.own_servers = lambda: {"service": "chrony", "servers": OWN["v"] or [], "where": "/etc/chrony/sources.d/adminpanel.sources"} if OWN["v"] else {"service": "chrony", "servers": [], "where": ""}
+STATE.update(synced="no", t="Mon 2026-11-30 20:51:40 GMT")
+r = pv.get(P); dd = r.json()["data"]
+check(dd["servers"] == [] and len(dd["chrony"]) == 5 and dd["chrony"][0] == {"name": "1.2.3.4", "state": "?", "words": "not reached"}, f"GET has chrony's servers: {dd.get('chrony')}")
+save("clock_unreached_7936", r)
+check(caps(pa)["capabilities"]["clock_servers"] and not caps(po)["capabilities"]["clock_servers"] and not caps(pv)["capabilities"]["clock_servers"]
+      and not caps(pro)["capabilities"]["clock_servers"] and caps(pv)["features"]["clock_servers"] is True, "time servers: administrators on a full phone")
+S = P + "/servers"
+n = len(CALLS)
+check(po.post(S, json={"servers": ["pool.ntp.org"]}, headers=key()).status_code == 403 and pro.post(S, json={"servers": ["pool.ntp.org"]}, headers=key()).status_code == 403, "operator, look-only phone: 403")
+check(pa.post(S, json={"servers": ["pool.ntp.org"]}).status_code == 400, "an Idempotency-Key is required")
+for bad in (["a b"], ["x;reboot"], ["-o"]):
+    check(pa.post(S, json={"servers": bad}, headers=key()).status_code == 400, f"refused: {bad}")
+check(pa.post(S, json={"servers": ["a"] * 6}, headers=key()).status_code == 422 and len(CALLS) == n, "at most 5; nothing ran")
+def helper2(args):
+    CALLS.append(args)
+    if args[-2:] == ["servers", "clear"] or args[-1] == "clear":
+        OWN["v"] = None; return subprocess.CompletedProcess(args, 0, '{"ok": true, "servers": []}\n', "")
+    OWN["v"] = args[5:]; STATE.update(synced="yes")
+    return subprocess.CompletedProcess(args, 0, "waiting\n" + json.dumps({"ok": True, "service": "chrony", "servers": args[5:], "where": "x", "reached": True}) + "\n", "")
+M.run = helper2
+h = key()
+r = pa.post(S, json={"servers": [" Pool.NTP.org ", "", "time.google.com"]}, headers=h); dd = r.json().get("data") or {}
+check(r.status_code == 200 and dd["servers"] == ["pool.ntp.org", "time.google.com"] and dd["reached"] is True and dd["clock"]["servers"] == ["pool.ntp.org", "time.google.com"]
+      and dd["clock"]["synced"], f"set: {r.text[:400]}")
+check(CALLS[-1] == ["/usr/bin/sudo", "-n", "/usr/local/sbin/adminpanel-time", "servers", "set", "pool.ntp.org", "time.google.com"], f"the helper: {CALLS[-1]}")
+save("clock_servers_7936", r)
+check(pa.post(S, json={"servers": [" Pool.NTP.org ", "", "time.google.com"]}, headers=h).headers.get("Idempotent-Replay") == "true", "replayed")
+r = pa.post(S, json={"servers": []}, headers=key()); dd = r.json().get("data") or {}
+check(r.status_code == 200 and dd["servers"] == [] and dd["clock"]["servers"] == [] and CALLS[-1][-2:] == ["servers", "clear"], f"back to the system's own: {r.text[:300]}")
+save("clock_servers_clear_7936", r)
+M.run = lambda args: subprocess.CompletedProcess(args, 2, "", "This server uses ntpsec; time servers can be set for chrony or systemd-timesyncd only\n")
+r = pa.post(S, json={"servers": ["pool.ntp.org"]}, headers=key())
+check(r.status_code == 400 and "ntpsec" in r.json()["error"]["message"], "the helper's refusal: 400 with its words")
+rows = [x for x in map(json.loads, A.AUDIT.read_text().splitlines()) if x.get("event") == "clock_servers"]
+check(len(rows) == 3 and all(x.get("phone") for x in rows) and [x["ok"] for x in rows] == [True, True, False], f"audited with the phone: {rows}")
+contract = open("docs/mobile-api-v1.md").read()
+check("POST /clock/servers" in contract and "`clock_servers`" in contract, "in the contract")
 print("\n".join(fails) if fails else "clock v1 ok")
 sys.exit(1 if fails else 0)

@@ -6,9 +6,14 @@ An operator or administrator on a full phone (capability `clock_fix`) can use th
   resync     restart network time (with chrony: wait for a usable time server, then correct the clock at once)
   from-rtc   set the clock from the hardware clock; the root helper refuses while network time has synchronized the
              clock, and to a date outside 2024-2100
-Idempotency-Key required, as for every change from a phone. The audit log records it with the phone."""
-import subprocess, time
+Idempotency-Key required, as for every change from a phone. The audit log records it with the phone.
+
+7.9.35 + 7.9.36: GET also gives `servers` (the panel's own time servers, beside the system's) and `chrony` (chrony's
+time servers, each with how it is doing). An administrator on a full phone (capability `clock_servers`) can set them with
+POST /api/mobile/v1/clock/servers, as under Time servers on the Date & time page."""
+import re, json, subprocess, time
 from typing import Literal
+from pydantic import Field
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 from auth import current_user
@@ -17,6 +22,8 @@ from mobileapi import router, reply, require, idempotent
 import clock, clockhealth
 
 PROBLEMS = ("", "off", "far", "unsynced")
+STATES = ("*", "+", "-", "?", "x", "~")
+NAME_RE = re.compile(r"[a-z0-9.:-]+")
 
 
 def run(args):
@@ -38,7 +45,30 @@ def view():
         "sources": {"usable": int(src["usable"]), "total": int(src["total"])} if src else None,
         "problem": i.get("problem") if i.get("problem") in PROBLEMS else "",
         "title": str(i.get("title") or "")[:200], "hint": str(i.get("hint") or "")[:600],
+        "servers": own(), "chrony": chrony(i),                      # 7.9.36
     }
+
+
+def own():
+    """7.9.36: the panel's own time servers (Time servers, 7.9.35), or [] when none or unreadable."""
+    try:
+        o = clock.own_servers() or {}
+    except Exception:
+        return []
+    v = o.get("servers")
+    return [str(x)[:253] for x in v[:5] if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def chrony(i):
+    """7.9.36: chrony's time servers [{name, state, words}], up to 20; [] without chrony."""
+    if i.get("service") != "chrony":
+        return []
+    try:
+        rows = clockhealth.chrony_list()
+    except Exception:
+        return []
+    return [{"name": str(r.get("name"))[:253], "state": r.get("state"), "words": str(r.get("words") or "")[:40]}
+            for r in rows[:20] if isinstance(r, dict) and r.get("state") in STATES]
 
 
 @router.get("/clock")
@@ -70,3 +100,41 @@ def fix(body: Fix, request: Request, user: str = Depends(current_user)):
             raise HTTPException(400, msg or "The helper failed")
         return 200, {"action": body.action, "clock": view()}
     return idempotent(request, user, "clock_fix", body.model_dump(), make)
+
+
+class Servers(BaseModel):
+    servers: list[str] = Field(default_factory=list, max_length=5)
+
+
+@router.post("/clock/servers")
+def set_servers(body: Servers, request: Request, user: str = Depends(current_user)):
+    """7.9.36: use these time servers beside the system's own (plain NTP, UDP port 123), or with none, the system's own
+    only. Administrators on a full phone (capability clock_servers). The helper checks every name again."""
+    require(request, user, "clock_servers")
+    names = [n.strip().lower() for n in body.servers if n.strip()]
+    for n in names:
+        if len(n) > 253 or not NAME_RE.fullmatch(n) or n.startswith("-"):
+            raise HTTPException(400, f"{n[:60]} is not a host name or an address")
+    ph = getattr(request.state, "phone", None) or {}
+
+    def make():
+        args = ["servers", "set", *names] if names else ["servers", "clear"]
+        target = " ".join(names)[:200] if names else "the system's own"
+        try:
+            r = run([clock.SUDO, "-n", clock.HELPER, *args])
+        except subprocess.TimeoutExpired:
+            audit(user, request.client.host, "clock_servers", target=target, ok=False, error="timeout", phone=ph.get("id", ""))
+            raise HTTPException(504, "The helper took too long to answer")
+        ok = r.returncode == 0
+        msg = (r.stderr or r.stdout).strip()[:300]
+        audit(user, request.client.host, "clock_servers", target=target, ok=ok, phone=ph.get("id", ""), **({} if ok else {"error": msg[:200]}))
+        if not ok:
+            raise HTTPException(400, msg or "The helper failed")
+        reached = None
+        try:
+            out = json.loads((r.stdout or "").strip().splitlines()[-1])
+            reached = out.get("reached") if isinstance(out.get("reached"), bool) else None
+        except (ValueError, IndexError, AttributeError):
+            pass
+        return 200, {"servers": names, "reached": reached, "clock": view()}
+    return idempotent(request, user, "clock_servers", body.model_dump(), make)
