@@ -277,6 +277,9 @@ class RunSpec(BaseModel):
     service: bool = False                                            # 7.9.17: run by systemd (Podman's Quadlet)
     health: Optional[Health] = None
     schedule: Optional[str] = Field(None, max_length=100, pattern=r"^[A-Za-z0-9*:,./~ -]{1,100}$")   # 7.9.24: a systemd calendar time
+    timeout: int = Field(0, ge=0, le=1440)          # 7.9.34, with a schedule: stopped after this many minutes (0: no limit)
+    retries: int = Field(0, ge=0, le=3)             # 7.9.34: a failed run is tried again this many times
+    retry_wait: int = Field(5, ge=1, le=120)        # 7.9.34: minutes between tries
 
 
 def _run_worker(j, spec, ip, vpn_ports=()):
@@ -329,6 +332,8 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
         spec.pop("health")
     if not spec["schedule"]:
         spec.pop("schedule")
+        for k in ("timeout", "retries", "retry_wait"):           # 7.9.34: only with a schedule
+            spec.pop(k)
     vpn_ports = [p["host"] for p in spec["ports"] if p["ip"] == "vpn"]
     if vpn_ports:                                    # 6.81.0: checked before anything starts
         if any(p["proto"] != "tcp" for p in spec["ports"] if p["ip"] == "vpn"):
@@ -483,6 +488,32 @@ def schedule(body: Schedule, request: Request, user: str = Depends(current_user)
         audit(user, request.client.host, "container_schedule", target=name[:100], ok=False, schedule=body.schedule, error=str(e.detail)[:200])
         raise
     audit(user, request.client.host, "container_schedule", target=name[:100], ok=True, schedule=body.schedule)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"ok": True}
+
+
+class JobLimits(BaseModel):
+    id: str = Field(pattern=ID)
+    timeout: int = Field(0, ge=0, le=1440)
+    retries: int = Field(0, ge=0, le=3)
+    retry_wait: int = Field(5, ge=1, le=120)
+
+
+@router.post("/joblimits")
+def joblimits(body: JobLimits, request: Request, user: str = Depends(current_user)):
+    """7.9.34: a scheduled container's time limit and retries (0 and 0: none). Administrators only (roles.ADMIN_WRITE)."""
+    name = next((c["name"] for c in listing(user).get("containers", []) if c["id"] == body.id), "")
+    if not name:
+        raise HTTPException(404, "Docker has no such container")
+    try:
+        r = run("joblimits", body.id, str(body.timeout), str(body.retries), str(body.retry_wait), timeout=90)
+    except HTTPException as e:
+        audit(user, request.client.host, "container_joblimits", target=name[:100], ok=False, error=str(e.detail)[:200])
+        raise
+    audit(user, request.client.host, "container_joblimits", target=name[:100], ok=True, timeout=body.timeout, retries=body.retries,
+          retry_wait=body.retry_wait)
     try:
         return json.loads(r.stdout)
     except ValueError:

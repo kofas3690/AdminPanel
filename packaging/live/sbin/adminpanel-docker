@@ -708,6 +708,8 @@ def cmd_run():
         return sched_run(spec, expr)
     if isinstance(spec, dict):
         spec.pop("schedule", None)
+    if isinstance(spec, dict) and any(spec.pop(k, 0) for k in ("timeout", "retries", "retry_wait")):   # 7.9.34
+        bad("A time limit and retries are for a container that runs on a schedule.")
     if isinstance(spec, dict) and "service" in spec:  # 7.9.17
         service = spec.pop("service")
         if not isinstance(service, bool):
@@ -1354,9 +1356,168 @@ def sched_drop(name):
     if ENGINE != "podman" and ours(docker_unit_path(name)):
         systemctl("stop", svc_unit(name), timeout=120)
         os.unlink(docker_unit_path(name))
+    job_limits_drop(name)                             # 7.9.34
     systemctl("daemon-reload", timeout=60)
     systemctl("reset-failed", t, svc_unit(name), timeout=30)
     stamp_drop(name)
+
+
+# ---- 7.9.34: a time limit and retries for a container on a schedule, the same for Docker and Podman. A drop-in of the
+# job's service (DROPIN, beside any service: it applies to a Quadlet-made one too) sets the limit (TimeoutStartSec= for
+# Docker's oneshot unit, RuntimeMaxSec= for Podman's running one; either ends the run with the result "timeout") and
+# runs `jobend NAME` after every run (ExecStopPost=). systemd gives it how the run ended; after a failure with tries
+# left it books one more start in WAIT minutes (a transient timer, ap-NAME-retry.timer), counting attempts in a file
+# under JOB_STATE (in /run: a reboot forgets a pending chain). Each attempt is a run of its own in the Runs tab, and
+# jobend's lines ("Attempt 1 of 3 failed; trying again in 5 minutes") are in that run's log. systemd's Restart= is
+# not used: Type=oneshot refuses it before systemd 244 (RHEL 8 has 239), and its start limit could block the next run.
+SELF = "/usr/local/sbin/adminpanel-docker"
+DROPIN = "50-adminpanel-job.conf"
+JOB_STATE = "/run/adminpanel-jobs"
+LIMITS_MARK = "# adminpanel-job: "
+NO_LIMITS = {"timeout": 0, "retries": 0, "retry_wait": 0}
+
+
+def dropin_path(name):
+    return f"{TIMER_DIR}/{svc_unit(name)}.d/{DROPIN}"
+
+
+def retry_unit(name):
+    return f"{SVC_PREFIX}{name}-retry"
+
+
+def limits_ok(timeout, retries, wait):
+    """(timeout, retries, wait) as ints in range, or a refusal."""
+    try:
+        t, r, w = int(timeout or 0), int(retries or 0), int(wait or 0)
+    except (TypeError, ValueError):
+        bad("The time limit, the retries and the wait are whole numbers.")
+    if not 0 <= t <= 1440:
+        bad("The time limit is 1 to 1440 minutes (24 hours), or 0 for none.")
+    if not 0 <= r <= 3:
+        bad("A failed run can be tried again 0 to 3 times.")
+    if r and not 1 <= w <= 120:
+        bad("The wait between tries is 1 to 120 minutes.")
+    return t, r, (w if r else 0)
+
+
+def job_limits(name):
+    """The time limit (minutes, 0: none), retries and wait (minutes) of a job: from its drop-in, or none."""
+    try:
+        with open(dropin_path(name)) as f:
+            head = f.read(2000)
+        if not head.startswith(TIMER_HEAD):
+            return dict(NO_LIMITS)
+        line = next((l for l in head.splitlines() if l.startswith(LIMITS_MARK)), "")
+        d = json.loads(line[len(LIMITS_MARK):])
+        return {k: int(d.get(k) or 0) for k in NO_LIMITS}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return dict(NO_LIMITS)
+
+
+def job_limits_set(name, timeout, retries, wait):
+    """Write (or with no limit and no retries, remove) the job's drop-in, then reload systemd."""
+    t, r, w = limits_ok(timeout, retries, wait)
+    path = dropin_path(name)
+    if not t and not r:
+        try:
+            if open(path).read(len(TIMER_HEAD)) == TIMER_HEAD:
+                os.unlink(path)
+                os.rmdir(os.path.dirname(path))
+        except OSError:
+            pass
+    else:
+        # Docker: when the limit is reached systemd stops "docker start -a"; a container whose first process ignores
+        # SIGTERM (a shell or sleep as PID 1 does) keeps it attached, so it is killed after 20 seconds, not systemd's 90;
+        # jobend then stops the container itself
+        lim = "" if not t else (f"TimeoutStartSec={t}min\nTimeoutStopSec=20s\n" if ENGINE != "podman" else f"RuntimeMaxSec={t}min\n")
+        os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+        with open(path + ".new", "w") as f:
+            f.write(f"{TIMER_HEAD} (7.9.34): the time limit and retries of the container {name}.\n"
+                    f"{LIMITS_MARK}{json.dumps({'timeout': t, 'retries': r, 'retry_wait': w})}\n[Service]\n{lim}"
+                    f"ExecStopPost=-{SELF} jobend {name}\n")
+        os.chmod(path + ".new", 0o644)
+        os.replace(path + ".new", path)
+    systemctl("daemon-reload", timeout=60)
+    return {"timeout": t, "retries": r, "retry_wait": w}
+
+
+def job_limits_drop(name):
+    """With its schedule: the drop-in, a pending retry and its attempt count go too."""
+    systemctl("stop", retry_unit(name) + ".timer", timeout=30)
+    systemctl("reset-failed", retry_unit(name) + ".timer", retry_unit(name) + ".service", timeout=30)
+    for f in (dropin_path(name), os.path.join(JOB_STATE, name)):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+    try:
+        os.rmdir(os.path.dirname(dropin_path(name)))
+    except OSError:
+        pass
+
+
+def cmd_jobend(name):
+    """Run by systemd after each run of a job (ExecStopPost=, as root, never through sudo): stop a Docker container
+    whose run was cut off, and after a failure with tries left, book the next try."""
+    if not NAME_RE.fullmatch(name or "") or not ours(timer_path(name)):
+        return
+    lim = job_limits(name)
+    res = os.environ.get("SERVICE_RESULT", "")
+    state = os.path.join(JOB_STATE, name)
+    if res == "success":
+        try:
+            os.unlink(state)
+        except OSError:
+            pass
+        return
+    if ENGINE != "podman":                             # "docker start -a" was stopped; the container may still run
+        docker("stop", "-t", "10", name, timeout=60)
+    if res == "timeout" and lim["timeout"]:
+        print(f"It ran longer than its time limit of {lim['timeout']} minutes, so it was stopped.", flush=True)
+    total = lim["retries"] + 1
+    try:
+        n = max(1, min(int(open(state).read().strip() or 1), total))
+    except (OSError, ValueError):
+        n = 1
+    if n < total:
+        os.makedirs(JOB_STATE, mode=0o700, exist_ok=True)
+        with open(state, "w") as f:
+            f.write(str(n + 1))
+        ru = retry_unit(name)
+        systemctl("stop", ru + ".timer", timeout=30)
+        systemctl("reset-failed", ru + ".timer", ru + ".service", timeout=30)
+        r = subprocess.run(["systemd-run", f"--unit={ru}", f"--on-active={lim['retry_wait']}min", "--timer-property=AccuracySec=1s",
+                            "--timer-property=RemainAfterElapse=no", f"--description=AdminPanel retry of the container {name}",
+                            "/usr/bin/systemctl", "start", "--no-block", svc_unit(name)],
+                           capture_output=True, text=True, errors="replace", env=ENV, stdin=subprocess.DEVNULL, timeout=60)
+        if r.returncode == 0:
+            print(f"Attempt {n} of {total} failed; trying again in {lim['retry_wait']} minutes (attempt {n + 1}).", flush=True)
+        else:
+            print(f"Attempt {n} of {total} failed, and the next try could not be booked: {cut((r.stderr or r.stdout).strip(), 200)}", flush=True)
+    else:
+        try:
+            os.unlink(state)
+        except OSError:
+            pass
+        if total > 1:
+            print(f"Attempt {n} of {total} failed; no more tries until its next time.", flush=True)
+
+
+def cmd_joblimits(cid, timeout, retries, wait):
+    """7.9.34: change a job's time limit and retries (0 0 0: none)."""
+    known(cid)
+    name = sched_name(cid)
+    if not name:
+        bad("This container does not run on a schedule.")
+    print(json.dumps(job_limits_set(name, timeout, retries, wait)))
+
+
+def retry_at(name):
+    """When a booked retry starts, in systemd's words, or ''."""
+    kv = dict(x.split("=", 1) for x in systemctl("show", "-p", "ActiveState", "-p", "NextElapseUSecRealtime", retry_unit(name) + ".timer",
+                                                 timeout=20).stdout.splitlines() if "=" in x)
+    v = (kv.get("NextElapseUSecRealtime") or "").strip()
+    return cut(v, 60) if kv.get("ActiveState") == "active" and v not in ("", "n/a", "0") else ""
 
 
 def sched_info(name):
@@ -1377,10 +1538,13 @@ def sched_info(name):
     when = lambda v: "" if (v or "").strip() in ("", "n/a", "0") else v.strip()
     last = when(sv.get("ExecMainStartTimestamp")) or when(kv.get("LastTriggerUSec"))
     running = sv.get("ActiveState") in ("activating", "active", "deactivating")
+    lim = job_limits(name)                            # 7.9.34
     return {"calendar": cut(m.group(1) if m else "", 100), "next": cut(kv.get("NextElapseUSecRealtime", ""), 60),
             "last": cut(last, 60), "on": kv.get("ActiveState") == "active", "running": running,
             "last_ok": None if not last or running else sv.get("Result") == "success",
-            "exit_code": int(sv["ExecMainStatus"]) if sv.get("ExecMainStatus", "").isdigit() else None}
+            "exit_code": int(sv["ExecMainStatus"]) if sv.get("ExecMainStatus", "").isdigit() else None,
+            "timed_out": sv.get("Result") == "timeout" and not running, **lim,
+            "retry_at": retry_at(name) if lim["retries"] else ""}
 
 
 # ---- 7.9.29: the runs of a container on a schedule, from its service's journal (one systemd invocation is one run)
@@ -1526,6 +1690,7 @@ def sched_run(spec, expr):
     if not name:
         bad("A container that runs on a schedule needs a name.")
     norm, nxt = calendar(expr)
+    limits = limits_ok(spec.pop("timeout", 0), spec.pop("retries", 0), spec.pop("retry_wait", 0))   # 7.9.34, checked before anything is made
     if (spec.get("restart") or "no") != "no":
         bad("A container that runs on a schedule runs until it finishes: its restart policy must be Never.")
     if os.path.lexists(timer_path(name)) or os.path.lexists(svc_path(name)) or container_by_name(name):
@@ -1565,6 +1730,10 @@ def sched_run(spec, expr):
         elif cid:
             docker("rm", cid, timeout=60)
         raise
+    if limits[0] or limits[1]:
+        job_limits_set(name, *limits)
+        print(("" if not limits[0] else f"It is stopped after {limits[0]} minutes. ") +
+              ("" if not limits[1] else f"A failed run is tried again up to {limits[1]} times, {limits[2]} minutes apart."), flush=True)
     print(f"Made, not started: it runs {norm}, next on {nxt}. Start runs it once now.", flush=True)
     print("RESULT " + json.dumps({"id": cid if ID_RE.fullmatch(cid) else pseudo_id(svc_unit(name))}), flush=True)
 
@@ -2012,6 +2181,10 @@ def main():
         return cmd_logs(*a[1:])
     if len(a) == 3 and a[0] == "recreate":
         return cmd_recreate(a[1], a[2])
+    if len(a) == 2 and a[0] == "jobend":               # 7.9.34: run by systemd after each run, as root
+        return cmd_jobend(a[1])
+    if len(a) == 5 and a[0] == "joblimits":            # 7.9.34
+        return cmd_joblimits(a[1], a[2], a[3], a[4])
     if len(a) == 2 and a[0] == "runs":                 # 7.9.29
         return cmd_runs(a[1])
     if len(a) == 3 and a[0] == "runlog":               # 7.9.29
@@ -2032,7 +2205,7 @@ def main():
         return cmd_limits(*a[1:])
     if len(a) == 2 and a[0] in VERBS:
         return cmd_action(a[0], a[1])
-    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | runs ID | runlog ID RUN | autoupdate ID BY SECONDS | limits ID MB|- CPUS|- RESTART|- | check")
+    die("usage: list | start ID | stop ID | restart ID | logs ID [LINES [SINCE]] | recreate ID BY | overview | inspect ID | stats | pull IMAGE | run (JSON on stdin) | remove ID | exec ID SHELL | health | runs ID | runlog ID RUN | joblimits ID MIN RETRIES WAIT | jobend NAME | autoupdate ID BY SECONDS | limits ID MB|- CPUS|- RESTART|- | check")
 
 
 main()

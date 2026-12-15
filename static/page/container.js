@@ -53,6 +53,7 @@ function drawHead() {
   a.append(run ? button("Stop", (b) => act("stop", b)) : button("Start", (b) => act("start", b)), button("Restart", (b) => act("restart", b)));
   if (isAdmin) a.append(button("Recreate", recreate, "Download the newest version of its image and make the container again with the same settings"));
   if (isAdmin && c.schedule) a.append(button("Change schedule", changeSchedule, "Change when it runs, or end the schedule"));   // 7.9.24
+  if (isAdmin && c.schedule) a.append(button("Time limit and retries", changeLimits, "Stop a run that takes too long; try a failed run again"));   // 7.9.34
   if (isAdmin && c.can_service) a.append(button("Make it a service", makeService, "Let systemd run it: started at boot and restarted, with the same settings (Podman's Quadlet)"));   // 7.9.19
   if (isAdmin && !run) a.append(button("Remove", remove));
   const u = c.update || {};                         // 6.80.0: a newer version of its image
@@ -159,6 +160,7 @@ function show(k) {
 /* ---- 7.9.29: the runs of a container on a schedule, from its service's journal: one row a run, and what each run wrote */
 const RUN_WORD = { running: "Running now", ok: "Ended well", failed: "Failed", unknown: "Not known" };
 function runResult(r) {
+  if (r.status === "failed" && r.reason === "timeout") return "Timed out (stopped: it took too long)";    // 7.9.34
   if (r.status === "failed") return "Failed" + (r.exit_code ? ` (code ${r.exit_code})` : r.signal ? ` (stopped by ${r.signal})` : r.reason ? ` (${r.reason})` : "");
   return RUN_WORD[r.status] || r.status;
 }
@@ -284,7 +286,10 @@ function drawOverview() {
     ["Checked", c.healthcheck ? `every ${c.healthcheck.interval} s; unhealthy after ${c.healthcheck.retries} failures in a row` : ""],
     ["Health", s.health ? s.health + (s.failing_streak ? `, ${s.failing_streak} checks failed in a row` : "") : ""],
     ["Schedule", c.schedule ? "runs " + c.schedule.calendar + (c.schedule.next && c.schedule.next !== "n/a" ? "; next " + c.schedule.next : "") +
-      (c.schedule.last && c.schedule.last !== "n/a" ? "; last " + c.schedule.last + (c.schedule.last_ok === false ? " (failed)" : c.schedule.last_ok ? " (ok)" : "") : "") : ""],
+      (c.schedule.last && c.schedule.last !== "n/a" ? "; last " + c.schedule.last + (c.schedule.last_ok === false ? (c.schedule.timed_out ? " (stopped: too long)" : " (failed)") : c.schedule.last_ok ? " (ok)" : "") : "") +
+      (c.schedule.retry_at ? "; trying again " + c.schedule.retry_at : "") : ""],
+    ["Time limit", c.schedule && c.schedule.timeout ? `${c.schedule.timeout} minutes a run` : ""],                                   // 7.9.34
+    ["Retries", c.schedule && c.schedule.retries ? `a failed run is tried again up to ${c.schedule.retries} times, ${c.schedule.retry_wait} minutes apart` : ""],
     ["Service", c.service && !c.schedule ? c.service + " (systemd starts it at boot and restarts it; Podman removes the container when it stops)" : ""],
     ["Compose project", c.compose_project], ["Command", c.command && c.command.length ? code(c.command.join(" ")) : ""],
     ["Runs as", c.user || "root (the image's default)"], ["Folder", c.workdir], ["Host name", c.hostname], ["Network mode", c.network_mode],
@@ -576,6 +581,27 @@ function startHistory() {
 }
 
 /* ---- 7.9.24: a scheduled container's times */
+async function changeLimits(b) {                     // 7.9.34
+  const s = c.schedule;
+  const t = prompt(`Stop a run of "${c.name}" after how many minutes? 0 for no limit (a run then stops after 12 hours at the latest).`, String(s.timeout || 0));
+  if (t === null) return;
+  const r = prompt("If a run fails (or is stopped), try it again how many times? 0 to 3.", String(s.retries || 0));
+  if (r === null) return;
+  let w = s.retry_wait || 5;
+  if (+r > 0) {
+    const v = prompt("How many minutes between tries? 1 to 120.", String(w));
+    if (v === null) return;
+    w = v;
+  }
+  const body = { id: c.id, timeout: Math.round(+t), retries: Math.round(+r), retry_wait: Math.round(+w) };
+  if (![body.timeout, body.retries, body.retry_wait].every(Number.isFinite)) { $("err").textContent = "Type whole numbers."; return; }
+  b.disabled = true; $("err").textContent = "";
+  const res = await post("/api/containers/joblimits", body);
+  b.disabled = false;
+  if (!res.ok) { $("err").textContent = await errText(res); return; }
+  load();
+}
+
 async function changeSchedule(b) {
   const v = prompt(`When should "${c.name}" run? A systemd calendar time, such as:\n  daily\n  hourly\n  *-*-* 03:30:00   (every day at 03:30)\n  Mon..Fri *-*-* 18:00:00\n  Sun *-*-* 04:00:00\n\nType off to end the schedule (the container stays, and Start still runs it).`, c.schedule.calendar);
   if (v === null || !v.trim() || v.trim() === c.schedule.calendar) return;

@@ -23,11 +23,12 @@ import json, os, shutil, sqlite3, subprocess, sys, time, traceback
 
 HELPER = "/usr/local/sbin/adminpanel-docker"
 PANEL = "/opt/adminpanel"
-JOB, SVC, HIST = "apcheck-job", "apcheck-svc", "apcheck-hist"
+JOB, SVC, HIST, LIM = "apcheck-job", "apcheck-svc", "apcheck-hist", "apcheck-lim"
 DIR = "/srv/apcheck-test"
 IMAGE = "alpine:3.20"
 REPORT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "apcheck-report.txt")
 results, log = [], []
+VER = None
 
 
 def say(text=""):
@@ -91,10 +92,11 @@ def cleanup():
     except Exception as e:
         have = {}
         say(f"(could not list: {e})")
-    for n in (JOB, SVC, HIST):
+    for n in (JOB, SVC, HIST, LIM):
         if n in have:
             helper("remove", have[n]["id"], timeout=180)
-    for f in (f"/etc/systemd/system/ap-{JOB}.timer", f"/etc/systemd/system/ap-{JOB}.service"):
+    for f in (f"/etc/systemd/system/ap-{JOB}.timer", f"/etc/systemd/system/ap-{JOB}.service", f"/etc/systemd/system/ap-{LIM}.timer",
+              f"/etc/systemd/system/ap-{LIM}.service"):
         if os.path.exists(f):
             say(f"(left behind, removing: {f})")
             sh("systemctl", "disable", "--now", os.path.basename(f))
@@ -105,7 +107,7 @@ def cleanup():
         now = listing()
     except Exception:
         now = {}
-    left = [n for n in (JOB, SVC, HIST) if n in now]
+    left = [n for n in (JOB, SVC, HIST, LIM) if n in now]
     mark("PASS" if not left and not os.path.exists(f"/etc/systemd/system/ap-{JOB}.timer") else "FAIL", "everything apcheck made is gone",
          ", ".join(left))
 
@@ -143,7 +145,7 @@ def main():
         print("Run it as root: sudo python3 apcheck.py")
         return 2
     if "--clean" in sys.argv[1:]:                     # only remove what an earlier, interrupted check left
-        say("Removing what an earlier check left (only apcheck-job, apcheck-svc, apcheck-hist and /srv/apcheck-test)")
+        say("Removing what an earlier check left (only apcheck-job, apcheck-svc, apcheck-hist, apcheck-lim and /srv/apcheck-test)")
         cleanup()
         return 0
     say(f"AdminPanel real-server check, {time.strftime('%Y-%m-%d %H:%M:%S %Z')}")
@@ -163,10 +165,12 @@ def main():
     if not os.path.exists(HELPER):
         mark("FAIL", "the panel's helper is installed", HELPER + " is missing")
         return 1
+    global VER
     try:
         ver = tuple(int(x) for x in open(f"{PANEL}/VERSION").read().strip().split(".")[:3])
     except (OSError, ValueError):
         ver = None
+    VER = ver
     if ver is not None and ver < (7, 9, 29):
         mark("FAIL", "the panel is 7.9.29 or newer", ".".join(map(str, ver)) + ": update it first (sudo apt install --only-upgrade adminpanel, "
              "or sudo dnf upgrade adminpanel), then run this again. Nothing was tested or changed.")
@@ -179,7 +183,7 @@ def main():
     except Exception as e:
         mark("FAIL", "list answers", str(e))
         return 1
-    if JOB in have or SVC in have or HIST in have or os.path.exists(DIR):
+    if JOB in have or SVC in have or HIST in have or LIM in have or os.path.exists(DIR):
         mark("FAIL", "nothing named apcheck is here yet", f"{JOB}, {SVC} or {DIR} is left from an earlier check: run  sudo python3 apcheck.py --clean  then this again")
         return 1
     try:
@@ -194,6 +198,10 @@ def main():
         os.makedirs(DIR, exist_ok=True)
         os.chmod(DIR, 0o755)                       # nosec B103: an ordinary folder for the test container to read, removed at the end
         jobs_part(podman)
+        if VER and VER >= (7, 9, 34):
+            limits_part()
+        else:
+            mark("SKIP", "time limit and retries (7.9.34)", "the panel is older")
         if podman:
             service_part()
         else:
@@ -285,6 +293,63 @@ def jobs_part(podman):
     if ch:
         ids = panel_alerts()["ids"]
         mark("PASS" if not [i for i in ids if JOB in i] else "FAIL", "the alert is gone after a good run", ", ".join(i for i in ids if JOB in i) or "none")
+
+
+def limits_part():
+    say("\n== A time limit and a retry (7.9.34): a run of 5 minutes, stopped after 1, tried again once after 1 more")
+    spec = {"image": IMAGE, "name": LIM, "restart": "no", "by": "apcheck", "command": ["sh", "-c", "echo long run starts; sleep 300; echo should never get here"],
+            "schedule": "*-*-* 04:19:00", "timeout": 1, "retries": 1, "retry_wait": 1}
+    rc, out = helper("run", stdin=json.dumps(spec), timeout=600)
+    mark("PASS" if rc == 0 else "FAIL", "made with a time limit and a retry", "" if rc == 0 else out.strip()[-300:])
+    if rc != 0:
+        return
+    c = listing().get(LIM) or {}
+    s = c.get("schedule") or {}
+    mark("PASS" if s.get("timeout") == 1 and s.get("retries") == 1 and s.get("retry_wait") == 1 else "FAIL", "the list shows its limits", json.dumps(s)[:200])
+    unit = f"ap-{LIM}.service"
+    sh("systemctl", "start", "--no-block", unit)
+    st = wait_unit(unit, 150)
+    mark("PASS" if st == "failed" else "FAIL", "stopped after its minute", st)
+    time.sleep(3)
+    cid = (listing().get(LIM) or {}).get("id", c.get("id", ""))
+    runs = helper_json("runs", cid).get("runs", [])
+    r1 = runs[0] if runs else {}
+    mark("PASS" if r1.get("status") == "failed" and r1.get("reason") == "timeout" and 55 <= r1.get("seconds", 0) <= 120 else "FAIL",
+         "Runs: Timed out, after about a minute", json.dumps(r1)[:300])
+    j = (helper_json("health").get("jobs") or {}).get(LIM, {})
+    mark("PASS" if j.get("retry_at") and j.get("timed_out") else "FAIL", "a retry is booked", json.dumps(j)[:300])
+    try:
+        ids = panel_alerts()["ids"]
+        mark("PASS" if f"ctr-job:{LIM}" not in ids else "FAIL", "no alert while a retry is booked", ", ".join(i for i in ids if LIM in i) or "none")
+    except Exception as e:
+        mark("FAIL", "the panel's alert code ran", str(e)[:300])
+    if r1.get("run"):
+        texts = [l["text"] for l in helper_json("runlog", cid, r1["run"]).get("lines", [])]
+        mark("PASS" if any("Attempt 1 of 2 failed; trying again in 1 minutes" in t for t in texts) and any("time limit of 1 minutes" in t for t in texts) else "FAIL",
+             "its log says why and when it tries again", " | ".join(texts[-4:])[:300])
+    say("(waiting for the retry: about 2 minutes)")
+    end = time.time() + 240
+    while time.time() < end:
+        runs = helper_json("runs", cid).get("runs", [])
+        if len(runs) >= 2 and runs[0].get("status") in ("failed", "ok"):
+            break
+        time.sleep(5)
+    mark("PASS" if len(runs) >= 2 and runs[0].get("reason") == "timeout" else "FAIL", "the retry ran, and was stopped too",
+         " / ".join(f"{x.get('status')} {x.get('reason')}" for x in runs[:3]))
+    time.sleep(3)
+    j = (helper_json("health").get("jobs") or {}).get(LIM, {})
+    mark("PASS" if not j.get("retry_at") else "FAIL", "no more tries after the last", json.dumps(j)[:300])
+    if runs and runs[0].get("run"):
+        texts = [l["text"] for l in helper_json("runlog", cid, runs[0]["run"]).get("lines", [])]
+        mark("PASS" if any("Attempt 2 of 2 failed; no more tries" in t for t in texts) else "FAIL", "its log says it gave up", " | ".join(texts[-3:])[:300])
+    try:
+        ids = panel_alerts()["ids"]
+        mark("PASS" if f"ctr-job:{LIM}" in ids else "FAIL", "now the alert comes", ", ".join(i for i in ids if LIM in i) or "none")
+    except Exception as e:
+        mark("FAIL", "the panel's alert code ran", str(e)[:300])
+    rc, out = helper("remove", cid, timeout=180)
+    _, ls = sh("ls", f"/etc/systemd/system/ap-{LIM}.service.d", quiet=True)
+    mark("PASS" if rc == 0 and not os.path.exists(f"/etc/systemd/system/ap-{LIM}.service.d") else "FAIL", "removed with its drop-in", ls.strip()[:200])
 
 
 def service_part():

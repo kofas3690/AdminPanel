@@ -339,10 +339,13 @@ function schedRows() {
   $("nschedmore").hidden = !(k === "daily" || k === "weekly" || k === "custom");
   $("nschedday").hidden = k !== "weekly"; $("nschedtime").hidden = !(k === "daily" || k === "weekly"); $("nschedcal").hidden = k !== "custom";
   $("nschedhelp").hidden = !k;
+  $("nschedlim").hidden = !k;                                                      // 7.9.34
+  $("nretrywrap").hidden = !k || $("nretries").value === "0";
   if (k) $("nrestart").value = "no";                 // a job runs until it finishes
   $("nrestart").disabled = !!k;
 }
 $("nsched").onchange = schedRows;
+$("nretries").onchange = schedRows;
 /* 7.9.18: the health check's ready-made commands (they run in the container's sh) */
 function healthHttp(p) { return `curl -fsS -o /dev/null http://localhost:${p}/ || wget -q -O /dev/null http://localhost:${p}/ || exit 1`; }
 function healthTcp(p) { return `nc -z 127.0.0.1 ${p} 2>/dev/null || bash -c 'echo > /dev/tcp/127.0.0.1/${p}' 2>/dev/null || exit 1`; }
@@ -426,7 +429,13 @@ async function startNew() {
   }
   const sched = schedValue();                                                       // 7.9.24
   if ($("nsched").value && !sched) { $("nerr").textContent = "Type the schedule, for example Mon..Fri *-*-* 02:30:00."; return; }
-  if (sched) { spec.schedule = sched; spec.restart = "no"; }
+  if (sched) {
+    spec.schedule = sched; spec.restart = "no";
+    const t = Math.round(+$("ntimeout").value || 0), rt = +$("nretries").value, w = Math.round(+$("nretrywait").value || 5);   // 7.9.34
+    if (!(t >= 0 && t <= 1440)) { $("nerr").textContent = "The time limit is 0 to 1440 minutes."; return; }
+    if (rt && !(w >= 1 && w <= 120)) { $("nerr").textContent = "The wait between tries is 1 to 120 minutes."; return; }
+    Object.assign(spec, { timeout: t, retries: rt, retry_wait: w });
+  }
   if (sched && !spec.name) { $("nerr").textContent = "A container that runs on a schedule needs a name."; return; }
   if (!sched && !$("nsvcrow").hidden && $("nsvc").checked) spec.service = true;      // 7.9.17
   if (spec.service && !spec.name) { $("nerr").textContent = "A container that runs as a service needs a name."; return; }
@@ -436,6 +445,8 @@ async function startNew() {
   const lines = [`Start a container from ${spec.image}` + (spec.name ? ` called ${spec.name}` : "") + "?"];
   if (spec.health) lines.push(`  health check every ${spec.health.interval} s: ${spec.health.cmd}`);
   if (spec.schedule) lines.push(`  not started now: it runs on the schedule ${spec.schedule}`);
+  if (spec.schedule && spec.timeout) lines.push(`  stopped if a run takes more than ${spec.timeout} minutes`);
+  if (spec.schedule && spec.retries) lines.push(`  a failed run is tried again up to ${spec.retries} times, ${spec.retry_wait} minutes apart`);
   if (spec.service) lines.push(`  as the service ap-${spec.name}.service` + (spec.restart === "no" ? "" : ", started at boot"));
   for (const p of spec.ports) lines.push(`  port ${p.host} on ${p.ip === "vpn" ? "the VPN only (" + vpnInfo.address + ")" : p.ip ? "this machine only" : "all addresses"} → ${p.container}/${p.proto}`);
   for (const v of spec.volumes) lines.push(`  ${v.source} → ${v.target}${v.read_only ? " (read only)" : ""}`);

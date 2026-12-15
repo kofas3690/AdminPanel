@@ -176,13 +176,16 @@ def findings(now=None, cfg=None):
         jobs = dict(_mem.get("jobs") or {})
     ids = {c["name"]: c["id"] for c in cs}
     for n, j in sorted(jobs.items()):                 # 7.9.29: a job is judged by its last run
-        if j.get("last_ok") is not False or j.get("running"):
-            continue
+        if j.get("last_ok") is not False or j.get("running") or j.get("retry_at"):
+            continue                                  # 7.9.34: a booked retry is not a failure yet
         code = j.get("exit_code")
+        timed = j.get("timed_out") and j.get("timeout")
         cid = ids.get(n) or _pseudo(j.get("unit") or f"ap-{n}.service")
         out.append({"kind": "container-health", "container": n, "muted": n in cfg["muted"], "link": f"/container.html?id={cid}#runs",
-                    "id": "ctr-job:" + n, "severity": "warning", "title": f"The job {n} failed its last run" + (f" (code {code})" if code else ""),
-                    "detail": f"Its run at {j.get('last') or 'its last time'} did not end well. The Runs tab on its page shows each run and what it wrote." +
+                    "id": "ctr-job:" + n, "severity": "warning", "title": f"The job {n} failed its last run" + (f" (stopped after its time limit of {j['timeout']} minutes)" if timed
+                                                                                  else f" (code {code})" if code else ""),
+                    "detail": f"Its run at {j.get('last') or 'its last time'} did not end well" +
+                              (f", after {j['retries'] + 1} tries" if j.get("retries") else "") + ". The Runs tab on its page shows each run and what it wrote." +
                               (f" It runs again {j['next']}." if j.get("next") else "")})
     for c in cs:
         n = c["name"]

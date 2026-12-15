@@ -27,7 +27,7 @@ ADMIN_ONLY = ("/api/terminal", "/api/fs", "/api/auditlog", "/api/ipallow", "/api
 ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
                "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",
                "/api/fleet", "/api/remote", "/api/hosts", "/api/freespace", "/api/selfupdate", "/api/selinux",
-               "/api/containers/pull", "/api/containers/run", "/api/containers/remove", "/api/containers/recreate", "/api/containers/make-service", "/api/containers/schedule",
+               "/api/containers/pull", "/api/containers/run", "/api/containers/remove", "/api/containers/recreate", "/api/containers/make-service", "/api/containers/schedule", "/api/containers/joblimits",
                "/api/images/prune-unused", "/api/containers/logos", "/api/containers/updates/settings",
                "/api/containers/vpnports", "/api/containers/health/settings",
                "/api/containers/autoupdate", "/api/containers/limits")                                     # 6.88.0: settings, run now, try again       # 6.70.0 (6.75.0 prune-unused): Docker access is the same as root
