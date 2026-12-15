@@ -42,6 +42,40 @@ function show(d) {
   if (document.activeElement !== $("host")) $("host").value = d.hostname;
   fillZones(); tick();
   health(d.health);
+  servers(d);
+}
+
+/* 7.9.35: the time servers in use, and the panel's own beside the system's */
+function servers(d) {
+  const sv = d.servers;
+  $("tsbox").hidden = !sv || !["chrony", "systemd-timesyncd"].includes(sv.service);
+  if ($("tsbox").hidden) return;
+  const list = $("tslist"); list.textContent = "";
+  if (d.chrony && d.chrony.length) {
+    const ul = document.createElement("ul");
+    for (const s of d.chrony) {
+      const li = document.createElement("li");
+      li.textContent = `${s.name}: ${s.words || s.state}`;
+      if (s.state === "?" || s.state === "x") li.className = "bad";
+      ul.appendChild(li);
+    }
+    list.append(Object.assign(document.createElement("p"), { textContent: "chrony's time servers now:" }), ul);
+  }
+  const own = sv.servers || [];
+  $("tsown").textContent = own.length ? `The panel's own, beside the system's: ${own.join(", ")} (${sv.where}).` : "Only this system's own time servers are used.";
+  $("tsclear").hidden = !own.length;
+  if (document.activeElement !== $("tsnames") && !$("tsnames").value) $("tsnames").value = own.join(" ");
+}
+async function setServers(names) {
+  $("tsset").disabled = $("tsclear").disabled = $("cwplain").disabled = true;
+  say(true, names.length ? "Adding the time servers and waiting for an answer…" : "Going back to the system's own time servers…");
+  try {
+    const d = await post("/api/clock/servers", { servers: names });
+    show(d);
+    say(true, names.length ? (d.synced ? "Added. The clock is synchronised." : "Added. If the clock is not synchronised in a minute, the network may block UDP port 123 too.")
+                           : "Back to the system's own time servers.");
+  } catch (e) { say(false, e.message); }
+  $("tsset").disabled = $("tsclear").disabled = $("cwplain").disabled = false;
 }
 
 /* 6.65.0: a clock that is wrong breaks sign-in codes, certificates and update signatures; say so, with the fix */
@@ -53,6 +87,7 @@ function health(h) {
   $("cwhint").textContent = h.hint + (h.sources ? ` (time servers usable: ${h.sources.usable} of ${h.sources.total})` : "");
   $("cwrtc").hidden = h.problem !== "far";
   $("cwresync").hidden = h.problem === "off";
+  $("cwplain").hidden = !(h.problem === "unsynced" && h.sources && h.sources.total && !h.sources.usable);   // 7.9.35
 }
 async function load() { try { show(await api("/api/clock")); } catch (e) { say(false, e.message); } }
 
@@ -74,6 +109,15 @@ $("cwrtc").onclick = async () => {
   if (!confirm("Set this server's clock from its hardware clock? Do this when the hardware clock is right (usual after a virtual machine was paused).")) return;
   try { show(await post("/api/clock/from-rtc", {})); say(true, "The clock was set from the hardware clock. Now restart network time."); } catch (e) { say(false, e.message); }
 };
+$("tsset").onclick = () => {
+  const names = $("tsnames").value.split(/[\s,]+/).filter(Boolean);
+  if (!names.length) { say(false, "Type at least one time server, such as pool.ntp.org."); return; }
+  if (names.length > 5) { say(false, "At most 5 time servers."); return; }
+  if (!confirm("Use these time servers beside this system's own?\n\n" + names.join("\n"))) return;
+  setServers(names);
+};
+$("tsclear").onclick = () => { if (confirm("Stop using the panel's time servers, and use only this system's own?")) setServers([]); };
+$("cwplain").onclick = () => { if (confirm("Add pool.ntp.org (plain NTP, UDP port 123) beside this system's own time servers?")) setServers(["pool.ntp.org"]); };
 $("hsave").onclick = async () => {
   const h = $("host").value.trim().toLowerCase(); if (!h || h === S.hostname) return;
   if (!confirm("Change the hostname from " + S.hostname + " to " + h + "?")) return;

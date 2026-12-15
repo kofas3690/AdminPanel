@@ -22,7 +22,8 @@ time; there is no box to type a time into, because a hand-set clock drifts and b
 <div id="clockwarn" class="busybox" hidden>
   <p id="cwtitle"></p>
   <div id="cwhint"></div>
-  <p class="row"><button id="cwresync">Restart network time</button> <button id="cwrtc" hidden>Set the clock from the hardware clock</button></p>
+  <p class="row"><button id="cwresync">Restart network time</button> <button id="cwrtc" hidden>Set the clock from the hardware clock</button>
+    <button id="cwplain" hidden>Add plain NTP servers (pool.ntp.org)</button></p>
 </div>
 
 <div class="card">
@@ -37,6 +38,16 @@ time; there is no box to type a time into, because a hand-set clock drifts and b
   <div class="row"><button id="ntpbtn">…</button></div>
   <p class="muted">Network time (NTP) sets the clock from time servers over the internet. It needs a time service such as
   systemd-timesyncd or chrony on this machine.</p>
+  <div id="tsbox" hidden>
+    <h3>Time servers</h3>
+    <div id="tslist"></div>
+    <p id="tsown"></p>
+    <div class="row"><input id="tsnames" placeholder="pool.ntp.org" maxlength="300" style="min-width:18em" aria-label="Time servers" autocomplete="off">
+      <button id="tsset">Use these too</button> <button id="tsclear" hidden>Back to the system's own</button></div>
+    <p class="muted">Up to 5 names or addresses, separated by spaces. They are used beside this system's own time servers, with plain
+    NTP (UDP port 123). That helps where the system's own cannot be reached: Ubuntu's chrony uses NTS, which needs TCP port 4460
+    out, and some networks block it. Administrators only.</p>
+  </div>
 </div>
 
 <div class="card">

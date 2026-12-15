@@ -233,6 +233,12 @@ for t in "${optional[@]}"; do
     fi
     have "${t%%:*}" || note "${t#*:} is not installed, so that feature is unavailable"
 done
+# 7.9.35: Time servers on the Date & time page set chrony's or systemd-timesyncd's servers, so one of them is needed
+if have chronyc || [ -x /usr/lib/systemd/systemd-timesyncd ] || [ -x /lib/systemd/systemd-timesyncd ]; then
+    ok "network time: $(have chronyc && echo chrony || echo systemd-timesyncd) (Time servers on the Date & time page can add servers to it)"
+else
+    note "no chrony or systemd-timesyncd: Time servers on the Date & time page will not work. Run: $INSTALL chrony"
+fi
 # optional: a logo of this distribution for the sign-in page (the panel ships no logos of its own)
 if (cd /opt/adminpanel 2>/dev/null && /opt/adminpanel/.venv/bin/python -c "import distrologo,sys; sys.exit(0 if distrologo.info()['path'] else 1)") >/dev/null 2>&1; then
     ok "a logo of this distribution was found for the sign-in page"

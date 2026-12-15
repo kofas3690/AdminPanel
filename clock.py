@@ -4,7 +4,7 @@ Reading uses timedatectl as the panel's own account, which needs no privileges. 
 helper that re-checks every value. The time itself is never set by hand: with network time on, the machine
 keeps it right, and a hand-set time is a common cause of certificate and login trouble.
 """
-import re, socket, subprocess, time
+import json, re, socket, subprocess, time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import Literal
@@ -50,9 +50,24 @@ def status(user: str = Depends(current_user)):
         health = clockhealth.info()
     except Exception:
         health = None
+    try:
+        import clockhealth
+        chrony = clockhealth.chrony_list() if (health or {}).get("service") == "chrony" else []
+    except Exception:
+        chrony = []
     return {"available": bool(p), "now": int(time.time()), "timezone": p.get("Timezone", ""), "health": health,
+            "servers": own_servers(), "chrony": chrony,                                  # 7.9.35
             "ntp": p.get("NTP") == "yes", "can_ntp": p.get("CanNTP") == "yes", "synced": p.get("NTPSynchronized") == "yes",
             "rtc_local": p.get("LocalRTC") == "yes", "hostname": socket.gethostname(), "zones": zones()}
+
+
+def own_servers():
+    """7.9.35: the panel's own time servers, beside the system's: {service, servers, where}, or None."""
+    try:
+        r = subprocess.run([SUDO, "-n", HELPER, "servers", "show"], capture_output=True, text=True, timeout=15, env=ENV, stdin=subprocess.DEVNULL)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return None
 
 
 def call(request, user, event, target, *args):
@@ -101,6 +116,23 @@ def set_host(body: Host, request: Request, user: str = Depends(current_user)):
 def resync(request: Request, user: str = Depends(current_user)):
     """6.65.0: restart network time (and with chrony, step the clock to the servers' time at once)."""
     return call(request, user, "clock_resync", "-", "resync")
+
+
+class Servers(BaseModel):
+    servers: list[str] = Field(default_factory=list, max_length=5)
+
+
+@router.post("/servers")
+def set_servers(body: Servers, request: Request, user: str = Depends(current_user)):
+    """7.9.35: use these time servers beside the system's own (plain NTP, UDP port 123), or with none, go back to the
+    system's own only. Administrators only (roles.ADMIN_WRITE). The helper checks every name."""
+    names = [n.strip().lower() for n in body.servers if n.strip()]
+    for n in names:
+        if len(n) > 253 or not re.fullmatch(r"[a-z0-9.:-]+", n):
+            raise HTTPException(400, f"{n[:60]} is not a host name or an address")
+    if names:
+        return call(request, user, "clock_servers", " ".join(names)[:200], "servers", "set", *names)
+    return call(request, user, "clock_servers", "the system's own", "servers", "clear")
 
 
 @router.post("/from-rtc")

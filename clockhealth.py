@@ -68,6 +68,18 @@ def chrony_sources():
     return sum(1 for r in rows if r[1] in ("*", "+")), len(rows)
 
 
+STATE_WORDS = {"*": "in use", "+": "usable", "-": "usable, not chosen", "?": "not reached", "x": "seems wrong", "~": "too unsteady"}
+
+
+def chrony_list():
+    """7.9.35: chrony's time servers with how each is doing: [{name, state, words}], at most 20; [] when none or no chrony."""
+    rc, out = _run([CHRONYC, "-n", "-c", "sources"], 6)
+    if rc != 0:
+        return []
+    rows = [l.split(",") for l in out.splitlines() if l.count(",") >= 2]
+    return [{"name": r[2][:100], "state": r[1][:1], "words": STATE_WORDS.get(r[1][:1], "")} for r in rows if r[0] in ("^", "=")][:20]
+
+
 def info(now=None):
     p = _props()
     now = time.time() if now is None else now
@@ -101,7 +113,8 @@ def info(now=None):
         if src is not None and src[1] and not src[0]:
             hint = (f"chrony reaches none of its {src[1]} time servers in a usable way. Restart network time on the Date & time page "
                     "(or: sudo systemctl restart chrony), then check: chronyc sources should show a line starting with ^*. "
-                    "If all stay ^?, the network may block NTS (TCP port 4460 out).")
+                    "If all stay ^?, the network may block NTS (TCP port 4460 out): then add plain NTP servers (UDP port 123) under "
+                    "Time servers on the Date & time page.")
         else:
             hint = "Restart network time on the Date & time page, or: sudo systemctl restart " + (svc or "chrony") + ". Check with: timedatectl"
     return {"available": bool(p), "ntp": ntp, "synced": synced, "service": svc, "rtc_offset": rtc_offset,

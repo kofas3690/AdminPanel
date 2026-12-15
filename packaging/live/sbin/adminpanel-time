@@ -3,7 +3,7 @@
 
 Every value is checked here, as root, whatever the panel sent: a time zone must be one that timedatectl lists,
 a hostname must be a valid name, and nothing is passed through a shell."""
-import json, os, re, socket, subprocess, sys, tempfile
+import json, os, re, shutil, socket, subprocess, sys, tempfile
 
 TIMEDATECTL = "/usr/bin/timedatectl"
 HOSTNAMECTL = "/usr/bin/hostnamectl"
@@ -110,6 +110,155 @@ def cmd_resync():
     print(json.dumps({"ok": True, "service": svc, "stepped": stepped}))
 
 
+# ---- 7.9.35: time servers of the panel's own, beside the system's. Ubuntu's chrony (from 25.10) uses NTS servers only,
+# which need TCP port 4460 out; where that is blocked chrony never synchronizes. Plain NTP servers (UDP port 123) are
+# added in a file of their own, so the system's own stay and "Back to the system's own" only removes that file:
+#   chrony with a sourcedir under /etc (Debian, Ubuntu): SOURCES_D/adminpanel.sources, then chronyc reload sources
+#   chrony with a confdir: CONFDIR/adminpanel.conf, then a restart
+#   chrony otherwise (Fedora, RHEL): a marked block at the end of chrony.conf, then a restart
+#   systemd-timesyncd: /etc/systemd/timesyncd.conf.d/50-adminpanel.conf, then a restart
+ETC = "/etc/"                                    # a sourcedir or confdir is used only under /etc (not /run's DHCP one)
+CHRONY_CONFS = ("/etc/chrony/chrony.conf", "/etc/chrony.conf")
+TIMESYNCD_DROPIN = "/etc/systemd/timesyncd.conf.d/50-adminpanel.conf"
+OWN = "adminpanel"
+MARK = "# AdminPanel time servers (7.9.35)"
+BEGIN, END = MARK + ": begin", MARK + ": end"
+SERVER_RE = re.compile(r"(" + LABEL + r"(\." + LABEL + r")+|\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]{2,39})")
+MAX_SERVERS = 5
+
+
+def chrony_conf():
+    return next((c for c in CHRONY_CONFS if os.path.isfile(c)), "")
+
+
+def chrony_dirs(conf):
+    """(sourcedir, confdir) under /etc named by chrony.conf, or ''."""
+    src = cdir = ""
+    try:
+        for line in open(conf):
+            w = line.split()
+            if len(w) >= 2 and w[0] in ("sourcedir", "confdir") and w[1].startswith(ETC) and ".." not in w[1]:
+                if w[0] == "sourcedir" and not src:
+                    src = w[1]
+                if w[0] == "confdir" and not cdir:
+                    cdir = w[1]
+    except OSError:
+        pass
+    return src, cdir
+
+
+def _write(path, text):
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    with open(path + ".new", "w") as f:
+        f.write(text)
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+def _strip_block(text):
+    out, skip = [], False
+    for line in text.split("\n"):
+        if line.strip() == BEGIN:
+            skip = True
+            continue
+        if line.strip() == END:
+            skip = False
+            continue
+        if not skip:
+            out.append(line)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def servers_now():
+    """The panel's own time servers, and where they are kept: {service, servers, where}."""
+    svc = _active_time_service()
+    if svc == "systemd-timesyncd":
+        try:
+            line = next((l for l in open(TIMESYNCD_DROPIN) if l.startswith("NTP=")), "")
+            return {"service": svc, "servers": line[4:].split(), "where": TIMESYNCD_DROPIN}
+        except OSError:
+            return {"service": svc, "servers": [], "where": ""}
+    conf = chrony_conf()
+    if svc != "chrony" or not conf:
+        return {"service": svc, "servers": [], "where": ""}
+    src, cdir = chrony_dirs(conf)
+    for path in ([os.path.join(src, OWN + ".sources")] if src else []) + ([os.path.join(cdir, OWN + ".conf")] if cdir else []) + [conf]:
+        try:
+            text = open(path).read()
+        except OSError:
+            continue
+        if path == conf:
+            if BEGIN not in text:
+                continue
+            text = text[text.index(BEGIN):text.index(END)] if END in text else ""
+        names = [l.split()[1] for l in text.splitlines() if l.split()[:1] in (["server"], ["pool"]) and len(l.split()) > 1]
+        if names:
+            return {"service": svc, "servers": names, "where": path}
+    return {"service": svc, "servers": [], "where": ""}
+
+
+def cmd_servers(names):
+    """Use these time servers beside the system's own, or with none, go back to the system's own only."""
+    names = [n.strip().lower() for n in names if n.strip()]
+    if len(names) > MAX_SERVERS:
+        die(f"At most {MAX_SERVERS} time servers")
+    for n in names:
+        if len(n) > 253 or not SERVER_RE.fullmatch(n):
+            die(f"{n[:60]} is not a host name or an address")
+    svc = _active_time_service()
+    if svc not in ("chrony", "systemd-timesyncd"):
+        die("Time servers can be chosen here for chrony and systemd-timesyncd. " +
+            ("Turn network time on first." if not svc else f"This server uses {svc}."))
+    if svc == "systemd-timesyncd":
+        if names:
+            _write(TIMESYNCD_DROPIN, f"{MARK}: the panel's time servers; the system's own stay as fallback.\n[Time]\nNTP={' '.join(names)}\n")
+        elif os.path.exists(TIMESYNCD_DROPIN):
+            os.unlink(TIMESYNCD_DROPIN)
+        run([SYSTEMCTL, "restart", "systemd-timesyncd.service"])
+    else:
+        conf = chrony_conf()
+        src, cdir = chrony_dirs(conf)
+        lines = "".join(f"{'pool' if 'pool' in n.split('.') else 'server'} {n} iburst\n" for n in names)
+        head = f"{MARK}: plain NTP (UDP port 123) beside the system's own servers. Remove this file to stop using them.\n"
+        if src:
+            path = os.path.join(src, OWN + ".sources")
+            if names:
+                _write(path, head + lines)
+            elif os.path.exists(path):
+                os.unlink(path)
+            r = subprocess.run([CHRONYC, "reload", "sources"], capture_output=True, text=True, timeout=15, env=ENV, stdin=subprocess.DEVNULL)
+            if r.returncode != 0:
+                run([SYSTEMCTL, "restart", "chrony.service"])
+        elif cdir:
+            path = os.path.join(cdir, OWN + ".conf")
+            if names:
+                _write(path, head + lines)
+            elif os.path.exists(path):
+                os.unlink(path)
+            run([SYSTEMCTL, "restart", "chronyd.service" if os.path.exists("/usr/lib/systemd/system/chronyd.service") else "chrony.service"])
+        else:
+            with open(conf) as f:
+                text = _strip_block(f.read())
+            if names:
+                text += f"\n{BEGIN}\n{head}{lines}{END}\n"
+            if not os.path.exists(conf + ".adminpanel-orig"):
+                shutil.copy2(conf, conf + ".adminpanel-orig")      # the file as it was before the panel first changed it
+            _write(conf, text)
+            run([SYSTEMCTL, "restart", "chronyd.service" if os.path.exists("/usr/lib/systemd/system/chronyd.service") else "chrony.service"])
+    synced = False
+    if svc == "chrony" and os.path.exists(CHRONYC) and names:
+        import time
+        for _ in range(10):                      # a few seconds for the new servers to answer
+            time.sleep(2)
+            r = subprocess.run([CHRONYC, "-n", "-c", "sources"], capture_output=True, text=True, timeout=10, env=ENV, stdin=subprocess.DEVNULL)
+            if any(l.split(",")[1:2] in (["*"], ["+"]) for l in r.stdout.splitlines()):
+                synced = True
+                break
+        if synced:
+            subprocess.run([CHRONYC, "makestep"], capture_output=True, text=True, timeout=10, env=ENV, stdin=subprocess.DEVNULL)
+    print(json.dumps({"ok": True, **servers_now(), "reached": synced}))
+
+
 def cmd_from_rtc():
     """6.65.0: set the system clock from the hardware clock, only while network time has not synchronized it (a
     synchronized clock is better than any hardware clock) and only to a plausible date."""
@@ -145,9 +294,16 @@ def main():
         return cmd_resync()
     if a == ["from-rtc"]:
         return cmd_from_rtc()
+    if len(a) >= 1 and a[0] == "servers":             # 7.9.35: servers clear | servers set NAME...
+        if a[1:] == ["clear"]:
+            return cmd_servers([])
+        if len(a) >= 3 and a[1] == "set":
+            return cmd_servers(a[2:])
+        if a[1:] == ["show"]:
+            return print(json.dumps(servers_now()))
     if a == ["check"]:
         return print(json.dumps({"ok": True, "timedatectl": os.path.exists(TIMEDATECTL)}))
-    die("usage: timezone ZONE | ntp on|off | hostname NAME | resync | from-rtc | check")
+    die("usage: timezone ZONE | ntp on|off | hostname NAME | resync | from-rtc | servers set NAME... | servers clear | servers show | check")
 
 
 main()
