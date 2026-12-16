@@ -41,7 +41,7 @@ service is listed with an id of its own (the sha256 of its unit's name), which e
 7.9.26: recreate and autoupdate know containers on a schedule (7.9.24). One doing its scheduled run is left alone; one
 waiting is made again without being started (any stopped container is: "create", not "run" then "stop"), and its
 schedule stays. A Podman service on a schedule is never restarted: the image is downloaded for its next run."""
-import hashlib, json, os, re, subprocess, sys, time
+import contextlib, hashlib, io, json, os, re, subprocess, sys, time
 
 DOCKER = "/usr/bin/docker"
 PODMAN = "/usr/bin/podman"
@@ -334,8 +334,28 @@ def cmd_inspect(cid):
         "can_service": bool(not svc and services_ok() and not (cfg.get("Labels") or {}).get("com.docker.compose.project")
                             and not ours(timer_path(str(c.get("Name") or "").lstrip("/")))),   # 7.9.19
         "schedule": sched_info(str(c.get("Name") or "").lstrip("/")) if NAME_RE.fullmatch(str(c.get("Name") or "").lstrip("/")) else None,   # 7.9.24
+        "recreate_blocked": recreate_blocked(c, svc),   # 7.9.38: what Recreate would refuse, said before it is pressed
         "env": env_items(cfg.get("Env")), "ports": ports, "networks": nets, "mounts": mounts, "labels": labels,
         "service": svc[0] if svc else ""}))
+
+
+def recreate_blocked(c, svc):
+    """7.9.38: what Recreate would refuse for this container ("ulimits", "devices"...), from the same check it runs
+    (spec_from), so the page can say so before Recreate is pressed. [] when nothing blocks it, and for a service (it
+    makes its container from its file) or a Compose container (its stack is updated instead). A failed check blocks
+    nothing: Recreate itself still checks."""
+    if svc or ((c.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.project"):
+        return []
+    try:
+        r = docker("image", "inspect", str(c.get("Image", "")), timeout=30)
+        img = json.loads(r.stdout)[0] if r.returncode == 0 else None
+        if not isinstance(img, dict):
+            return []
+        with contextlib.redirect_stderr(io.StringIO()):
+            _spec, _labels, probs = spec_from(c, img)
+    except (Exception, SystemExit):
+        return []
+    return [cut(str(p), 120) for p in dict.fromkeys(probs)][:10]
 
 
 def health_view(hc):

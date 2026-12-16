@@ -51,17 +51,24 @@ function drawHead() {
   $("hsub").textContent = [c.image, c.compose_project ? "Compose: " + c.compose_project : "", run ? "up since " + when(s.started) : s.finished && !s.finished.startsWith("0001-") ? "stopped " + when(s.finished) : ""].filter(Boolean).join(" · ");
   const a = $("hacts"); a.replaceChildren();
   a.append(run ? button("Stop", (b) => act("stop", b)) : button("Start", (b) => act("start", b)), button("Restart", (b) => act("restart", b)));
-  if (isAdmin) a.append(button("Recreate", recreate, "Download the newest version of its image and make the container again with the same settings"));
+  const blocked = (c.recreate_blocked || []).join("; ");   // 7.9.38: what Recreate would refuse, said before it is pressed
+  if (isAdmin) {
+    const rb = button("Recreate", recreate, blocked ? `It cannot be recreated from the panel, because it has ${blocked}` : "Download the newest version of its image and make the container again with the same settings");
+    rb.disabled = !!blocked;
+    a.append(rb);
+  }
   if (isAdmin && c.schedule) a.append(button("Change schedule", changeSchedule, "Change when it runs, or end the schedule"));   // 7.9.24
   if (isAdmin && c.schedule) a.append(button("Time limit and retries", changeLimits, "Stop a run that takes too long; try a failed run again"));   // 7.9.34
   if (isAdmin && c.can_service) a.append(button("Make it a service", makeService, "Let systemd run it: started at boot and restarted, with the same settings (Podman's Quadlet)"));   // 7.9.19
   if (isAdmin && !run) a.append(button("Remove", remove));
   const u = c.update || {};                         // 6.80.0: a newer version of its image
-  $("updnote").hidden = !(u.status === "update" || u.status === "downloaded");
+  const newer = u.status === "update" || u.status === "downloaded";
+  $("updnote").hidden = !(newer || (blocked && isAdmin));
   if (!$("updnote").hidden) {
-    $("updnote").replaceChildren(el("b", u.status === "downloaded" ? "A newer version of its image is downloaded already. " : "A newer version of its image is available. "),
+    const cannot = `It cannot be recreated from the panel, because it has ${blocked}. Recreate it on the command line (or with Compose) instead.`;
+    $("updnote").replaceChildren(...(newer ? [el("b", u.status === "downloaded" ? "A newer version of its image is downloaded already. " : "A newer version of its image is available. ")] : []),
       document.createTextNode(c.compose_project ? `It belongs to the Compose project ${c.compose_project}: update it there (Update on its stack, or Pull images then Apply).`
-        : isAdmin ? "Recreate makes the container again from it, with the same settings." : "An administrator can Recreate it to use it."));
+        : blocked ? cannot : isAdmin ? "Recreate makes the container again from it, with the same settings." : "An administrator can Recreate it to use it."));
   }
 }
 async function act(action, b) {

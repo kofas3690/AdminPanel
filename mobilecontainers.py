@@ -238,6 +238,8 @@ def one(cid: str, request: Request, user: str = Depends(current_user)):
         p["vpn"] = vpn.get(hp) if p.get("host_ip") == "127.0.0.1" else None
     out["open"] = open_links(out.get("ports") or [], out.get("image") or "", vpn) if (c.get("state") or {}).get("status") == "running" else []   # 7.9.25
     out["schedule"] = _sched(c.get("schedule"))        # 7.9.27
+    rb = c.get("recreate_blocked")                     # 7.9.38: what Recreate would refuse, said before it is pressed
+    out["recreate_blocked"] = [str(x)[:120] for x in rb[:10] if isinstance(x, str)] if isinstance(rb, list) else []
     out["update"] = None
     try:
         import imageupdates                            # 6.82.0: what the daily check found for its image
