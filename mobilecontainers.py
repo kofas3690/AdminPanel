@@ -8,7 +8,7 @@ no values of environment variables (names only), since a value can be a password
 
 7.9.27: a container's resource history (the web's History tab, 7.9.23) at GET /containers/{id}/history?rng=1h|6h|24h|7d,
 and its schedule (7.9.24): `schedule` in the list and the details (when it runs, next, last, how the last run ended), and
-POST /containers/{id}/schedule to change or end it (capability `container_schedule`: administrators on a full phone, as
+POST /containers/{id}/schedule to change or end it, and (7.9.37) POST /containers/{id}/joblimits for its time limit and retries (capability `container_schedule`: administrators on a full phone, as
 on the web; with an Idempotency-Key, in the audit log with the phone).
 
 7.9.28: Recreate on the phone (capability `container_recreate`: administrators on a full phone, as on the web). POST
@@ -111,7 +111,15 @@ def _sched(x):
     words = lambda v: "" if str(v or "") in ("", "n/a", "0") else str(v)[:60]
     return {"calendar": str(x.get("calendar"))[:100], "next": words(x.get("next")), "last": words(x.get("last")),
             "last_ok": x.get("last_ok") if isinstance(x.get("last_ok"), bool) else None, "running": bool(x.get("running")),
-            "on": bool(x.get("on")), "exit_code": x.get("exit_code") if isinstance(x.get("exit_code"), int) else None}
+            "on": bool(x.get("on")), "exit_code": x.get("exit_code") if isinstance(x.get("exit_code"), int) else None,
+            # 7.9.37: the time limit and retries (7.9.34): minutes, tries, minutes between; 0 and 0 for none
+            "timeout": _bound(x.get("timeout"), 1440), "retries": _bound(x.get("retries"), 3),
+            "retry_wait": _bound(x.get("retry_wait"), 120) if _bound(x.get("retries"), 3) else 0,
+            "timed_out": x.get("timed_out") is True, "retry_at": words(x.get("retry_at"))}
+
+
+def _bound(v, hi):
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= hi else 0
 
 
 def _row(c, s):
@@ -345,6 +353,40 @@ def set_schedule(cid: str, body: ScheduleBody, request: Request, user: str = Dep
         now = next((c for c in containers.listing(user).get("containers", []) if c["id"] == cid), None)
         return 200, {"schedule": _sched((now or {}).get("schedule")), "container": _row(now, None) if now else None}
     return idempotent(request, user, "container_schedule:" + cid, body.model_dump(), make)
+
+
+class LimitsBody(BaseModel):
+    timeout: int = Field(0, ge=0, le=1440)          # minutes; 0: no time limit
+    retries: int = Field(0, ge=0, le=3)             # tries after a failed run
+    retry_wait: int = Field(5, ge=1, le=120)        # minutes between tries
+
+
+@router.post("/containers/{cid}/joblimits")
+def set_limits(cid: str, body: LimitsBody, request: Request, user: str = Depends(current_user)):
+    """7.9.37: a scheduled container's time limit and retries (7.9.34's Time limit and retries), for those who may change
+    its schedule (container_schedule). Answers {schedule, container} as POST /schedule does."""
+    require(request, user, "container_schedule")
+    _valid(cid)
+    ph = getattr(request.state, "phone", None) or {}
+    now = next((c for c in containers.listing(user).get("containers", []) if c["id"] == cid), None)
+    if not now:
+        raise HTTPException(404, "Docker has no such container")
+    name = now.get("name", "")
+    if not _sched(now.get("schedule")):
+        raise HTTPException(400, f"{name} does not run on a schedule; a time limit and retries are for jobs on a schedule")
+    wait = body.retry_wait if body.retries else 5
+
+    def make():
+        try:
+            containers.run("joblimits", cid, str(body.timeout), str(body.retries), str(wait), timeout=90)
+        except HTTPException as e:
+            audit(user, request.client.host, "container_joblimits", target=name[:100], ok=False, phone=ph.get("id", ""), error=str(e.detail)[:200])
+            raise
+        audit(user, request.client.host, "container_joblimits", target=name[:100], ok=True, timeout=body.timeout, retries=body.retries,
+              retry_wait=wait, phone=ph.get("id", ""))
+        after = next((c for c in containers.listing(user).get("containers", []) if c["id"] == cid), None)
+        return 200, {"schedule": _sched((after or {}).get("schedule")), "container": _row(after, None) if after else None}
+    return idempotent(request, user, "container_joblimits:" + cid, body.model_dump(), make)
 
 
 @router.post("/containers/{cid}/recreate")

@@ -506,7 +506,7 @@ def build_run(spec, labels=()):
     if not isinstance(spec, dict):
         bad("The description is not an object.")
     known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by", "shm_mb", "log_opts",
-                  "health"}
+                  "health", "ulimits"}
     extra = sorted(set(spec) - known_keys)
     if extra:
         bad("Unknown settings: " + ", ".join(cut(x, 30) for x in extra[:5]))
@@ -601,6 +601,13 @@ def build_run(spec, labels=()):
             bad("Shared memory is a number of MB from 1 to 65536.")
         args += ["--shm-size", f"{shm}m"]
     args += health_args(spec.get("health"))         # 7.9.18
+    ul = spec.get("ulimits")                         # 7.9.37: carried over by recreate (the Run form has none)
+    if ul not in (None, {}):
+        if not isinstance(ul, dict) or len(ul) > len(ULIMITS) or not all(
+                k in ULIMITS and isinstance(v, list) and len(v) == 2 and ulimit_ok(*v) for k, v in ul.items()):
+            bad("Ulimits are a known name (such as nofile) with a soft and a hard number.")
+        for k in sorted(ul):
+            args += ["--ulimit", f"{k}={ul[k][0]}:{ul[k][1]}"]
     net = spec.get("network") or ""
     if net:
         if not isinstance(net, str) or not VOLNAME_RE.fullmatch(net):
@@ -965,10 +972,37 @@ def cmd_logs(cid, tail=str(LOG_LINES), since=""):
 RECREATE_REFUSE = (("Privileged", "privileged mode"), ("CapAdd", "extra capabilities"), ("CapDrop", "dropped capabilities"),
                    ("Devices", "devices"), ("DeviceRequests", "GPUs or other devices"), ("SecurityOpt", "security options"),
                    ("Sysctls", "kernel settings"), ("ExtraHosts", "extra host names"), ("Dns", "DNS servers"), ("DnsSearch", "DNS domains"),
-                   ("DnsOptions", "DNS options"), ("Tmpfs", "tmpfs mounts"), ("Ulimits", "ulimits"), ("Init", "--init"),
+                   ("DnsOptions", "DNS options"), ("Tmpfs", "tmpfs mounts"), ("Init", "--init"),
                    ("ReadonlyRootfs", "a read-only file system"), ("GroupAdd", "extra groups"), ("Links", "links"), ("VolumesFrom", "volumes-from"),
                    ("PublishAllPorts", "-P (all ports)"), ("OomKillDisable", "OOM kill off"), ("CpusetCpus", "CPU pinning"),
                    ("MemoryReservation", "a memory reservation"), ("CpuShares", "CPU shares"), ("PidsLimit", "a process limit"))
+
+
+# 7.9.37: ulimits are carried over (code-server and other images people run with --ulimit nofile=...); Podman names
+# them RLIMIT_NOFILE and so on, Docker nofile
+ULIMITS = ("as", "core", "cpu", "data", "fsize", "locks", "memlock", "msgqueue", "nice", "nofile", "nproc", "rss", "rtprio",
+           "rttime", "sigpending", "stack")
+ULIMIT_MAX = 2 ** 63 - 1
+
+
+def ulimits_of(raw):
+    """{name: [soft, hard]} from docker inspect's HostConfig.Ulimits, or None when one cannot be carried over."""
+    out = {}
+    for u in raw or []:
+        if not isinstance(u, dict):
+            return None
+        n = str(u.get("Name", "")).lower()
+        n = n[7:] if n.startswith("rlimit_") else n
+        soft, hard = u.get("Soft"), u.get("Hard")
+        if n not in ULIMITS or not ulimit_ok(soft, hard):
+            return None
+        out[n] = [soft, hard]
+    return out
+
+
+def ulimit_ok(soft, hard):
+    ok = lambda v: isinstance(v, int) and not isinstance(v, bool) and -1 <= v <= ULIMIT_MAX
+    return ok(soft) and ok(hard) and (hard == -1 or (soft != -1 and soft <= hard))
 
 
 # 7.9.18: what Podman puts on every container by itself; a recreate of a Podman container was refused for these
@@ -988,6 +1022,9 @@ def spec_from(c, img):
             continue                                  # 7.9.18: Podman's own default (containers.conf), on every container
         if v not in (None, False, 0, "", [], {}):
             probs.append(what)
+    ulimits = ulimits_of(hc.get("Ulimits"))           # 7.9.37: carried over
+    if ulimits is None:
+        probs.append("a ulimit the panel cannot carry over")
     for k, what in (("PidMode", "the host's processes"), ("IpcMode", "shared memory"), ("UsernsMode", "a user namespace")):
         if hc.get(k) not in (None, "", "private", "shareable"):
             probs.append(what)
@@ -1086,6 +1123,8 @@ def spec_from(c, img):
         spec["log_opts"] = log_opts                     # 6.98.0: carried over
     if health:
         spec["health"] = health                         # 7.9.18: carried over
+    if ulimits:
+        spec["ulimits"] = ulimits                       # 7.9.37: carried over
     keep = [(k, v) for k, v in sorted(labels.items()) if k not in (ic.get("Labels") or {}) or (ic.get("Labels") or {}).get(k) != v]
     keep = [(k, v) for k, v in keep if k != "adminpanel.created-by"]
     for k, v in keep:

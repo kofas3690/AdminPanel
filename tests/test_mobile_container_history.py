@@ -82,14 +82,15 @@ for c, who in ((ops_ph, "operator"), (eye_ph, "viewer"), (ro_ph, "read-only phon
     check(c.get("/api/mobile/v1/capabilities").json()["data"]["capabilities"]["container_schedule"] is False, f"a {who} may not")
 
 # the list and the details carry the schedule
+NO_LIMITS = {"timeout": 0, "retries": 0, "retry_wait": 0, "timed_out": False, "retry_at": ""}     # 7.9.37: none from this helper
 r = eye_ph.get("/api/mobile/v1/containers"); save("containers_list_sched_7927", r)
 rows = {x["name"]: x for x in r.json()["data"]["containers"]}
-check(rows["jellyfin"]["schedule"] is None and rows["nightly"]["schedule"] == SCHED, f"the list: schedule or null: {rows['nightly'].get('schedule')}")
+check(rows["jellyfin"]["schedule"] is None and rows["nightly"]["schedule"] == dict(SCHED, **NO_LIMITS), f"the list: schedule or null: {rows['nightly'].get('schedule')}")
 r = eye_ph.get(f"/api/mobile/v1/containers/{B_}"); save("container_detail_sched_7927", r)
 check(r.status_code == 200 and r.json()["data"]["schedule"]["calendar"] == "*-*-* 03:00:00", "the details too")
 import mobilecontainers as M
 check(M._sched({"calendar": "daily", "next": "n/a", "last": "0", "last_ok": "yes", "exit_code": "1"}) ==
-      {"calendar": "daily", "next": "", "last": "", "last_ok": None, "running": False, "on": False, "exit_code": None}, "odd values: empty or null, never guessed")
+      {"calendar": "daily", "next": "", "last": "", "last_ok": None, "running": False, "on": False, "exit_code": None, **NO_LIMITS}, "odd values: empty or null, never guessed")
 check(M._sched(None) is None and M._sched({"calendar": ""}) is None, "no schedule: null")
 
 # history
