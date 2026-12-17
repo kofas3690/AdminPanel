@@ -115,6 +115,9 @@ def classify(a):
         return "container_backup_failed", "container", a.get("container"), "containers", None
     if kind == "image-update":                # 6.80.0: a newer image for a container; opens the phone's Containers screen
         return "image_update", "container", a.get("container"), "containers", None
+    if kind == "uptime":                      # 7.9.42: an uptime monitor is down, or its certificate expires soon; opens the uptime screen
+        mid = aid.split(":", 1)[-1]
+        return ("uptime_certificate" if aid.startswith("uptime-cert:") else "uptime_down"), "monitor", mid, "uptime", {"id": mid}
     if kind == "vpn":
         t = {"vpn-down": "vpn_down", "vpn-unprotected": "vpn_unprotected", "vpn-panel-open": "vpn_panel_open", "vpn-link": "vpn_link_lost", "vpn-never": "vpn_link_lost",
              "vpn-forwarding": "vpn_relay_broken", "vpn-relay-rule": "vpn_relay_broken", "vpn-udp": "vpn_port_closed"}.get(aid)
