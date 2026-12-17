@@ -1,0 +1,98 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uptime</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .sum { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 14px; }
+  .sum div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 16px; min-width: 90px; }
+  .sum b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
+  .sum .up b { color: var(--ok); } .sum .down b { color: var(--crit); } .sum .pending b { color: var(--warn); }
+  .wrap { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+  .mon { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 8px; cursor: pointer; }
+  .mon.on { outline: 2px solid var(--d1); }
+  .mon .top1 { display: flex; gap: 8px; align-items: center; }
+  .mon .nm { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 12px; font-weight: 700; border-radius: 10px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
+  .b-up { background: color-mix(in srgb, var(--ok) 22%, transparent); color: var(--ok); }
+  .b-down { background: color-mix(in srgb, var(--crit) 22%, transparent); color: var(--crit); }
+  .b-pending { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+  .b-paused, .b-waiting { background: var(--panel2); color: var(--muted); }
+  .beats { display: flex; gap: 2px; margin-top: 8px; height: 18px; }
+  .beats i { flex: 1; min-width: 2px; max-width: 8px; border-radius: 3px; background: var(--panel2); }
+  .beats i.ok { background: var(--ok); } .beats i.no { background: var(--crit); }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 18px 16px; margin: 0 0 14px; }
+  .card h2 { margin: 4px 0 6px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 10px 0; }
+  .stats div { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
+  .stats b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stats span { color: var(--muted); font-size: 12px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  .form label { display: block; margin: 8px 0 2px; }
+  .form input[type=text], .form input[type=number], .form select { width: 100%; max-width: 460px; }
+  #chart { width: 100%; height: 200px; display: block; }
+  #chart .ax { stroke: var(--line); } #chart text { fill: var(--muted); font-size: 11px; }
+  #chart .ln { fill: none; stroke: var(--d1); stroke-width: 1.6; } #chart .ar { fill: color-mix(in srgb, var(--d1) 15%, transparent); }
+  #chart .dn { fill: color-mix(in srgb, var(--crit) 35%, transparent); }
+  .ok { color: var(--ok); } .bad { color: var(--crit); }
+</style>
+<h1>Uptime</h1>
+<p class="muted">Monitors that check, every so often, that a website answers, a port is open, a host answers ping, or a container or
+service on this server runs. A monitor that is down is an alert, by email or chat too. Checks run from this server; heartbeats are kept 30 days.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="ok"></p>
+<div class="sum" id="sum"></div>
+<div class="row" id="addrow" hidden><button id="add" class="primary">Add a monitor</button></div>
+<div class="wrap">
+  <div id="list"><p class="muted">Loading…</p></div>
+  <div>
+    <div class="card" id="detail" hidden>
+      <div class="row"><h2 id="dname" style="flex:1;margin:0"></h2><span id="dbadge" class="badge"></span></div>
+      <div class="sub" id="dtarget"></div>
+      <p id="dmsg"></p>
+      <div class="stats" id="dstats"></div>
+      <div class="row"><b style="flex:1">Response time</b>
+        <select id="rng" aria-label="Range"><option value="1h">1 hour</option><option value="24h" selected>24 hours</option><option value="7d">7 days</option><option value="30d">30 days</option></select></div>
+      <svg id="chart" role="img" aria-label="Response time"></svg>
+      <p class="muted" id="cnote"></p>
+      <div class="row" id="dbtns" hidden>
+        <button id="dcheck">Check now</button> <button id="dedit">Edit</button> <button id="dpause"></button> <button id="ddel" class="danger">Remove</button>
+      </div>
+    </div>
+    <div class="card form" id="form" hidden>
+      <h2 id="ftitle">Add a monitor</h2>
+      <label for="fkind">What to check</label>
+      <select id="fkind">
+        <option value="http">A website (HTTP or HTTPS)</option>
+        <option value="tcp">A TCP port</option>
+        <option value="ping">Ping a host</option>
+        <option value="container">A container on this server</option>
+        <option value="service">A service on this server</option>
+      </select>
+      <label for="fname">Name</label>
+      <input id="fname" type="text" maxlength="60" autocomplete="off" placeholder="My website">
+      <label for="ftarget" id="ftl">Address</label>
+      <input id="ftarget" type="text" maxlength="500" autocomplete="off">
+      <div class="muted" id="fthint"></div>
+      <div id="fhttp">
+        <label for="fkw">Keyword (optional): the page must contain it</label>
+        <input id="fkw" type="text" maxlength="100" autocomplete="off">
+        <label><input type="checkbox" id="fignore"> Accept a certificate that cannot be checked (self-signed). Its expiry is then not watched.</label>
+        <label for="fcert">Warn this many days before its certificate expires (0: never)</label>
+        <input id="fcert" type="number" min="0" max="90" value="14">
+      </div>
+      <label for="fint">Check every (seconds)</label>
+      <input id="fint" type="number" min="20" max="3600" value="60">
+      <label for="ftimeout">Give up after (seconds)</label>
+      <input id="ftimeout" type="number" min="1" max="30" value="10">
+      <label for="fretries">Failures in a row before it counts as down</label>
+      <select id="fretries"><option value="0">1 (at once)</option><option value="1" selected>2</option><option value="2">3</option><option value="3">4</option><option value="5">6</option></select>
+      <div class="row"><button id="fsave" class="primary">Save</button> <button id="fcancel">Cancel</button></div>
+    </div>
+  </div>
+</div>
+<script src="/page/uptime.js"></script>

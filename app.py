@@ -97,6 +97,7 @@ from images import router as images_router
 from containericons import router as containericons_router
 import imageupdates                    # 6.80.0: which containers have a newer image
 import containerhealth                 # 6.84.0: alerts for containers in trouble
+import uptime                          # 7.9.41: uptime monitors (websites, ports, ping, containers, services)
 import autoupdate                      # 6.88.0: automatic updates for chosen containers and stacks
 import cbackups                        # 6.92.0: container and stack backups
 import dockerclean                     # 6.97.0: Docker disk cleanup
@@ -153,6 +154,7 @@ app.include_router(storage_router)
 app.include_router(network_router)
 app.include_router(power_router)
 app.include_router(alerts_router)
+app.include_router(uptime.router)
 app.include_router(metrics_router)
 app.include_router(hardware_router)
 app.include_router(logins_router)
@@ -226,6 +228,7 @@ def _start_alert_mail():
     updatecheck.start()
     imageupdates.start_watcher()      # 6.80.0: the daily check for newer container images
     containerhealth.start_watcher()   # 6.84.0: a look at the containers once a minute, for their alerts
+    uptime.start()                    # 7.9.41: the uptime monitors' checks
     autoupdate.start_watcher()        # 6.88.0: the daily automatic updates, when they are on
     cbackups.start_watcher()          # 6.94.0: the scheduled container and stack backups, when they are on
     offsite.start_watcher()           # 6.99.0: the daily copy to another server, when it is on
