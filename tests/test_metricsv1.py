@@ -79,7 +79,7 @@ assert d["summary"]["load"]["max"] <= 1.4 and d["summary"]["load"]["min"] >= 0.5
 assert 0.7 < d["coverage"]["ratio"] < 0.99 and d["coverage"]["expected"] == 1440, d["coverage"]
 gaps = [(x, y) for x, y in zip(ts_, ts_[1:]) if y - x > 2 * d["step_seconds"]]; assert gaps, "the 2-hour stop must be visible as a gap, not filled"
 assert d["collector"]["stale"] is False and d["collector"]["failures_since_start"] == 2 and d["collector"]["last_error"] == "OSError" and d["collector"]["samples_with_errors"] == 1
-assert d["current"]["age_seconds"] < 120 and d["current"]["temp"] is None and d["host"]["uptime_seconds"] > 0 and d["retention_seconds"] == 7 * 86400
+assert d["current"]["age_seconds"] < 120 and d["current"]["temp"] is None and d["host"]["uptime_seconds"] > 0 and d["retention_seconds"] == 30 * 86400   # 7.9.43: 30 days (the Dashboard)
 # ---- every range is bounded
 for rng, secs in {"1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}.items():
     q = a.get(H + "?range=" + rng); assert q.status_code == 200; qd = q.json()["data"]

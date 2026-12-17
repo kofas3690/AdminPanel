@@ -19,7 +19,7 @@ monitor reaches out from this server. No password may be put in an address.
 """
 import ipaddress, re, secrets, socket, ssl, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
+from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from audit import audit
@@ -33,7 +33,7 @@ KEEP = 30 * 86400                  # heartbeats kept this long
 MAX_MONITORS = 50
 BEATS_SHOWN = 60                   # the heartbeat bar on the list
 POINTS = 240                       # about this many points in a history answer
-RANGES = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}   # 6h since 7.9.43 (the Dashboard)
 TICK = 5                           # seconds between looks at what is due
 WORKERS = 8                        # checks at the same time
 BODY_MAX = 1024 * 1024             # how much of a page is read for its keyword
@@ -371,10 +371,15 @@ def view(mid, m, now=None):
 def history(mid, seconds, now=None):
     """About POINTS buckets over the range: {t, ok (0 to 1, the share up), ms (the average when up), n}."""
     now = now or time.time()
-    step = max(60, int(seconds // POINTS))
+    return history_between(mid, now - seconds, now)
+
+
+def history_between(mid, start, end):
+    """The same from start to end (Unix seconds); 7.9.43, for the Dashboard's zoom."""
+    step = max(60, int((end - start) // POINTS))
     with store._lock:
         rows = store._conn.execute("SELECT (ts / ?) * ?, COUNT(*), SUM(ok), AVG(CASE WHEN ok=1 THEN ms END) FROM uptime_beats "
-                                   "WHERE mid=? AND ts>=? GROUP BY ts / ? ORDER BY 1", (step, step, mid, int(now - seconds), step)).fetchall()
+                                   "WHERE mid=? AND ts>=? AND ts<=? GROUP BY ts / ? ORDER BY 1", (step, step, mid, int(start), int(end), step)).fetchall()
     return {"step": step, "points": [{"t": t, "n": n, "ok": round((u or 0) / n, 3), "ms": round(a, 1) if a is not None else None} for t, n, u, a in rows]}
 
 
@@ -420,12 +425,31 @@ def listing(user: str = Depends(current_user)):
     return {"monitors": out, "count": count, "max": MAX_MONITORS, "keep_days": KEEP // 86400}
 
 
+@router.get("/series")
+def series_route(rng: str = "24h", start: Optional[int] = None, end: Optional[int] = None, user: str = Depends(current_user)):
+    """7.9.43, for the Dashboard: the response time of every monitor that has one (website, TCP port, ping), over a named
+    range or a window, in one answer: {start, end, step, monitors: [{id, name, kind, status, points}]}."""
+    import metrics
+    t0, t1 = metrics.window(rng, start, end)            # the same ranges and window rules as the metrics
+    out, step = [], max(60, int((t1 - t0) // POINTS))
+    for mid, m in sorted(monitors.items(), key=lambda kv: kv[1].get("name", "").lower()):
+        if m.get("kind") not in ("http", "tcp", "ping"):
+            continue
+        h = history_between(mid, t0, t1)
+        with _lock:
+            st = (_state.get(mid) or {}).get("status")
+        out.append({"id": mid, "name": m.get("name", ""), "kind": m["kind"], "status": "paused" if m.get("paused") else st or "waiting", "points": h["points"]})
+    return {"start": t0, "end": t1, "step": step, "monitors": out}
+
+
 @router.get("/{mid}/history")
-def history_route(mid: str, rng: str = "24h", user: str = Depends(current_user)):
+def history_route(mid: str, rng: str = "24h", start: Optional[int] = None, end: Optional[int] = None, user: str = Depends(current_user)):
     _get(mid)
-    if rng not in RANGES:
-        raise HTTPException(400, "Range is 1h, 24h, 7d or 30d")
-    return history(mid, RANGES[rng])
+    if start is None and end is None and rng not in RANGES:
+        raise HTTPException(400, "Range is 1h, 6h, 24h, 7d or 30d")
+    import metrics
+    t0, t1 = metrics.window(rng, start, end)
+    return history_between(mid, t0, t1)
 
 
 @router.post("")

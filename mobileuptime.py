@@ -20,6 +20,7 @@ import uptime
 
 ID_RE = re.compile(r"[0-9a-f]{12}")
 STATUSES = ("up", "down", "pending", "paused", "waiting")
+PHONE_RANGES = ("1h", "24h", "7d", "30d")              # the contract's four (the web has 6h too since 7.9.43)
 
 
 def _num(v):
@@ -62,7 +63,7 @@ def mobile_uptime_one(mid: str, request: Request, user: str = Depends(current_us
 def mobile_uptime_history(mid: str, request: Request, rng: str = "24h", user: str = Depends(current_user)):
     require(request, user, "view")
     _one(mid)
-    if rng not in uptime.RANGES:
+    if rng not in PHONE_RANGES:
         raise HTTPException(400, "Range is 1h, 24h, 7d or 30d")
     h = uptime.history(mid, uptime.RANGES[rng])
     return reply(request, {"range": rng, "step": h["step"], "points": h["points"]})

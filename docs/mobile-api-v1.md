@@ -126,7 +126,7 @@ The panel keeps a log of events (section 7). It watches its own alert engine and
 - A read-only phone and a viewer can read events and mark them read: it changes only their own state. Acting on what an event points to still needs the capability for that action, checked by the server.
 
 ## 11. Performance history (since 6.6.0)
-The panel's sampler records one reading a minute for seven days (CPU, memory, disk, network, and since 6.6.0 the one-minute load average and the hottest temperature sensor). `GET /metrics/history?range=1h|6h|24h|7d` (default `24h`) returns it ready to draw. Any other `range` is a 422 in the usual error envelope. Every role and a read-only phone may read it (it shows what the web Overview already shows); nothing can be written.
+The panel's sampler records one reading a minute for seven days (30 days since 7.9.43; `retention_seconds` says which; the phone's ranges stay the four below) (CPU, memory, disk, network, and since 6.6.0 the one-minute load average and the hottest temperature sensor). `GET /metrics/history?range=1h|6h|24h|7d` (default `24h`) returns it ready to draw. Any other `range` is a 422 in the usual error envelope. Every role and a read-only phone may read it (it shows what the web Overview already shows); nothing can be written.
 
 ```json
 {"ok": true, "data": {
@@ -139,7 +139,7 @@ The panel's sampler records one reading a minute for seven days (CPU, memory, di
   "thresholds": {"cpu": null, "load": null, "temp": null, "mem": {"warning": 90, "critical": null}, "disk": {"warning": 85, "critical": 95}},
   "coverage": {"samples": 1380, "expected": 1440, "ratio": 0.958},
   "collector": {"interval_seconds": 60, "last_sample_at": 1789086380, "stale": false, "samples_with_errors": 1, "failures_since_start": 0, "last_error": null},
-  "retention_seconds": 604800}}
+  "retention_seconds": 2592000}}
 ```
 - **Time is the panel's.** `from`, `to`, `t`, `sample_at` are Unix seconds on the panel's clock; the envelope's `server_time` says what "now" is there. The phone may show its local equivalent but must not compare these with its own clock to decide freshness: use `current.age_seconds` and `collector.stale`.
 - **Bounded.** At most 241 points (the first and last buckets are partial); `step_seconds` is the bucket width (see the table below). A point's `t` is the start of its bucket and its values are bucket averages; `cpu_peak` is the highest one-minute CPU reading inside the bucket.

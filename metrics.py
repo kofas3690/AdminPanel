@@ -6,6 +6,7 @@ graphs show a break instead of inventing values. The CPU figure is computed here
 cumulative counters, separately from the live Overview card, so the two never disturb each other.
 """
 import os, threading, time
+from typing import Optional
 import psutil
 from fastapi import APIRouter, Depends, HTTPException
 from auth import current_user
@@ -14,8 +15,9 @@ import store
 router = APIRouter(prefix="/api/metrics")
 
 INTERVAL = 60                      # seconds between samples
-KEEP = 7 * 86400                   # how long samples are kept
-RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400}
+KEEP = 30 * 86400                  # how long samples are kept (7 days until 7.9.43, for the Dashboard)
+RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}   # 30d since 7.9.43
+MIN_SPAN = 600                     # a zoomed window (7.9.43) is at least 10 minutes
 POINTS = 240                       # about this many points are returned, whatever the range
 
 with store._lock:
@@ -116,22 +118,43 @@ def record(row):
 
 def series(seconds, now=None):
     now = int(now or time.time())
-    bucket = max(INTERVAL, (seconds // POINTS) // INTERVAL * INTERVAL)
+    return series_between(now - seconds, now)
+
+
+def series_between(start, end):
+    """About POINTS averaged buckets from start to end (Unix seconds): (step, [{t, cpu, mem, disk, rx, tx, load1, temp}]).
+    7.9.43: any window (the Dashboard's zoom), and the load and temperature too."""
+    bucket = max(INTERVAL, ((end - start) // POINTS) // INTERVAL * INTERVAL)
     with store._lock:
         rows = store._conn.execute(
-            "SELECT (ts / ?) * ? AS t, AVG(cpu), AVG(mem), AVG(disk), AVG(rx), AVG(tx) FROM metrics "
-            "WHERE ts >= ? GROUP BY t ORDER BY t", (bucket, bucket, now - seconds)).fetchall()
+            "SELECT (ts / ?) * ? AS t, AVG(cpu), AVG(mem), AVG(disk), AVG(rx), AVG(tx), AVG(load1), AVG(temp) FROM metrics "
+            "WHERE ts >= ? AND ts <= ? GROUP BY t ORDER BY t", (bucket, bucket, int(start), int(end))).fetchall()
     r = lambda v, n: None if v is None else round(v, n)
-    return bucket, [{"t": t, "cpu": r(c, 1), "mem": r(m, 1), "disk": r(d, 1), "rx": r(rx, 0), "tx": r(tx, 0)}
-                    for t, c, m, d, rx, tx in rows]
+    return bucket, [{"t": t, "cpu": r(c, 1), "mem": r(m, 1), "disk": r(d, 1), "rx": r(rx, 0), "tx": r(tx, 0), "load1": r(ld, 2), "temp": r(tp, 1)}
+                    for t, c, m, d, rx, tx, ld, tp in rows]
+
+
+def window(rng=None, start=None, end=None, now=None):
+    """(start, end) from a named range, or from a zoomed window checked against what is kept. HTTPException(400) if odd."""
+    now = int(now or time.time())
+    if start is None and end is None:
+        if rng not in RANGES:
+            raise HTTPException(400, "Invalid range")
+        return now - RANGES[rng], now
+    if start is None or end is None:
+        raise HTTPException(400, "Give both start and end")
+    start, end = int(start), min(int(end), now + 60)
+    if end - start < MIN_SPAN or start < now - KEEP - 86400 or start >= end:
+        raise HTTPException(400, f"The window is from 10 minutes to {KEEP // 86400} days, within the last {KEEP // 86400} days")
+    return start, end
 
 
 @router.get("")
-def history(rng: str = "1h", user: str = Depends(current_user)):
-    if rng not in RANGES:
-        raise HTTPException(400, "Invalid range")
-    step, points = series(RANGES[rng])
-    return {"step": step, "points": points}
+def history(rng: str = "1h", start: Optional[int] = None, end: Optional[int] = None, user: str = Depends(current_user)):
+    """A named range (1h, 6h, 24h, 7d, 30d), or since 7.9.43 a window (start and end, Unix seconds) for the Dashboard's zoom."""
+    t0, t1 = window(rng, start, end)
+    step, points = series_between(t0, t1)
+    return {"step": step, "points": points, "start": t0, "end": t1, "keep": KEEP}
 
 
 def _loop():

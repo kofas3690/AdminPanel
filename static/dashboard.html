@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .dbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 6px 0 14px; }
+  .dbar .seg button.on { background: var(--d1); color: #001; border-color: var(--d1); }
+  .dbar .when { color: var(--muted); font-size: 13px; }
+  .dbar .seg { flex-wrap: wrap; } .dbar .seg button { white-space: nowrap; } @media (max-width: 560px) { .dbar .seg button { padding: 7px 10px; } }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 14px; }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  .pn { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 6px; min-width: 0; }
+  .pn.wide { grid-column: 1 / -1; }
+  .pn .hd { display: flex; align-items: baseline; gap: 8px; }
+  .pn .hd b { flex: 1; font-size: 14.5px; }
+  .pn .now { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pn .sub { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; min-height: 16px; }
+  .pn svg { width: 100%; height: 170px; display: block; cursor: crosshair; touch-action: pan-y; user-select: none; }
+  .pn svg .ax { stroke: var(--line); } .pn svg text { fill: var(--muted); font-size: 10.5px; }
+  .pn svg .th { stroke-dasharray: 5 4; stroke-width: 1.2; }
+  .pn svg .xh { stroke: var(--muted); stroke-width: 1; }
+  .pn svg .sel { fill: color-mix(in srgb, var(--d1) 18%, transparent); stroke: var(--d1); stroke-width: 1; }
+  .lg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 4px 0 2px; }
+  .lg span { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+  .lg i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+  .tip { position: fixed; pointer-events: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px;
+         font-size: 12px; z-index: 50; box-shadow: 0 4px 14px rgba(0,0,0,.25); font-variant-numeric: tabular-nums; }
+</style>
+<h1>Dashboard</h1>
+<p class="muted">This server's CPU, memory, disk, load, temperature and network, and the response times of the Uptime monitors, on
+one time range. Hover a graph to read every graph at that moment; drag across one to zoom all of them in. Readings are kept 30 days.</p>
+<p id="err" class="crit"></p>
+<div class="dbar">
+  <div class="seg" id="ranges" role="group" aria-label="Time range">
+    <button data-r="1h">1 hour</button><button data-r="6h">6 hours</button><button data-r="24h">24 hours</button><button data-r="7d">7 days</button><button data-r="30d">30 days</button>
+  </div>
+  <button id="zout" hidden>Zoom out</button>
+  <button id="zreset" hidden>Back to the range</button>
+  <label><input type="checkbox" id="auto" checked> Refresh every minute</label>
+  <span class="when" id="when"></span>
+</div>
+<div class="grid" id="grid"></div>
+<div class="tip" id="tip" hidden></div>
+<script src="/page/dashboard.js"></script>

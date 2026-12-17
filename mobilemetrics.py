@@ -16,7 +16,7 @@ import alerts, metrics, store
 from auth import current_user
 from mobileapi import router, reply, require
 
-RANGES = metrics.RANGES                  # {"1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800}
+RANGES = {k: metrics.RANGES[k] for k in ("1h", "6h", "24h", "7d")}   # the phone's four (the web has 30d since 7.9.43)
 POINTS = metrics.POINTS
 COLS = {"cpu": "cpu", "mem": "mem", "disk": "disk", "load": "load1", "temp": "temp"}
 
