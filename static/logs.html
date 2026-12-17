@@ -29,12 +29,33 @@
   .jr.p4 .m { color: var(--log-warn); }
   .jr.p7 .m { color: var(--muted); }
   #jstatus { margin: 10px 4px; font-size: 13px; }
-  @media (max-width: 800px) { .jr { grid-template-columns: 24px 74px 1fr; } .jr .u { grid-column: 3; } .jboot { margin-left: 4px; } #q { width: 100%; } }
+  .vol { position: relative; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 4px; margin: 0 0 12px; }
+  .vol .vh { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; }
+  .vol .vh b { font-size: 14px; }
+  .vol .grow { flex: 1 1 auto; }
+  .vol .key { color: var(--muted); }
+  .vol .key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; vertical-align: -1px; }
+  #volc { display: block; width: 100%; height: 110px; cursor: crosshair; touch-action: none; }
+  .vtip { position: fixed; z-index: 20; pointer-events: none; background: var(--card, var(--bg)); border: 1px solid var(--line);
+          border-radius: 6px; padding: 5px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; }
+  .zoomed { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: -4px 0 10px; font-size: 13px; }
+  .jr .m { cursor: pointer; }
+  .jr .u { cursor: pointer; }
+  .jr .u:hover { text-decoration: underline; }
+  .jx { margin: 0 4px 8px 106px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+  .jx table { border-collapse: collapse; margin: 4px 0 8px; }
+  .jx td { padding: 2px 12px 2px 0; vertical-align: top; }
+  .jx td:first-child { font: 12px var(--mono); color: var(--muted); }
+  .jx td:last-child { font: 12px var(--mono); word-break: break-all; }
+  .jx .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 800px) { .jr { grid-template-columns: 24px 74px 1fr; } .jr .u { grid-column: 3; } .jboot { margin-left: 4px; } #q { width: 100%; } .jx { margin-left: 4px; } }
 </style>
 
 <p class="subtabs"><a href="/logs.html" class="on">Journal</a><a href="/logclean.html">Log cleanup</a></p>
 <h1>Logs</h1>
-<p class="muted">The system journal, newest first. Repeated identical lines are folded into one with a count.</p>
+<p class="muted">The system journal, newest first. Repeated identical lines are folded into one with a count.
+The chart shows how many entries match over time: drag across it, or click a bar, to look at just that stretch.
+Click an entry to see its details, and its source to show only that source.</p>
 
 <div class="lbar">
   <div class="grp"><select id="rng" title="Time range">
@@ -65,6 +86,15 @@
   <button id="dl">Download</button>
   <button id="pause">Pause</button>
 </div>
+
+<div class="vol">
+  <div class="vh"><b>Entries over time</b><span id="vsum" class="muted"></span><span class="grow"></span>
+    <span class="key"><i style="background: var(--crit)"></i>Errors<i style="background: var(--warn)"></i>Warnings<i style="background: var(--accent)"></i>Other</span></div>
+  <canvas id="volc" aria-label="Number of matching entries over time"></canvas>
+</div>
+<div class="zoomed" id="zoomed" hidden><span>Showing <b id="zwhen"></b>. Live updates are off.</span>
+  <button id="zout">Zoom out</button><button id="zback">Back to the range</button></div>
+<div class="vtip" id="vtip" hidden></div>
 
 <div id="jbox"></div>
 <div id="jstatus" class="muted"></div>

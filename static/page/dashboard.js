@@ -233,6 +233,7 @@ async function init() {
   for (const b of document.querySelectorAll("#ranges button")) b.onclick = () => { rng = b.dataset.r; zoom = null; try { localStorage.setItem("dash-range", rng); } catch (e) {} load(); };
   $("zreset").onclick = () => { zoom = null; load(); };
   $("zout").onclick = zoomOut;
+  $("tologs").onclick = () => { const [a, b] = win(); location.href = "/logs.html?" + new URLSearchParams({ start: Math.floor(a), end: Math.ceil(b) }); };
   $("auto").onchange = schedule;
   window.addEventListener("resize", () => draw());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && zoom) { zoom = null; load(); } });
