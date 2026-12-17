@@ -55,7 +55,7 @@ def problems(change):
         o[path[-1]] = v
     return " | ".join(H["spec_from"](c, IMG)[2])
 for change, why in (({("HostConfig", "Privileged"): True}, "privileged"), ({("HostConfig", "CapAdd"): ["NET_ADMIN"]}, "capabilities"),
-                    ({("HostConfig", "Devices"): [{"PathOnHost": "/dev/dri"}]}, "devices"), ({("HostConfig", "ExtraHosts"): ["a:1.2.3.4"]}, "extra host names"),
+                    ({("HostConfig", "Devices"): [{"PathOnHost": "/etc/passwd"}]}, "a device the panel cannot carry over"), ({("HostConfig", "ExtraHosts"): ["a:1.2.3.4"]}, "extra host names"),
                     ({("HostConfig", "NetworkMode"): "host"}, "network mode host"), ({("HostConfig", "PidMode"): "host"}, "processes"),
                     ({("HostConfig", "PortBindings"): {"80/tcp": [{"HostIp": "", "HostPort": ""}]}}, "random port"),
                     ({("HostConfig", "LogConfig"): {"Type": "json-file", "Config": {"mode": "non-blocking"}}}, "log options"),   # 6.98.0: max-size/max-file are carried over

@@ -67,13 +67,15 @@ def ctr(**hc):
             "HostConfig": h, "NetworkSettings": {"Networks": {"bridge": {}}}, "Mounts": []}
 check(g["recreate_blocked"](ctr(), None) == [], "an ordinary container: nothing blocks it")
 check(g["recreate_blocked"](ctr(Ulimits=[{"Name": "nofile", "Soft": 1024, "Hard": 524288}]), None) == [], "ulimits: carried over since 7.9.37, so not blocked")
-b = g["recreate_blocked"](ctr(Devices=[{"PathOnHost": "/dev/dri", "PathInContainer": "/dev/dri", "CgroupPermissions": "rwm"}], PidMode="host"), None)
-check(len(b) == 2 and any("devices" in x for x in b) and any("host's processes" in x for x in b), f"devices and the host's processes: said by name: {b}")
-c = ctr(Devices=[{"PathOnHost": "/dev/dri"}]); c["Config"]["Labels"] = {"com.docker.compose.project": "media"}
+b = g["recreate_blocked"](ctr(Privileged=True, PidMode="host"), None)
+check(len(b) == 2 and any("privileged" in x for x in b) and any("host's processes" in x for x in b), f"privileged and the host's processes: said by name: {b}")
+check(g["recreate_blocked"](ctr(Devices=[{"PathOnHost": "/dev/dri", "PathInContainer": "/dev/dri", "CgroupPermissions": "rwm"}]), None) == [],
+      "devices: carried over since 7.9.39, so not blocked")
+c = ctr(Privileged=True); c["Config"]["Labels"] = {"com.docker.compose.project": "media"}
 check(g["recreate_blocked"](c, None) == [], "a Compose container: its stack is updated instead")
-check(g["recreate_blocked"](ctr(Devices=[{"PathOnHost": "/dev/dri"}]), ("ap-x.service", "x", {}, True)) == [], "a service: made from its file")
+check(g["recreate_blocked"](ctr(Privileged=True), ("ap-x.service", "x", {}, True)) == [], "a service: made from its file")
 g["docker"] = lambda *a, timeout=30: types.SimpleNamespace(returncode=1, stdout="", stderr="no such image")
-check(g["recreate_blocked"](ctr(Devices=[{"PathOnHost": "/dev/dri"}]), None) == [], "the image cannot be read: nothing blocked (Recreate still checks)")
+check(g["recreate_blocked"](ctr(Privileged=True), None) == [], "the image cannot be read: nothing blocked (Recreate still checks)")
 def boom(*a, **k):
     raise SystemExit(3)
 g["docker"], g["spec_from"] = docker, boom

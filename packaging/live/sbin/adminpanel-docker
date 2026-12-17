@@ -17,6 +17,8 @@ like) and the password inside any address such as postgres://user:password@host;
                limits, network, user and command. There is no way to ask for privileged mode, extra capabilities,
                devices, the host's process or user namespaces, or Docker's own socket, and folders of the system
                itself (/, /etc, /root, /boot, /proc, /sys, /dev, /run, /usr, /var/lib/docker ...) cannot be mounted.
+               (7.9.39: Recreate carries over the devices and extra groups a container has already, such as
+               /dev/dri for hardware transcoding; a new container still cannot ask for them.)
                The command is given as separate words, never to a shell. Each container gets the label
                adminpanel.created-by with the panel account that made it.
   remove ID    remove a container that is not running (its named volumes are kept)
@@ -526,7 +528,7 @@ def build_run(spec, labels=()):
     if not isinstance(spec, dict):
         bad("The description is not an object.")
     known_keys = {"image", "name", "ports", "volumes", "env", "restart", "memory_mb", "cpus", "network", "user", "command", "by", "shm_mb", "log_opts",
-                  "health", "ulimits"}
+                  "health", "ulimits", "devices", "group_add"}
     extra = sorted(set(spec) - known_keys)
     if extra:
         bad("Unknown settings: " + ", ".join(cut(x, 30) for x in extra[:5]))
@@ -628,6 +630,18 @@ def build_run(spec, labels=()):
             bad("Ulimits are a known name (such as nofile) with a soft and a hard number.")
         for k in sorted(ul):
             args += ["--ulimit", f"{k}={ul[k][0]}:{ul[k][1]}"]
+    devs = spec.get("devices")                       # 7.9.39: carried over by recreate (cmd_run refuses it)
+    if devs not in (None, []):
+        if not isinstance(devs, list) or len(devs) > MAX_DEVICES or not all(device_ok(d) for d in devs):
+            bad("A device is a path under /dev on this machine, a path in the container, and r, w or m.")
+        for d in devs:
+            args += ["--device", d["host"] + ":" + d["container"] + (":" + d["perms"] if d.get("perms") else "")]
+    grp = spec.get("group_add")
+    if grp not in (None, []):
+        if not isinstance(grp, list) or len(grp) > 10 or not all(isinstance(g, str) and GROUP_RE.fullmatch(g) for g in grp):
+            bad("An extra group is a group name (such as render) or number.")
+        for g in grp:
+            args += ["--group-add", g]
     net = spec.get("network") or ""
     if net:
         if not isinstance(net, str) or not VOLNAME_RE.fullmatch(net):
@@ -729,6 +743,8 @@ def cmd_run():
         spec = json.loads(raw)
     except ValueError:
         bad("The description is not JSON.")
+    if isinstance(spec, dict) and ({"devices", "group_add"} & set(spec)):   # 7.9.39: only Recreate carries them over
+        bad("A new container cannot be given devices of this machine or extra groups from the panel. Use the command line or Compose for it.")
     if isinstance(spec, dict) and spec.get("schedule"):  # 7.9.24: made now, started by a timer
         expr = spec.pop("schedule")
         spec.pop("service", None)
@@ -990,10 +1006,10 @@ def cmd_logs(cid, tail=str(LOG_LINES), since=""):
 # extra powers, a host name of its own, an entry point...) is named and the container is left alone: use the command
 # line or Compose for it. A Compose container is recreated by its project (Compose, Pull images then Apply).
 RECREATE_REFUSE = (("Privileged", "privileged mode"), ("CapAdd", "extra capabilities"), ("CapDrop", "dropped capabilities"),
-                   ("Devices", "devices"), ("DeviceRequests", "GPUs or other devices"), ("SecurityOpt", "security options"),
+                   ("DeviceRequests", "GPUs (--gpus)"), ("SecurityOpt", "security options"),
                    ("Sysctls", "kernel settings"), ("ExtraHosts", "extra host names"), ("Dns", "DNS servers"), ("DnsSearch", "DNS domains"),
                    ("DnsOptions", "DNS options"), ("Tmpfs", "tmpfs mounts"), ("Init", "--init"),
-                   ("ReadonlyRootfs", "a read-only file system"), ("GroupAdd", "extra groups"), ("Links", "links"), ("VolumesFrom", "volumes-from"),
+                   ("ReadonlyRootfs", "a read-only file system"), ("Links", "links"), ("VolumesFrom", "volumes-from"),
                    ("PublishAllPorts", "-P (all ports)"), ("OomKillDisable", "OOM kill off"), ("CpusetCpus", "CPU pinning"),
                    ("MemoryReservation", "a memory reservation"), ("CpuShares", "CPU shares"), ("PidsLimit", "a process limit"))
 
@@ -1003,6 +1019,45 @@ RECREATE_REFUSE = (("Privileged", "privileged mode"), ("CapAdd", "extra capabili
 ULIMITS = ("as", "core", "cpu", "data", "fsize", "locks", "memlock", "msgqueue", "nice", "nofile", "nproc", "rss", "rtprio",
            "rttime", "sigpending", "stack")
 ULIMIT_MAX = 2 ** 63 - 1
+
+
+# 7.9.39: devices (--device /dev/dri:/dev/dri, for Jellyfin's or Plex's hardware transcoding) and extra groups
+# (--group-add render) are carried over by Recreate and Make it a service. Only from a container that has them already:
+# a new container (run, from the Run form) still cannot ask for either; cmd_run refuses them.
+DEV_RE = re.compile(r"/[A-Za-z0-9_./:+-]{1,200}")
+GROUP_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}|[0-9]{1,10}")
+MAX_DEVICES = 20
+
+
+def devices_of(raw):
+    """[{host, container, perms}] from docker inspect's HostConfig.Devices, or None when one cannot be carried over."""
+    out = []
+    for d in raw or []:
+        if not isinstance(d, dict):
+            return None
+        dv = {"host": str(d.get("PathOnHost", "")), "container": str(d.get("PathInContainer", "") or d.get("PathOnHost", "")),
+              "perms": str(d.get("CgroupPermissions", "") or "")}
+        if not device_ok(dv):
+            return None
+        out.append(dv)
+    return out if len(out) <= MAX_DEVICES else None
+
+
+def device_ok(d):
+    """A device of this machine (under /dev, no ..) at a path in the container, with r, w and m permissions or none said."""
+    if not isinstance(d, dict) or set(d) - {"host", "container", "perms"}:
+        return False
+    h, c, pm = d.get("host"), d.get("container"), d.get("perms", "")
+    return (isinstance(h, str) and isinstance(c, str) and isinstance(pm, str)
+            and DEV_RE.fullmatch(h) is not None and h.startswith("/dev/") and os.path.normpath(h) == h and ".." not in h
+            and DEV_RE.fullmatch(c) is not None and os.path.normpath(c) == c and ".." not in c
+            and len(pm) <= 3 and set(pm) <= set("rwm") and len(set(pm)) == len(pm))
+
+
+def groups_of(raw):
+    """[group] from HostConfig.GroupAdd (names such as render, or numbers), or None when one cannot be carried over."""
+    out = [str(g) for g in (raw or [])]
+    return out if len(out) <= 10 and all(GROUP_RE.fullmatch(g) for g in out) else None
 
 
 def ulimits_of(raw):
@@ -1045,6 +1100,11 @@ def spec_from(c, img):
     ulimits = ulimits_of(hc.get("Ulimits"))           # 7.9.37: carried over
     if ulimits is None:
         probs.append("a ulimit the panel cannot carry over")
+    devices, groups = devices_of(hc.get("Devices")), groups_of(hc.get("GroupAdd"))   # 7.9.39: carried over
+    if devices is None:
+        probs.append("a device the panel cannot carry over")
+    if groups is None:
+        probs.append("an extra group the panel cannot carry over")
     for k, what in (("PidMode", "the host's processes"), ("IpcMode", "shared memory"), ("UsernsMode", "a user namespace")):
         if hc.get(k) not in (None, "", "private", "shareable"):
             probs.append(what)
@@ -1145,6 +1205,10 @@ def spec_from(c, img):
         spec["health"] = health                         # 7.9.18: carried over
     if ulimits:
         spec["ulimits"] = ulimits                       # 7.9.37: carried over
+    if devices:
+        spec["devices"] = devices                       # 7.9.39: carried over
+    if groups:
+        spec["group_add"] = groups
     keep = [(k, v) for k, v in sorted(labels.items()) if k not in (ic.get("Labels") or {}) or (ic.get("Labels") or {}).get(k) != v]
     keep = [(k, v) for k, v in keep if k != "adminpanel.created-by"]
     for k, v in keep:
