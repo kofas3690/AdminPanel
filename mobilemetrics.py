@@ -2,7 +2,9 @@
 
 The panel's sampler (metrics.py) already writes one row a minute for seven days. This module only reads it and shapes
 the answer the phone needs (docs/mobile-api-v1.md, section 11):
-  * ranges are fixed (1h, 6h, 24h, 7d), so the work and the size of the reply are bounded: at most 241 points
+  * ranges are fixed (1h, 6h, 24h, 7d; 30d since 7.9.45), or a window (start, end) of 10 minutes to 30 days for the
+    phone's zoom, so the work and the size of the reply are bounded: at most 241 points
+  * network (rx, tx: bytes a second, down and up) since 7.9.45; older apps ignore the keys they do not know
   * every timestamp is the panel's own clock (Unix seconds); the envelope's server_time says what "now" is on the panel
   * a metric the machine does not have (no temperature sensor in a VM) or could not read is null, never 0
   * min / average / max come from the raw one-minute samples, so a short spike is not averaged away
@@ -10,25 +12,30 @@ the answer the phone needs (docs/mobile-api-v1.md, section 11):
     so the app can label old data as old instead of presenting it as live
 Thresholds are the panel's own alert settings, returned for display only; the phone cannot change them."""
 import os, time
+from typing import Optional
 import psutil
 from fastapi import Depends, Query, Request
-import alerts, metrics, store
+import alerts, metrics, store, uptime
 from auth import current_user
 from mobileapi import router, reply, require
 
-RANGES = {k: metrics.RANGES[k] for k in ("1h", "6h", "24h", "7d")}   # the phone's four (the web has 30d since 7.9.43)
+RANGES = {k: metrics.RANGES[k] for k in ("1h", "6h", "24h", "7d", "30d")}   # 30d since 7.9.45 (the web since 7.9.43)
 POINTS = metrics.POINTS
-COLS = {"cpu": "cpu", "mem": "mem", "disk": "disk", "load": "load1", "temp": "temp"}
+COLS = {"cpu": "cpu", "mem": "mem", "disk": "disk", "load": "load1", "temp": "temp", "rx": "rx", "tx": "tx"}
+DIGITS = {"load": 2, "rx": 0, "tx": 0}
 
 
 def _r(v, n=1):
-    return None if v is None else round(float(v), n)
+    if v is None:
+        return None
+    return round(float(v)) if n == 0 else round(float(v), n)
 
 
-def history(seconds, now=None):
-    """Everything the performance screen needs for the last `seconds`, as plain data."""
+def history(seconds, now=None, start=None):
+    """Everything the performance screen needs for the last `seconds` (or, with start, from start to now), as plain data."""
     now = int(now if now is not None else time.time())
-    since = now - seconds
+    since = now - seconds if start is None else int(start)
+    seconds = now - since
     # whole minutes, rounded UP, so a range never has more than POINTS + 1 buckets (the first and last are partial)
     bucket = max(metrics.INTERVAL, -(-(seconds // POINTS) // metrics.INTERVAL) * metrics.INTERVAL)
     sel = ", ".join(f"AVG({c})" for c in COLS.values())
@@ -45,7 +52,7 @@ def history(seconds, now=None):
     for r in rows:
         p = {"t": r[0]}
         for i, k in enumerate(COLS):
-            p[k] = _r(r[1 + i], 2 if k == "load" else 1)
+            p[k] = _r(r[1 + i], DIGITS.get(k, 1))
         p["cpu_peak"] = _r(r[1 + len(COLS)])
         if r[2 + len(COLS)]:
             p["errors"] = sorted(set(r[2 + len(COLS)].split(",")))
@@ -54,14 +61,14 @@ def history(seconds, now=None):
     for i, k in enumerate(COLS):
         mn, av, mx, n = s[1 + 4 * i: 5 + 4 * i]
         available[k] = n > 0
-        summary[k] = None if n == 0 else {"min": _r(mn, 2 if k == "load" else 1), "avg": _r(av, 2 if k == "load" else 1),
-                                          "max": _r(mx, 2 if k == "load" else 1), "samples": n}
+        dg = DIGITS.get(k, 1)
+        summary[k] = None if n == 0 else {"min": _r(mn, dg), "avg": _r(av, dg), "max": _r(mx, dg), "samples": n}
     expected = max(1, seconds // metrics.INTERVAL)
     cur = None
     if last:
         cur = {"sample_at": last[0], "age_seconds": max(0, now - last[0])}
         for i, k in enumerate(COLS):
-            cur[k] = _r(last[1 + i], 2 if k == "load" else 1)
+            cur[k] = _r(last[1 + i], DIGITS.get(k, 1))
     try:
         l1, l5, l15 = os.getloadavg()
         load_avg = [round(l1, 2), round(l5, 2), round(l15, 2)]
@@ -72,8 +79,8 @@ def history(seconds, now=None):
     return {
         "from": since, "to": now, "step_seconds": bucket, "points": points, "summary": summary, "available": available,
         "current": cur,
-        "host": {"cores": psutil.cpu_count() or None, "uptime_seconds": max(0, int(now - psutil.boot_time())), "load_average": load_avg},
-        "thresholds": {"cpu": None, "load": None, "temp": None,
+        "host": {"cores": psutil.cpu_count() or None, "uptime_seconds": max(0, int(time.time() - psutil.boot_time())), "load_average": load_avg},
+        "thresholds": {"cpu": None, "load": None, "temp": None, "rx": None, "tx": None,
                        "mem": {"warning": cfg["mem_warn"], "critical": None},
                        "disk": {"warning": cfg["disk_warn"], "critical": cfg["disk_crit"]}},
         "coverage": {"samples": total, "expected": expected, "ratio": round(min(1.0, total / expected), 3)},
@@ -86,8 +93,33 @@ def history(seconds, now=None):
 
 
 @router.get("/metrics/history")
-def metrics_history(request: Request, user: str = Depends(current_user), range: str = Query("24h", pattern=r"^(1h|6h|24h|7d)$")):
-    """The last 1 hour, 6 hours, 24 hours or 7 days of CPU, memory, disk, load average and temperature (where the
-    machine has a sensor). Allowed for every role: it shows what the Overview graphs already show."""
+def metrics_history(request: Request, user: str = Depends(current_user), range: str = Query("24h", pattern=r"^(1h|6h|24h|7d|30d)$"),
+                    start: Optional[int] = None, end: Optional[int] = None):
+    """The last 1 hour, 6 hours, 24 hours, 7 days or 30 days of CPU, memory, disk, load average, temperature (where the
+    machine has a sensor) and network; or, with start and end, a window of 10 minutes to 30 days (the phone's zoom,
+    7.9.45). Allowed for every role: it shows what the Overview graphs already show."""
     require(request, user, "view")
-    return reply(request, {"range": range, **history(RANGES[range])})
+    if start is None and end is None:
+        return reply(request, {"range": range, **history(RANGES[range])})
+    t0, t1 = metrics.window(None, start, end)
+    return reply(request, {"range": "window", **history(t1 - t0, now=t1, start=t0)})
+
+
+@router.get("/metrics/monitors")
+def metrics_monitors(request: Request, user: str = Depends(current_user), range: str = Query("24h", pattern=r"^(1h|6h|24h|7d|30d)$"),
+                     start: Optional[int] = None, end: Optional[int] = None):
+    """7.9.45: the response time of every Uptime monitor that has one (website, TCP port, ping) over the same range or
+    window as /metrics/history, for the phone's Performance screen. Each point is [t, ok, ms]: ok is the share of checks
+    in it that passed (0 to 1), ms their average response time (null when none passed)."""
+    require(request, user, "view")
+    t0, t1 = metrics.window(range if start is None and end is None else None, start, end)
+    out = []
+    for mid, m in sorted(uptime.monitors.items(), key=lambda kv: kv[1].get("name", "").lower()):
+        if m.get("kind") not in ("http", "tcp", "ping"):
+            continue
+        h = uptime.history_between(mid, t0, t1)
+        with uptime._lock:
+            st = (uptime._state.get(mid) or {}).get("status")
+        out.append({"id": mid, "name": m.get("name", ""), "kind": m["kind"], "status": "paused" if m.get("paused") else st or "waiting",
+                    "points": [[p["t"], p["ok"], p["ms"]] for p in h["points"]]})
+    return reply(request, {"from": t0, "to": t1, "step_seconds": max(60, int((t1 - t0) // POINTS)), "monitors": out})

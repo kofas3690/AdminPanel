@@ -15,7 +15,7 @@ import metrics, uptime, store, mobilemetrics, mobileuptime
 from fastapi import HTTPException
 now = int(time.time())
 check(metrics.KEEP == 30 * 86400 and metrics.RANGES["30d"] == 30 * 86400, "kept 30 days; a 30-day range")
-check(set(mobilemetrics.RANGES) == {"1h", "6h", "24h", "7d"} and mobileuptime.PHONE_RANGES == ("1h", "24h", "7d", "30d"), "the phone's ranges are as before")
+check(set(mobilemetrics.RANGES) == {"1h", "6h", "24h", "7d", "30d"} and mobileuptime.PHONE_RANGES == ("1h", "24h", "7d", "30d"), "the phone's ranges (30d since 7.9.45)")
 
 # readings: one a minute for 40 days, with a gap; the oldest go when a new one is recorded
 rows = [(now - i * 60, 10.0 + (i % 7), 50.0, 70.0, 1000.0, 200.0, 0.5, 45.0, None) for i in range(40 * 1440, 0, -1) if not 300 <= i < 360]

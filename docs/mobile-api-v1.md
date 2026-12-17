@@ -126,7 +126,7 @@ The panel keeps a log of events (section 7). It watches its own alert engine and
 - A read-only phone and a viewer can read events and mark them read: it changes only their own state. Acting on what an event points to still needs the capability for that action, checked by the server.
 
 ## 11. Performance history (since 6.6.0)
-The panel's sampler records one reading a minute for seven days (30 days since 7.9.43; `retention_seconds` says which; the phone's ranges stay the four below) (CPU, memory, disk, network, and since 6.6.0 the one-minute load average and the hottest temperature sensor). `GET /metrics/history?range=1h|6h|24h|7d` (default `24h`) returns it ready to draw. Any other `range` is a 422 in the usual error envelope. Every role and a read-only phone may read it (it shows what the web Overview already shows); nothing can be written.
+The panel's sampler records one reading a minute for seven days (30 days since 7.9.43; `retention_seconds` says which; the phone's ranges are the four below, and 30d and a zoom window since 7.9.45, section 43) (CPU, memory, disk, network, and since 6.6.0 the one-minute load average and the hottest temperature sensor). `GET /metrics/history?range=1h|6h|24h|7d` (default `24h`) returns it ready to draw. Any other `range` is a 422 in the usual error envelope. Every role and a read-only phone may read it (it shows what the web Overview already shows); nothing can be written.
 
 ```json
 {"ok": true, "data": {
@@ -613,3 +613,10 @@ The web panel's Uptime page (7.9.41): monitors that check, every so often, that 
 - `history`: `range` is `1h`, `24h`, `7d` or `30d` (another is a 400); `step` is the bucket in seconds (at least 60, about 240 buckets); `points` `[{t, n, ok, ms}]`: the bucket's start, how many checks, the share up (0 to 1), and the average response time when up (or null). Buckets with no checks are left out: a gap is a gap.
 - `uptime_manage` is false for an operator, a viewer and a look-only phone. A paused monitor is not checked and raises no alert. `check` checks it at once, also while paused.
 - A panel before 7.9.42 has no `features.uptime`: do not show the screen.
+
+## 43. The phone's Dashboard (since 7.9.45, `features.metrics_dashboard`)
+The web Dashboard (7.9.43) on the phone's Performance screen. With this flag:
+- `GET /metrics/history` (section 11) also takes `range=30d`, and `start` and `end` (Unix seconds, panel clock) in place of `range` for a window of 10 minutes to 30 days within the last 30 days: the phone's zoom. A window answers with `range: "window"`; anything else about it is a 400. Every answer has about 240 points, so over 30 days each is the average of 3 hours.
+- `points`, `summary`, `available` and `current` also have `rx` and `tx`: network down and up, bytes a second, whole numbers. `thresholds` has them as null.
+- `GET /metrics/monitors?range=` (or `start` and `end`, the same rules) gives the response time of every Uptime monitor that has one (`http`, `tcp`, `ping`) over that time, for anyone who may view: `{from, to, step_seconds, monitors: [{id, name, kind, status, points}]}`, each point `[t, ok, ms]`: the bucket's start, the share of checks that passed (0 to 1), and their average response time in milliseconds (null when none passed). Buckets with no checks are left out. `status` is as in section 42.
+- A panel before 7.9.45 has no `features.metrics_dashboard`: offer only the four ranges, no zoom, and no network or monitors.
