@@ -341,14 +341,18 @@ def mail_test(request: Request, user: str = Depends(current_user)):
     return {"ok": True}
 
 
-def compose(new, before, gone, host, icons=False):
-    """The subject and the text of one notification."""
+def compose(new, before, gone, host, icons=False, lines_for=None):
+    """The subject and the text of one notification. lines_for(alert) (7.9.40, email only) gives lines to show under an
+    alert: the last lines a failed job wrote."""
     lines = []
     if new:
         lines.append("New problems on " + host + ":")
         for a in new:
             mark = ("\u26d4 " if a["severity"] == "critical" else "\u26a0\ufe0f ") if icons else ""
             lines.append("  " + mark + "[" + a["severity"].upper() + "] " + a["title"] + (" - " + a["detail"] if a["detail"] else ""))
+            more = lines_for(a) if lines_for else []
+            if more:
+                lines += ["", "    The last lines it wrote:"] + ["    | " + x for x in more] + [""]
     if gone:
         lines += ["", ("\u2705 " if icons else "") + "No longer a problem:"] + ["  " + str((before[k] or {}).get("title") or k.split("|")[0]) for k in gone]
     lines += ["", "Open the Alerts page of the AdminPanel for details."]
@@ -356,7 +360,7 @@ def compose(new, before, gone, host, icons=False):
     return subject, "\n".join(lines) + "\n"
 
 
-def deliver(state, active, send, host, icons=False):
+def deliver(state, active, send, host, icons=False, lines_for=None):
     """Tell one channel about what is new and what has cleared since it was last told. Returns True if it sent."""
     now = {a["id"] + "|" + a["severity"]: a for a in active}
     before = dict(state.items())
@@ -364,7 +368,7 @@ def deliver(state, active, send, host, icons=False):
     gone = [k for k in before if k not in now]
     if not new and not gone:
         return False
-    subject, text = compose(new, before, gone, host, icons)
+    subject, text = compose(new, before, gone, host, icons, lines_for)
     send(subject, text)                         # if this raises nothing is recorded, so the next check tries again
     for k in gone:
         del state[k]
@@ -380,19 +384,28 @@ def notify_once():
     Returns True if anything was sent."""
     c = mailer.get()
     chans = []
+    seen = {}
+
+    def job_lines(a):                         # 7.9.40: a failed job's last lines, read once per check, for email only
+        if not str(a.get("id", "")).startswith("ctr-job:"):
+            return []
+        if a["id"] not in seen:
+            import containerhealth
+            seen[a["id"]] = containerhealth.job_output(a)
+        return seen[a["id"]]
     if c["enabled"]:
-        chans.append(("email", notified, lambda subject, text: mailer.send(subject, text, c), False))
+        chans.append(("email", notified, lambda subject, text: mailer.send(subject, text, c), False, job_lines))
     for name in chatalerts.enabled_channels():
-        if chatalerts.ready(name):
-            chans.append((name, chatalerts.states[name], lambda subject, text, n=name: chatalerts.send(n, subject + "\n\n" + text), True))
+        if chatalerts.ready(name):      # chat (Telegram, WhatsApp) passes through others' servers: the alert only, no output
+            chans.append((name, chatalerts.states[name], lambda subject, text, n=name: chatalerts.send(n, subject + "\n\n" + text), True, None))
     if not chans:
         return False
     cfg, active, _ = scan()
     host = socket.gethostname()
     sent, errors = False, []
-    for name, state, send, icons in chans:
+    for name, state, send, icons, lines_for in chans:
         try:
-            sent = deliver(state, active, send, host, icons) or sent
+            sent = deliver(state, active, send, host, icons, lines_for) or sent
         except (mailer.MailError, chatalerts.ChatError) as e:
             errors.append(name + ": " + str(e))
     if errors:

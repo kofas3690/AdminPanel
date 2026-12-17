@@ -159,6 +159,35 @@ def _pseudo(unit):
     return hashlib.sha256(("adminpanel-service:" + unit).encode()).hexdigest()
 
 
+OUTPUT_LINES = 20                                     # 7.9.40: the last lines of a failed run, in the alert email
+
+
+def job_output(alert, limit=OUTPUT_LINES):
+    """7.9.40: the last lines a failed job's last run wrote, for the alert email, as the Runs tab shows them: what the
+    container wrote, or systemd's own lines when it wrote nothing. [] when they cannot be read (the email still goes)."""
+    cid = alert.get("job_id") or ""
+    if not str(alert.get("id", "")).startswith("ctr-job:") or not re.fullmatch(r"[0-9a-f]{64}", cid):
+        return []
+    try:
+        import containers
+        runs = json.loads(containers.run("runs", cid, timeout=100).stdout).get("runs") or []
+        last = next((r for r in runs if r.get("status") in ("failed", "ok", "unknown")), None)
+        if not last or last.get("status") != "failed" or not re.fullmatch(r"[0-9a-f]{32}", str(last.get("run", ""))):
+            return []
+        lines = json.loads(containers.run("runlog", cid, last["run"], timeout=100).stdout).get("lines") or []
+    except Exception:
+        return []
+    own = [x for x in lines if isinstance(x, dict) and not x.get("systemd")]
+    pick = own or [x for x in lines if isinstance(x, dict)]
+    return [_clean(str(x.get("text", "")))[:300] for x in pick[-limit:]]
+
+
+def _clean(t):
+    """One line of plain text: no terminal colours or other control characters."""
+    t = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", t)
+    return "".join(ch if ch.isprintable() else " " for ch in t).rstrip()
+
+
 def _link(c):
     return "/container.html?id=" + c["id"]
 
@@ -182,6 +211,7 @@ def findings(now=None, cfg=None):
         timed = j.get("timed_out") and j.get("timeout")
         cid = ids.get(n) or _pseudo(j.get("unit") or f"ap-{n}.service")
         out.append({"kind": "container-health", "container": n, "muted": n in cfg["muted"], "link": f"/container.html?id={cid}#runs",
+                    "job_id": cid,                    # 7.9.40: for its output in the email (job_output)
                     "id": "ctr-job:" + n, "severity": "warning", "title": f"The job {n} failed its last run" + (f" (stopped after its time limit of {j['timeout']} minutes)" if timed
                                                                                   else f" (code {code})" if code else ""),
                     "detail": f"Its run at {j.get('last') or 'its last time'} did not end well" +
