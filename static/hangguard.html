@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hang guard</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .hg { display: grid; gap: 12px; max-width: 900px; }
+  .hcard { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .hcard h2 { margin: 0 0 4px; font-size: 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .hcard p { margin: 4px 0; }
+  .state { font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 99px; border: 1px solid currentColor; }
+  .state.on { color: var(--ok); } .state.off { color: var(--warn, #c69026); } .state.na { color: var(--muted); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .last { border-left: 4px solid var(--ok); }
+  .last.bad { border-left-color: var(--crit); }
+  .signs { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+  .signs code { font-size: 12px; overflow-wrap: anywhere; }
+  #all { margin: 4px 0 14px; }
+</style>
+<p class="subtabs"><a href="/hardware.html">Hardware</a><a href="/kernel.html">Kernel</a><a href="/sysctl.html">Kernel settings</a><a href="/hangguard.html" class="on">Hang guard</a></p>
+<h1>Hang guard</h1>
+<p class="muted">A server that runs out of memory, or whose kernel gets stuck, can stop answering altogether: no SSH, no panel, a failed
+"instance status check" at the cloud provider, until someone restarts it by hand. These keep that from happening, or make the server
+restart by itself, and keep the log so that afterwards you can see why.</p>
+<p id="err" class="crit"></p>
+<p id="msg" class="muted"></p>
+<div class="hg">
+  <div class="hcard last" id="lastcard" hidden>
+    <h2 id="lasttitle"></h2>
+    <p id="lastdetail"></p>
+    <ul class="signs" id="signs"></ul>
+    <div class="row" id="lastacts"></div>
+  </div>
+  <div><button id="all" class="primary" hidden>Turn on everything recommended</button></div>
+  <div id="cards" class="hg"></div>
+</div>
+<script src="/page/hangguard.js"></script>

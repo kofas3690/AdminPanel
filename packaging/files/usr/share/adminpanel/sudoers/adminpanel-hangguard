@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-hangguard status, /usr/local/sbin/adminpanel-hangguard journal on, /usr/local/sbin/adminpanel-hangguard journal off, /usr/local/sbin/adminpanel-hangguard earlyoom on, /usr/local/sbin/adminpanel-hangguard earlyoom off

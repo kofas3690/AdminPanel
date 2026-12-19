@@ -36,6 +36,10 @@ S = {
     "net.core.somaxconn": ("int", (128, 65535), None, "Longest queue of waiting connections a server program may ask for."),
     "vm.max_map_count": ("int", (65530, 1048576), None, "Memory areas one process may have (Elasticsearch and some databases need more)."),
     "vm.overcommit_memory": ("enum", (0, 1, 2), None, "How freely the kernel promises memory: 0 guess, 1 always, 2 never over the limit."),
+    # 7.9.48, the Hang guard page: restart by itself after a kernel crash instead of staying frozen
+    "kernel.panic": ("int", (0, 3600), 10, "Seconds after a kernel crash before the machine restarts by itself. 0 waits for someone to restart it."),
+    "kernel.panic_on_oops": ("enum", (0, 1), 1, "Treat a kernel error (oops) as a crash, so the machine restarts instead of running on damaged."),
+    "kernel.softlockup_panic": ("enum", (0, 1), 1, "Treat a processor stuck in the kernel (soft lockup) as a crash, so the machine restarts."),
 }
 KEY_RE = re.compile(r"[a-z0-9_.-]{1,60}")
 VAL_RE = re.compile(r"[0-9]{1,9}")

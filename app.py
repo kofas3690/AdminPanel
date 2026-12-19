@@ -100,6 +100,7 @@ from containericons import router as containericons_router
 import imageupdates                    # 6.80.0: which containers have a newer image
 import containerhealth                 # 6.84.0: alerts for containers in trouble
 import uptime                          # 7.9.41: uptime monitors (websites, ports, ping, containers, services)
+import hangguard                       # 7.9.48: hang guard (earlyoom, restart after a crash, the journal kept, the last boot)
 import autoupdate                      # 6.88.0: automatic updates for chosen containers and stacks
 import cbackups                        # 6.92.0: container and stack backups
 import dockerclean                     # 6.97.0: Docker disk cleanup
@@ -157,6 +158,7 @@ app.include_router(network_router)
 app.include_router(power_router)
 app.include_router(alerts_router)
 app.include_router(uptime.router)
+app.include_router(hangguard.router)
 app.include_router(metrics_router)
 app.include_router(hardware_router)
 app.include_router(logins_router)
