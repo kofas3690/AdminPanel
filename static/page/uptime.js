@@ -1,7 +1,7 @@
 // Uptime monitors (7.9.41): the list with heartbeat bars, one monitor's details and response-time chart, and the form.
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
-let D = null, sel = location.hash.slice(1) || null, isAdmin = false, editing = null, timer = null;
+let D = null, M = null, sel = location.hash.slice(1) || null, isAdmin = false, editing = null, timer = null;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -17,7 +17,7 @@ const send = (method, path, body) => api(path, { method, headers: { "Content-Typ
 function say(ok, text) { $("err").textContent = ok ? "" : text; $("msg").textContent = ok ? text : ""; }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
-const WORDS = { up: "Up", down: "Down", pending: "Failing", paused: "Paused", waiting: "Not checked yet" };
+const WORDS = { up: "Up", down: "Down", pending: "Failing", paused: "Paused", waiting: "Not checked yet", maintenance: "Maintenance" };
 const KIND = { http: "Website", tcp: "TCP port", ping: "Ping", container: "Container", service: "Service" };
 const pct = (v) => v == null ? "–" : (v >= 99.995 ? "100" : v.toFixed(2)) + " %";
 const msTxt = (v) => v == null ? "–" : (v >= 1000 ? (v / 1000).toFixed(2) + " s" : Math.round(v) + " ms");
@@ -43,7 +43,8 @@ function beatsBar(bs) {
 
 function renderList() {
   const s = $("sum"); s.textContent = "";
-  for (const [k, w] of [["up", "Up"], ["down", "Down"], ["pending", "Failing"], ["paused", "Paused"]]) {
+  for (const [k, w] of [["up", "Up"], ["down", "Down"], ["pending", "Failing"], ["paused", "Paused"], ["maintenance", "Maintenance"]]) {
+    if (k === "maintenance" && !D.count[k]) continue;
     const d = el("div", k); d.appendChild(el("b", "", String(D.count[k] || 0))); d.appendChild(document.createTextNode(w)); s.appendChild(d);
   }
   const box = $("list"); box.textContent = "";
@@ -74,6 +75,7 @@ function renderDetail() {
   $("dtarget").textContent = KIND[m.kind] + " · " + m.target + " · every " + m.interval + " s";
   const dm = $("dmsg");
   dm.textContent = m.status === "paused" ? "Paused: not checked until it is resumed." :
+    m.status === "maintenance" ? `In maintenance (${m.maintenance.title}) until ${short(m.maintenance.until)}: not checked, and no alert.` :
     m.last ? (m.msg || "") + " · checked " + ago(m.last) + (m.since ? " · " + (m.status === "up" ? "up" : "failing") + " since " + when(m.since) : "") : "Not checked yet.";
   dm.className = m.status === "down" ? "bad" : m.status === "pending" ? "warn" : "";
   const st = $("dstats"); st.textContent = "";
@@ -103,9 +105,14 @@ function draw(h, hasMs) {
   const down = p.filter((x) => x.ok < 1).length, total = p.reduce((a, x) => a + x.n, 0);
   $("cnote").textContent = !p.length ? "No heartbeats in this range yet." :
     `${total} check${total === 1 ? "" : "s"}` + (down ? `; red marks a stretch with a failed check (${down} of ${p.length}).` : ", all up.");
+  if ((h.maintenance || []).length) $("cnote").textContent += " Blue: maintenance, not checked.";
   if (!p.length || !hasMs) { if (!hasMs) $("cnote").textContent = p.length ? $("cnote").textContent : "No heartbeats in this range yet."; return; }
   const now = Date.now() / 1000, span = { "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000 }[$("rng").value];
   const t0 = now - span, xs = (t) => L + (W - L - R) * (t - t0) / span;
+  for (const [a, b] of h.maintenance || []) {          // maintenance windows: not checked then (7.9.49)
+    const r = mk("rect", { class: "mt", x: xs(Math.max(a, t0)), y: T, width: Math.max(2, xs(Math.min(b, now)) - xs(Math.max(a, t0))), height: H - T - B });
+    const ti = document.createElementNS(NS, "title"); ti.textContent = "Maintenance: " + when(a) + " to " + when(b); r.appendChild(ti); svg.appendChild(r);
+  }
   const vals = p.map((x) => x.ms).filter((v) => v != null);
   const top = (() => { const v = Math.max(10, ...vals) * 1.15, q = Math.pow(10, Math.floor(Math.log10(v))), r = v / q; return (r <= 2 ? 2 : r <= 5 ? 5 : 10) * q; })();
   const ys = (v) => T + (H - T - B) * (1 - v / top);
@@ -148,6 +155,7 @@ function kindChanged() {
   $("fhttp").hidden = k !== "http";
 }
 function openForm(m) {
+  $("mform").hidden = true;
   editing = m ? m.id : null;
   $("ftitle").textContent = m ? "Edit " + m.name : "Add a monitor";
   $("fkind").value = m ? m.kind : "http"; $("fname").value = m ? m.name : ""; $("ftarget").value = m ? m.target : "";
@@ -170,18 +178,82 @@ async function save() {
   } catch (e) { say(false, e.message); } finally { $("fsave").disabled = false; }
 }
 
+// ---- maintenance windows (7.9.49) -----------------------------------------------------------------
+const DAYW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const short = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+function renderMaint() {
+  const box = $("mlist"); box.textContent = "";
+  const ws = (M && M.windows) || [];
+  $("maint").hidden = !ws.length;
+  for (const w of ws) {
+    const r = el("div", "mw"), what = el("div", "what");
+    what.appendChild(el("b", "", w.title));
+    const on = w.all ? "all monitors" : (w.names.length ? w.names.join(", ") : "monitors since removed");
+    const t = w.active ? `On now, until ${short(w.until)}` : w.over ? `Was ${short(w.start)} to ${short(w.end)}`
+      : w.next ? `Next: ${short(w.next[0])} to ${short(w.next[1])}` : "";
+    what.appendChild(el("span", "", [t, w.every, on].filter(Boolean).join(" · ")));
+    r.appendChild(badge(w.active ? "maintenance" : w.over ? "paused" : "waiting"));
+    r.lastChild.textContent = w.active ? "On" : w.over ? "Over" : "Planned";
+    r.appendChild(what);
+    if (isAdmin) {
+      if (w.active) { const b = el("button", "", "End now"); b.onclick = () => maintAct(() => send("POST", `/api/uptime/maintenance/${w.id}/end`), `${w.title}: ended. Its monitors are checked again now.`); r.appendChild(b); }
+      const x = el("button", "danger", "Remove");
+      x.onclick = () => { if (confirm(`Remove the maintenance window "${w.title}"?`)) maintAct(() => send("DELETE", `/api/uptime/maintenance/${w.id}`), `Removed ${w.title}.`); };
+      r.appendChild(x);
+    }
+    box.appendChild(r);
+  }
+}
+async function maintAct(fn, done) { try { await fn(); say(true, done); await load(); } catch (e) { say(false, e.message); } }
+const localInput = (t) => { const d = new Date(t * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+function maintKind() { const k = $("mkind").value; $("mnow").hidden = k !== "now"; $("monce").hidden = k !== "once"; $("mweekly").hidden = k !== "weekly"; }
+function openMaint() {
+  closeForm();
+  $("mtitle").value = ""; $("mkind").value = "now"; maintKind();
+  const now = Math.ceil(Date.now() / 1000 / 900) * 900;
+  $("mstart").value = localInput(now); $("mend").value = localInput(now + 3600);
+  const days = $("mdays"); days.textContent = "";
+  DAYW.forEach((d, i) => { const l = el("label"); const c = el("input"); c.type = "checkbox"; c.value = i; c.checked = i === 6; l.append(c, d); days.appendChild(l); });
+  $("mtz").textContent = M && M.tz ? ", " + M.tz : "";
+  const mons = $("mmons"); mons.textContent = "";
+  for (const m of D.monitors) { const l = el("label"); const c = el("input"); c.type = "checkbox"; c.value = m.id; c.checked = m.id === sel; l.append(c, " " + m.name); mons.appendChild(l); }
+  $("mall").checked = true; $("mmons").hidden = true;
+  $("mform").hidden = false; $("mform").scrollIntoView({ behavior: "smooth", block: "start" }); $("mtitle").focus();
+}
+async function saveMaint() {
+  const k = $("mkind").value, body = { title: $("mtitle").value.trim(), kind: k, monitors: [] };
+  if (!$("mall").checked) {
+    body.monitors = [...$("mmons").querySelectorAll("input:checked")].map((c) => c.value);
+    if (!body.monitors.length) { say(false, "Choose the monitors, or All monitors."); return; }
+  }
+  if (k === "now") body.minutes = +$("mmins").value;
+  if (k === "once") {
+    body.start = Math.floor(new Date($("mstart").value).getTime() / 1000); body.end = Math.floor(new Date($("mend").value).getTime() / 1000);
+    if (!body.start || !body.end) { say(false, "Give it a start and an end."); return; }
+  }
+  if (k === "weekly") { body.days = [...$("mdays").querySelectorAll("input:checked")].map((c) => +c.value); body.at = $("mat").value; body.minutes = +$("mwmins").value; }
+  $("msave").disabled = true;
+  try {
+    const w = await send("POST", "/api/uptime/maintenance", body);
+    $("mform").hidden = true;
+    say(true, `${w.title}: ` + (w.active ? `on now, until ${short(w.until)}.` : w.next ? `planned for ${short(w.next[0])}.` : "saved."));
+    await load();
+  } catch (e) { say(false, e.message); } finally { $("msave").disabled = false; }
+}
+
 async function act(fn, done) {
   const m = D.monitors.find((x) => x.id === sel); if (!m) return;
   try { const r = await fn(m); if (done) say(true, done(m, r)); await load(); } catch (e) { say(false, e.message); }
 }
 
 async function load() {
-  try { D = await api("/api/uptime"); } catch (e) { say(false, e.message); return; }
+  try { [D, M] = await Promise.all([api("/api/uptime"), api("/api/uptime/maintenance")]); } catch (e) { say(false, e.message); return; }
   if (sel && !D.monitors.some((x) => x.id === sel)) sel = null;
   if (!sel && D.monitors.length) sel = D.monitors[0].id;
   $("addrow").hidden = !isAdmin;
   $("add").disabled = D.monitors.length >= D.max;
-  renderList(); renderDetail();
+  $("madd").disabled = !D.monitors.length || M.windows.length >= M.max;
+  renderList(); renderMaint(); renderDetail();
 }
 
 async function init() {
@@ -190,6 +262,11 @@ async function init() {
   $("fkind").onchange = kindChanged;
   $("fsave").onclick = save;
   $("fcancel").onclick = closeForm;
+  $("madd").onclick = openMaint;
+  $("mkind").onchange = maintKind;
+  $("mall").onchange = () => { $("mmons").hidden = $("mall").checked; };
+  $("msave").onclick = saveMaint;
+  $("mcancel").onclick = () => { $("mform").hidden = true; };
   $("rng").onchange = () => { const m = D && D.monitors.find((x) => x.id === sel); if (m) loadChart(m); };
   $("dedit").onclick = () => { const m = D.monitors.find((x) => x.id === sel); if (m) openForm(m); };
   $("dcheck").onclick = () => { $("dcheck").disabled = true; act((m) => send("POST", `/api/uptime/${m.id}/check`), (m, r) => `${m.name}: ${WORDS[r.status] || r.status}. ${r.msg || ""}`).finally(() => { $("dcheck").disabled = false; }); };
@@ -201,6 +278,6 @@ async function init() {
   };
   window.addEventListener("resize", () => { const m = D && D.monitors.find((x) => x.id === sel); if (m) loadChart(m); });
   await load();
-  timer = setInterval(() => { if ($("form").hidden) load(); }, 20000);
+  timer = setInterval(() => { if ($("form").hidden && $("mform").hidden) load(); }, 20000);
 }
 init();

@@ -9,7 +9,8 @@ when it was not, why. Kinds:
   container  a container on this server is running, and not unhealthy
   service    a systemd service on this server is active
 
-A monitor is down after its check fails more times in a row than its retries allow; until then it is pending. A monitor
+A monitor is down after its check fails more times in a row than its retries allow; until then it is pending. During a
+maintenance window (7.9.49, uptimemaint.py) it is not checked and its status is "maintenance". A monitor
 that is down is a critical alert, and a certificate that expires within its warning days is a warning (alerts.py), so they
 reach email and chat like any other alert. Heartbeats are kept 30 days. Everyone may look; administrators add, change,
 pause and remove monitors (roles.py, ADMIN_WRITE).
@@ -286,15 +287,41 @@ _pool = None
 _last_clean = [0.0]
 
 
+def maint(mid, now=None):
+    """The maintenance window a monitor is in now: (id, window, end), or None (7.9.49)."""
+    try:
+        import uptimemaint
+        return uptimemaint.active_for(mid, now)
+    except Exception:
+        return None
+
+
+def _periods(mid, t0, t1):
+    """The maintenance windows over t0 to t1, for the history chart (7.9.49)."""
+    try:
+        import uptimemaint
+        return uptimemaint.periods(mid, t0, t1)
+    except Exception:
+        return []
+
+
 def due(now=None):
-    """The monitors whose check is due: [(id, monitor)]."""
+    """The monitors whose check is due: [(id, monitor)]. None during a maintenance window; after one, a monitor starts
+    afresh (checked at once, its failures before the window forgotten)."""
     now = now or time.time()
     out = []
     for mid, m in monitors.items():
         if m.get("paused"):
             continue
+        in_maint = maint(mid, now) is not None
         with _lock:
             st = _state.get(mid) or {}
+            if in_maint:
+                _state.setdefault(mid, {})["maint"] = True
+                continue
+            if st.get("maint"):
+                _state.pop(mid, None)
+                st = {}
             if st.get("running") or now - st.get("last", 0) < m.get("interval", 60):
                 continue
             _state.setdefault(mid, {})["running"] = True
@@ -361,8 +388,9 @@ def view(mid, m, now=None):
     up24, avg24 = _uptime(mid, now - 86400)
     up7, _ = _uptime(mid, now - 7 * 86400)
     up30, _ = _uptime(mid, now - 30 * 86400)
-    status = "paused" if m.get("paused") else st.get("status") or "waiting"
-    return {"id": mid, **{k: m.get(k) for k in ("name", "kind", "target", "interval", "timeout", "retries", "keyword", "ignore_tls", "cert_days")},
+    mw = None if m.get("paused") else maint(mid, now)
+    status = "paused" if m.get("paused") else "maintenance" if mw else st.get("status") or "waiting"
+    return {"id": mid, "maintenance": {"id": mw[0], "title": mw[1]["title"], "until": mw[2]} if mw else None, **{k: m.get(k) for k in ("name", "kind", "target", "interval", "timeout", "retries", "keyword", "ignore_tls", "cert_days")},
             "paused": bool(m.get("paused")), "status": status, "msg": st.get("msg", ""), "last": st.get("last"), "ms": st.get("ms"),
             "since": st.get("since"), "cert_left": st.get("cert_days"), "up24": up24, "up7d": up7, "up30d": up30, "avg24": avg24,
             "beats": beats(mid)}
@@ -392,7 +420,7 @@ def alerts():
         with _lock:
             st = dict(_state.get(mid) or {})
         link = "/uptime.html#" + mid
-        if st.get("status") == "down":
+        if st.get("status") == "down" and maint(mid) is None:
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(st["since"])) if st.get("since") else ""
             out.append({"kind": "uptime", "id": "uptime-down:" + mid, "severity": "critical", "link": link,
                         "title": f"{m['name']} is down", "detail": (st.get("msg") or "") + (f" (since {when})" if when else "") +
@@ -421,7 +449,7 @@ def listing(user: str = Depends(current_user)):
     now = time.time()
     ms = sorted(monitors.items(), key=lambda kv: kv[1].get("name", "").lower())
     out = [view(mid, m, now) for mid, m in ms]
-    count = {s: sum(1 for x in out if x["status"] == s) for s in ("up", "down", "pending", "paused", "waiting")}
+    count = {s: sum(1 for x in out if x["status"] == s) for s in ("up", "down", "pending", "paused", "waiting", "maintenance")}
     return {"monitors": out, "count": count, "max": MAX_MONITORS, "keep_days": KEEP // 86400}
 
 
@@ -438,7 +466,9 @@ def series_route(rng: str = "24h", start: Optional[int] = None, end: Optional[in
         h = history_between(mid, t0, t1)
         with _lock:
             st = (_state.get(mid) or {}).get("status")
-        out.append({"id": mid, "name": m.get("name", ""), "kind": m["kind"], "status": "paused" if m.get("paused") else st or "waiting", "points": h["points"]})
+        st = "maintenance" if not m.get("paused") and maint(mid) else st
+        out.append({"id": mid, "name": m.get("name", ""), "kind": m["kind"], "status": "paused" if m.get("paused") else st or "waiting", "points": h["points"],
+                    "maintenance": _periods(mid, t0, t1)})
     return {"start": t0, "end": t1, "step": step, "monitors": out}
 
 
@@ -449,7 +479,7 @@ def history_route(mid: str, rng: str = "24h", start: Optional[int] = None, end: 
         raise HTTPException(400, "Range is 1h, 6h, 24h, 7d or 30d")
     import metrics
     t0, t1 = metrics.window(rng, start, end)
-    return history_between(mid, t0, t1)
+    return {**history_between(mid, t0, t1), "start": t0, "end": t1, "maintenance": _periods(mid, t0, t1)}
 
 
 @router.post("")

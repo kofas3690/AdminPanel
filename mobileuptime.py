@@ -10,7 +10,7 @@ POST /api/mobile/v1/uptime/{id}/check          check it now; the same capability
 Adding, editing and removing a monitor stay on the web (Uptime page). A monitor that is down is the event uptime_down,
 and a certificate that expires soon uptime_certificate (mobileevents.py); both open the uptime screen at that monitor.
 """
-import re
+import re, time
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 from auth import current_user
@@ -28,10 +28,16 @@ def _num(v):
 
 
 def phone_view(v):
-    """One monitor as the phone gets it: the web's view, bounded, its heartbeats as [time, up, ms]."""
+    """One monitor as the phone gets it: the web's view, bounded, its heartbeats as [time, up, ms]. A monitor in a
+    maintenance window (7.9.49) is "paused" to the phone, whose apps know no other word for not being checked, and its
+    message says which window and until when."""
+    st, msg = v.get("status"), str(v.get("msg") or "")
+    mw = v.get("maintenance")
+    if st == "maintenance" and mw:
+        st, msg = "paused", f"In maintenance ({mw['title']}) until " + time.strftime("%d %b %H:%M", time.localtime(mw["until"])) + ": not checked, no alerts."
     return {"id": v["id"], "name": str(v.get("name", ""))[:60], "kind": v.get("kind"), "target": str(v.get("target", ""))[:500],
-            "interval": _num(v.get("interval")), "paused": bool(v.get("paused")), "status": v.get("status") if v.get("status") in STATUSES else "waiting",
-            "msg": str(v.get("msg") or "")[:300], "last": _num(v.get("last")), "ms": _num(v.get("ms")), "since": _num(v.get("since")),
+            "interval": _num(v.get("interval")), "paused": bool(v.get("paused")), "status": st if st in STATUSES else "waiting",
+            "msg": msg[:300], "last": _num(v.get("last")), "ms": _num(v.get("ms")), "since": _num(v.get("since")),
             "up24": _num(v.get("up24")), "up7d": _num(v.get("up7d")), "up30d": _num(v.get("up30d")), "avg24": _num(v.get("avg24")),
             "cert_left": _num(v.get("cert_left")) if v.get("kind") == "http" else None,
             "beats": [[b["t"], bool(b["ok"]), _num(b.get("ms"))] for b in (v.get("beats") or [])[-uptime.BEATS_SHOWN:]]}
@@ -50,7 +56,9 @@ def _one(mid):
 def mobile_uptime(request: Request, user: str = Depends(current_user)):
     require(request, user, "view")
     d = uptime.listing(user)
-    return reply(request, {"monitors": [phone_view(v) for v in d["monitors"]], "count": d["count"], "keep_days": d["keep_days"]})
+    count = {k: d["count"].get(k, 0) for k in STATUSES}
+    count["paused"] += d["count"].get("maintenance", 0)            # 7.9.49: shown to the phone as paused
+    return reply(request, {"monitors": [phone_view(v) for v in d["monitors"]], "count": count, "keep_days": d["keep_days"]})
 
 
 @router.get("/uptime/{mid}")
