@@ -30,7 +30,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --quiet --no-tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src
+          for attempt in 1 2 3; do
+            if git clone --quiet --no-tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src; then
+              break
+            fi
+            rm -rf src
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::could not clone the repository after 3 attempts"
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
           cd src
           git fetch --quiet origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
           git checkout --quiet "refs/tags/${GITHUB_REF_NAME}"
@@ -72,7 +82,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --quiet --no-tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src
+          for attempt in 1 2 3; do
+            if git clone --quiet --no-tags "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src; then
+              break
+            fi
+            rm -rf src
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::could not clone the repository after 3 attempts"
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
           cd src
           git fetch --quiet origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
           git checkout --quiet "refs/tags/${GITHUB_REF_NAME}"
