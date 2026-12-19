@@ -191,7 +191,10 @@ step_tls() {
             *) die "unknown option: $1" ;;
         esac
     done
-    [ -n "$port" ] || port=$(cat "$STATE/port" 2>/dev/null || echo "$DEFAULT_PORT")
+    local old
+    old=$(cat "$STATE/port" 2>/dev/null || true)
+    case "$old" in ''|*[!0-9]*) old="" ;; esac
+    [ -n "$port" ] || port=${old:-$DEFAULT_PORT}
     case "$port" in ''|*[!0-9]*) die "the port must be a number" ;; esac
     { [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || die "the port must be 1 to 65535"
     command -v nginx >/dev/null 2>&1 || die "nginx is not installed ($INSTALL nginx)"
@@ -252,8 +255,20 @@ step_tls() {
     systemctl enable nginx >/dev/null 2>&1 || true
     if ! { systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; }; then nginx_start_failed "$port"; fi
     echo "$port" > "$STATE/port"
+    # 7.9.47: the firewall's rules follow the panel to its new port (everyone, the Quick VPN's network, an address), so
+    # who may reach it stays the same; a panel that was only for the VPN stays only for the VPN.
+    local fwh=/usr/local/sbin/adminpanel-ufw rc=0
+    if [ -n "$old" ] && [ -x "$fwh" ]; then
+        "$fwh" panel-port-move "$old" "$port" || rc=$?
+        if [ "$rc" = 0 ]; then return 0; fi
+        if [ "$rc" != 3 ]; then warn "could not check the firewall's rules for port $port"; fi
+    fi
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-        warn "the firewall (ufw) is active. Allow the panel with:  sudo ufw allow $port/tcp"
+        warn "the firewall (ufw) is active and nothing lets anyone reach port $port. Allow the panel with:  sudo ufw allow $port/tcp"
+        local vnet
+        vnet=$(ip -o -4 addr show 2>/dev/null | awk '$2 == "adminvpn" || $2 ~ /^apvpn1\./ {print $4; exit}')
+        [ -z "$vnet" ] || vnet=$(python3 -I -c 'import ipaddress, sys; print(ipaddress.ip_interface(sys.argv[1]).network)' "$vnet" 2>/dev/null || true)
+        [ -z "$vnet" ] || echo "  or, for the Quick VPN only:  sudo ufw allow proto tcp from $vnet to any port $port"
     fi
     if [ "$FAMILY" = fedora ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1 \
        && ! firewall-cmd --query-port="$port/tcp" >/dev/null 2>&1; then

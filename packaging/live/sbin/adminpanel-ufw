@@ -291,6 +291,53 @@ def vpnonly_off():
     print(json.dumps({"open": True, "port": port}))
 
 
+# ---- the panel moved to another port (7.9.47) ------------------------------------------------------------------
+def panel_port_move(old, new):
+    """adminpanel-setup tls --port: the panel now listens on NEW instead of OLD. Every rule that let something reach OLD
+    over TCP (everyone, the Quick VPN's network, one address) is made again for NEW, so who may reach the panel stays
+    the same: a panel that was only for the VPN stays only for the VPN. Then the old rules are removed, unless some
+    other program still listens on OLD. Prints what it did, for people. Exit 3: the firewall is on and nothing lets
+    anyone reach NEW (so the caller says how to allow it). Run by adminpanel-setup as root only, never by the panel."""
+    for p in (old, new):
+        if not 1 <= p <= 65535 or p == 22:
+            die("the ports must be 1 to 65535, and not 22")
+    if not re.search(r"^Status:\s*active", ufw("status").stdout, re.M):
+        print("the firewall is off: nothing to move")
+        return 0
+    if old != new and load_undo() is not None:
+        print("a change to who may reach the panel is still waiting to be kept or undone, so the firewall's rules for "
+              f"port {old} were not moved. Keep or undo it on the panel's Networking page, then run: sudo adminpanel-setup tls")
+        return 3 if not port_rules(new) else 0
+    moved = []
+    if old != new:
+        have = {(src or "") for _, src in port_rules(new)}
+        for line, src in port_rules(old):
+            bare = COMMENT_TAIL.sub("", line)
+            verb = "limit" if bare.startswith("ufw limit") else "allow"
+            tail = line[len(bare):]
+            again = (f"ufw {verb} {new}/tcp" if src is None else f"ufw {verb} proto tcp from {src} to any port {new}") + tail
+            if (src or "") not in have:
+                if ufw_line(again).returncode != 0:
+                    print(f"could not add '{again}': the rule for port {old} was left as it is")
+                    continue
+                have.add(src or "")
+            moved.append((line, src))
+        listening = run(SS, "-H", "-ltn", f"( sport = :{old} )").stdout.strip()
+        for line, src in moved:
+            who = "everyone" if src is None else src
+            if listening:
+                print(f"port {new} is now open to {who}, as port {old} was (port {old} stays open: another program listens there)")
+            elif ufw_line(line, delete=True).returncode == 0:
+                print(f"moved the firewall's rule for {who} from port {old} to port {new}")
+            else:
+                print(f"port {new} is now open to {who}, as port {old} was; could not remove the old rule '{line}'")
+    if not port_rules(new):
+        return 3
+    if old == new or not moved:
+        print("the firewall already lets " + ", ".join(sorted("everyone" if s is None else s for _, s in port_rules(new))) + f" reach port {new}")
+    return 0
+
+
 # ---- connections the rules no longer allow (6.43.0) ----------------------------------------------------------------
 # A firewall only judges new connections: ufw lets established ones through (its before-rules accept ESTABLISHED), so a
 # browser or session that connected before a rule was removed, or before its address was blocked, keeps working until it
@@ -783,6 +830,8 @@ def main():
     if cmd == "vpnonly-undo" and not rest:
         print(json.dumps({"restored": undo()}))
         return
+    if cmd == "panel-port-move" and len(rest) == 2 and all(x.isdigit() for x in rest):
+        sys.exit(panel_port_move(int(rest[0]), int(rest[1])))
     if cmd == "vpnonly-off" and not rest:
         vpnonly_off()
         return

@@ -191,6 +191,19 @@ check(rc == 2 and "ufw) is not installed" in err, "Debian still runs ufw")
 import osfamily
 L = osfamily.later("fedora")
 check(not {"/firewall.html", "/blocked.html", "/listening.html"} & set(L) , f"pages shown on Fedora {L}")
+# 7.9.47: the panel moved to another port; its port and the VPN's rich rule follow it
+osr.write_text('ID=fedora\nVERSION_ID=44\n')
+reset(perm={"ports": ["8443/tcp"], "services": ["ssh"], "target": "default",
+            "rich": ['rule family="ipv4" source address="10.77.0.0/24" port port="8443" protocol="tcp" accept']})
+rc, out, err = helper("panel-port-move", "8443", "9443")
+z = st()["perm"]["zones"]["FedoraServer"]
+check(rc == 0 and z["ports"] == ["9443/tcp"] and z["services"] == ["ssh"], f"firewalld: the open port moved {z['ports']} {out} {err}")
+check(any('port="9443"' in r and '10.77.0.0/24' in r for r in z["rich"]) and not any('port="8443"' in r for r in z["rich"]), f"and the VPN's rich rule {z['rich']}")
+check(st()["runtime"]["zones"]["FedoraServer"]["ports"] == ["9443/tcp"], "saved and running")
+reset(perm={"ports": [], "services": ["ssh"], "rich": [], "target": "default"})
+rc, out, err = helper("panel-port-move", "8443", "9443")
+check(rc == 3, "firewalld: nothing let anyone reach the old port: exit 3")
+
 f2b = Path("packaging/live/sbin/adminpanel-f2b").read_text()
 check('tool = "dnf" if' in f2b and "sudo {tool} install fail2ban" in f2b, "fail2ban's install hint names dnf on Fedora")
 sc = Path("packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
