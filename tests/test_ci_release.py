@@ -30,6 +30,8 @@ check("secrets." not in yaml.safe_dump(b) and "environment" not in b, "the build
 check(p["environment"] == "apt-publish" and p["needs"] == "build" and p["permissions"] == {"contents": "read"}, "publish waits for approval and can only read")
 bs = " ".join(s.get("run", "") for s in b["steps"])
 check("merge-base --is-ancestor HEAD origin/main" in bs and '"${GITHUB_SHA}"' in bs and "tools/ci-build.sh" in bs, "a tag on main only, the tag that started it, then the build script")
+clone_scripts = [b["steps"][0]["run"], p["steps"][0]["run"]]
+check(all("for attempt in 1 2 3; do" in s and "rm -rf src" in s and 'sleep "$((attempt * 5))"' in s for s in clone_scripts), "both release jobs retry failed repository clones with cleanup and backoff")
 check('git config user.email "kofas3690@gmail.com"' in bs, "the build's throw-away commits are Kofi's (the runner has no git name)")
 cb = (ROOT / "tools/ci-build.sh").read_text()
 check("packaging/live/requirements.lock" in cb and "tools/test-requirements.txt" in cb and "httpx==" in (ROOT / "tools/test-requirements.txt").read_text(), "the build installs the lock and the pinned test tools (7.2.2)")
