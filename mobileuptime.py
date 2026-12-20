@@ -10,13 +10,14 @@ POST /api/mobile/v1/uptime/{id}/check          check it now; the same capability
 Adding, editing and removing a monitor stay on the web (Uptime page). A monitor that is down is the event uptime_down,
 and a certificate that expires soon uptime_certificate (mobileevents.py); both open the uptime screen at that monitor.
 """
-import re, time
+import re, secrets, time
+from typing import List
 from fastapi import Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from auth import current_user
 from audit import audit
 from mobileapi import router, reply, require, idempotent
-import uptime
+import uptime, uptimemaint
 
 ID_RE = re.compile(r"[0-9a-f]{12}")
 STATUSES = ("up", "down", "pending", "paused", "waiting")
@@ -40,7 +41,9 @@ def phone_view(v):
             "msg": msg[:300], "last": _num(v.get("last")), "ms": _num(v.get("ms")), "since": _num(v.get("since")),
             "up24": _num(v.get("up24")), "up7d": _num(v.get("up7d")), "up30d": _num(v.get("up30d")), "avg24": _num(v.get("avg24")),
             "cert_left": _num(v.get("cert_left")) if v.get("kind") == "http" else None,
-            "beats": [[b["t"], bool(b["ok"]), _num(b.get("ms"))] for b in (v.get("beats") or [])[-uptime.BEATS_SHOWN:]]}
+            "beats": [[b["t"], bool(b["ok"]), _num(b.get("ms"))] for b in (v.get("beats") or [])[-uptime.BEATS_SHOWN:]],
+            # 7.9.50: the window it is in; apps from 0.68.0 show "maintenance" when this is set
+            "maintenance": {"id": mw["id"], "title": str(mw["title"])[:60], "until": _num(mw["until"])} if st == "paused" and mw and v.get("status") == "maintenance" else None}
 
 
 def _one(mid):
@@ -59,6 +62,64 @@ def mobile_uptime(request: Request, user: str = Depends(current_user)):
     count = {k: d["count"].get(k, 0) for k in STATUSES}
     count["paused"] += d["count"].get("maintenance", 0)            # 7.9.49: shown to the phone as paused
     return reply(request, {"monitors": [phone_view(v) for v in d["monitors"]], "count": count, "keep_days": d["keep_days"]})
+
+
+# ---- maintenance windows (7.9.50, contract section 45) ----------------------------------------------
+
+def phone_window(w):
+    return {k: w.get(k) for k in ("id", "title", "kind", "all", "start", "end", "every", "active", "until", "next", "over")} | {
+        "names": [str(n)[:60] for n in (w.get("names") or [])[:20]], "monitors": list(w.get("monitors") or [])[:50]}
+
+
+@router.get("/uptime/maintenance")
+def mobile_maintenance(request: Request, user: str = Depends(current_user)):
+    require(request, user, "view")
+    d = uptimemaint.listing(user)
+    return reply(request, {"windows": [phone_window(w) for w in d["windows"]], "max": d["max"], "tz": d["tz"]})
+
+
+class StartNow(BaseModel):
+    title: str = Field(min_length=1, max_length=60)
+    minutes: int = Field(60, ge=5, le=1440)
+    monitors: List[str] = Field(default_factory=list, max_length=50)
+
+
+@router.post("/uptime/maintenance")
+def mobile_maintenance_start(body: StartNow, request: Request, user: str = Depends(current_user)):
+    """Start a maintenance window now, for some minutes (a planned or weekly one is made on the web)."""
+    require(request, user, "uptime_manage")
+    ph = getattr(request.state, "phone", None) or {}
+
+    def make():
+        w = uptimemaint.clean(uptimemaint.Window(title=body.title, kind="now", minutes=body.minutes, monitors=body.monitors))
+        with uptimemaint._lock:
+            if len(uptimemaint.windows.items()) >= uptimemaint.MAX_WINDOWS:
+                raise HTTPException(400, f"At most {uptimemaint.MAX_WINDOWS} maintenance windows.")
+            wid = secrets.token_hex(6)
+            uptimemaint.windows[wid] = {**w, "by": user, "created": int(time.time())}
+        audit(user, request.client.host, "uptime_maintenance_add", target=w["title"], kind="now", monitors=len(w["monitors"]) or "all", phone=ph.get("id", ""))
+        return 200, phone_window(uptimemaint.view(wid, uptimemaint.windows.get(wid)))
+    return idempotent(request, user, "uptime_maint_start", body.model_dump(), make)
+
+
+@router.post("/uptime/maintenance/{wid}/end")
+def mobile_maintenance_end(wid: str, request: Request, user: str = Depends(current_user)):
+    require(request, user, "uptime_manage")
+    ph = getattr(request.state, "phone", None) or {}
+
+    def make():
+        w = uptimemaint._get(wid)
+        now = int(time.time())
+        c = uptimemaint.current(w, now)
+        if not c:
+            raise HTTPException(409, "It is not on now.")
+        if w["kind"] == "once":
+            uptimemaint.windows[wid] = {**w, "ended": now}
+        else:
+            uptimemaint.windows[wid] = {**w, "cut": {**(w.get("cut") or {}), str(c[0]): now}}
+        audit(user, request.client.host, "uptime_maintenance_end", target=w["title"], phone=ph.get("id", ""))
+        return 200, phone_window(uptimemaint.view(wid, uptimemaint.windows.get(wid)))
+    return idempotent(request, user, "uptime_maint_end:" + wid, {}, make)
 
 
 @router.get("/uptime/{mid}")

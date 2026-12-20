@@ -629,3 +629,10 @@ The web's Logs explorer (7.9.44) on the phone, read only, for anyone who may vie
 - `GET /journal/entry?cursor=`: `{t, p, m, fields}`, `fields` a chosen few (unit, identifier, process, user, host, transport, container, code location and the like), never the command line or the environment. 404 when the entry is no longer in the journal.
 - `GET /journal/sources`: `{sources: [names]}`, up to 500.
 - Errors: a bad filter or window is a 400; an unknown range a 422; a search that takes too long a 504.
+
+## 45. Maintenance windows (since 7.9.50, `features.uptime_maintenance`)
+The web's maintenance windows (7.9.49) on the phone. During one, its monitors are not checked and raise no down alert.
+- Every monitor in `GET /uptime` and `GET /uptime/{id}` has `maintenance`: `{id, title, until}` while it is in a window, else null. Its `status` is then `paused` and its `msg` names the window, so that apps without this section show it sensibly; an app with it shows "maintenance". `count` is as before (such monitors are counted as paused).
+- `GET /uptime/maintenance` (view): `{windows, max, tz}`, on-now windows first, each `{id, title, kind, all, monitors, names, start, end, every, active, until, next, over}`. `kind` is `once` or `weekly`; `every` describes a weekly one in words ("Sun at 03:00 for 1 h"); `next` is `[start, end]` of its next time or null; `all` means every monitor, those added later too; `tz` is the server's time zone.
+- `POST /uptime/maintenance` (`uptime_manage`, Idempotency-Key): `{title, minutes, monitors}` starts a window now, 5 to 1440 minutes, for the listed monitors or, with none, all of them. Answers the window. Planned and weekly windows are made on the web.
+- `POST /uptime/maintenance/{id}/end` (`uptime_manage`, Idempotency-Key): ends a window now (a weekly one only this time); 409 when it is not on.
