@@ -61,6 +61,7 @@ from fleet import router as fleet_router, health_router
 from power import router as power_router
 from alerts import router as alerts_router, start_watcher as alerts_start
 from metrics import router as metrics_router, start as metrics_start
+import ctrmetrics                        # 7.9.53: per-container CPU and memory for the Dashboard
 from hardware import router as hardware_router
 from logins import router as logins_router
 from backup import router as backup_router
@@ -162,6 +163,7 @@ app.include_router(uptimemaint.router)
 app.include_router(mobilemaint.web)                 # 7.9.52: the whole-server maintenance on the web
 app.include_router(uptime.router)
 app.include_router(hangguard.router)
+app.include_router(ctrmetrics.router)
 app.include_router(metrics_router)
 app.include_router(hardware_router)
 app.include_router(logins_router)
@@ -230,6 +232,7 @@ def _start_alert_mail():
     alerts_start()
     mobileevents.start()
     metrics_start()
+    ctrmetrics.start()                # 7.9.53: one docker stats reading a minute, when Docker or Podman is there
     smart_start()
     certs_start()
     updatecheck.start()

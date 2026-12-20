@@ -411,6 +411,9 @@ def cmd_health():
 PCT = re.compile(r"^\d+(\.\d+)?%$")
 
 
+CNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+
 def cmd_stats():
     r = docker("stats", "--no-stream", "--no-trunc", "--format", "{{json .}}", timeout=40)
     if r.returncode != 0:
@@ -425,7 +428,9 @@ def cmd_stats():
         if not ID_RE.fullmatch(cid):
             continue
         cpu, memp = str(s.get("CPUPerc", "")), str(s.get("MemPerc", ""))
-        out[cid] = {"cpu": float(cpu[:-1]) if PCT.match(cpu) else None, "mem_pct": float(memp[:-1]) if PCT.match(memp) else None,
+        name = str(s.get("Name") or "").lstrip("/")
+        out[cid] = {"name": name if CNAME_RE.fullmatch(name) else "",                      # 7.9.53: the Dashboard's graphs
+                    "cpu": float(cpu[:-1]) if PCT.match(cpu) else None, "mem_pct": float(memp[:-1]) if PCT.match(memp) else None,
                     "mem": cut(s.get("MemUsage", ""), 60), "net": cut(s.get("NetIO", ""), 60), "block": cut(s.get("BlockIO", ""), 60),
                     "pids": int(s["PIDs"]) if str(s.get("PIDs", "")).isdigit() else None}
     print(json.dumps({"stats": out}))

@@ -112,7 +112,7 @@ metrics.status.update(last_ok=now, failures=0, last_error=None)
 r = a.get(H + "?range=1h"); d = r.json()["data"]; assert d["summary"]["temp"] is not None and d["available"]["temp"] is True; save("metrics_history_1h", r)
 # ---- the real sampler: shape, ranges and honest failures
 s = metrics.Sampler(); time.sleep(0.2); row = s.take()
-assert set(row) == {"ts", "cpu", "mem", "disk", "rx", "tx", "load1", "temp", "err"} and 0 <= row["mem"] <= 100 and row["load1"] is not None and row["load1"] >= 0
+assert set(row) == {"ts", "cpu", "mem", "disk", "rx", "tx", "load1", "temp", "err", "dr", "dw"} and 0 <= row["mem"] <= 100 and row["load1"] is not None and row["load1"] >= 0
 assert row["temp"] is None or -30 <= row["temp"] <= 150
 real_disk = psutil.disk_usage; psutil.disk_usage = lambda p: (_ for _ in ()).throw(OSError("boom"))
 try: row2 = s.take()

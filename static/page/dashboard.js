@@ -1,9 +1,10 @@
 // Dashboard (7.9.43), in the manner of Grafana: every graph on one time range, a crosshair that reads all of them at
 // the same moment, drag to zoom all of them in. From /api/metrics and /api/uptime/series; thresholds from /api/alerts.
+// 7.9.53: disk reads and writes, and each container's CPU and memory (/api/metrics/containers).
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
 const SPANS = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000 };
-let rng = "24h", zoom = null, M = null, U = null, TH = {}, hoverT = null, timer = null, busy = false;
+let rng = "24h", zoom = null, M = null, U = null, C = null, TH = {}, hoverT = null, timer = null, busy = false;
 try { const r = localStorage.getItem("dash-range"); if (SPANS[r]) rng = r; } catch (e) {}
 
 async function api(path) {
@@ -24,6 +25,14 @@ function bytes(n) {
 const ms = (v) => v == null ? "–" : v >= 1000 ? (v / 1000).toFixed(2) + " s" : (v >= 10 ? Math.round(v) : v.toFixed(1)) + " ms";
 const COLORS = ["--d1", "--d2", "--d3", "--d4", "--d5"];
 const col = (i) => `var(${COLORS[i % COLORS.length]})`;
+// containers: up to 12 lines on one graph, so more colours than the five above
+const CCOL = ["#3b82f6", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#14b8a6", "#a855f7", "#64748b"];
+function size(n) {
+  if (n == null) return "–";
+  const u = ["B", "kB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return (n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i];
+}
 
 // The panels: key, title, unit formatter, fixed maximum (or 0: from the data), the series (field, label).
 const PANELS = [
@@ -33,6 +42,9 @@ const PANELS = [
   { key: "load", title: "Load (1 minute)", fmt: (v) => v == null ? "–" : v.toFixed(2), max: 0, series: [["load1", "Load"]] },
   { key: "temp", title: "Temperature", fmt: (v) => v == null ? "–" : v.toFixed(1) + " °C", max: 0, series: [["temp", "Hottest sensor"]] },
   { key: "net", title: "Network", fmt: bytes, max: 0, series: [["rx", "Down"], ["tx", "Up"]] },
+  { key: "dio", title: "Disk reads and writes", fmt: bytes, max: 0, series: [["dr", "Read"], ["dw", "Written"]] },
+  { key: "ccpu", title: "Containers: CPU", fmt: (v) => v == null ? "–" : v.toFixed(1) + " %", max: 0, wide: true, ctr: "cpu", series: [] },
+  { key: "cmem", title: "Containers: memory", fmt: size, max: 0, wide: true, ctr: "mem", series: [] },
   { key: "uptime", title: "Response time (Uptime monitors)", fmt: ms, max: 0, wide: true, series: [] },
 ];
 
@@ -54,11 +66,15 @@ function lines(p) {
   return linesAll(p).map(inside);                   // a bucket that starts before the window is drawn only if its middle is inside
 }
 function linesAll(p) {
+  if (p.ctr) {                                       // one line per container, the busiest first (7.9.53)
+    return (C ? C.containers : []).map((c, i) => ({ label: c.name, color: CCOL[i % CCOL.length], step: C.step, points: c[p.ctr] }))
+      .filter((l) => l.points.length);
+  }
   if (p.key === "uptime") {
     return (U ? U.monitors : []).map((m, i) => ({ label: m.name, color: col(i), step: U.step, down: m.points.filter((x) => x.ok < 1).map((x) => x.t),
       points: m.points.filter((x) => x.ms != null).map((x) => [x.t, x.ms]) }));
   }
-  return p.series.map(([f, label], i) => ({ label, color: col(p.key === "net" ? i : PANELS.indexOf(p)), step: M ? M.step : 60,
+  return p.series.map(([f, label], i) => ({ label, color: col(p.series.length > 1 ? i : PANELS.indexOf(p)), step: M ? M.step : 60,
     points: (M ? M.points : []).filter((x) => x[f] != null).map((x) => [x.t, x[f]]) }));
 }
 function stats(pts) {
@@ -150,9 +166,17 @@ function draw() {
       const per = st > 60 ? ` · each point averages ${st >= 7200 ? Math.round(st / 3600) + " hours" : st >= 3600 ? "1 hour" : Math.round(st / 60) + " minutes"}` : "";
       nowEl.textContent = p.fmt(s.last); sub.textContent = `lowest ${p.fmt(s.min)} · average ${p.fmt(s.avg)} · highest ${p.fmt(s.max)}${per}`;
     }
-    else { nowEl.textContent = ""; sub.textContent = ls.length > 1 || (p.key === "uptime" && ls.length) ? "" : p.key === "uptime" ? "No website, port or ping monitors: add them on the Uptime page." : p.key === "temp" ? "This machine reports no temperature." : "Nothing recorded in this window."; }
+    else {
+      nowEl.textContent = "";
+      sub.textContent = ls.length > 1 || ((p.key === "uptime" || p.ctr) && ls.length) ? (p.ctr ? (p.ctr === "cpu" ? "% of one processor core: a busy container can pass 100 %" : "") + (C && C.containers.length >= 12 ? " · the 12 busiest" : "") : "")
+        : p.key === "uptime" ? "No website, port or ping monitors: add them on the Uptime page."
+        : p.ctr ? (C && C.engine === false ? "Docker is not installed." : "No container ran in this window, or the readings start with this version.")
+        : p.key === "temp" ? "This machine reports no temperature."
+        : p.key === "dio" ? "Nothing recorded in this window (disk reads and writes are recorded from version 7.9.53)."
+        : "Nothing recorded in this window.";
+    }
     const lg = box.querySelector(".lg"); lg.textContent = "";
-    if (ls.length > 1) for (const l of ls) {
+    if (ls.length > 1 || (p.ctr && ls.length)) for (const l of ls) {
       const sp = el("span"); const i = el("i"); i.style.background = l.color; sp.appendChild(i);
       const v = hoverT != null ? at(l.points, hoverT, l.step) : (l.points.length ? l.points[l.points.length - 1][1] : null);
       sp.appendChild(document.createTextNode(l.label + " " + p.fmt(v))); lg.appendChild(sp);
@@ -204,8 +228,9 @@ async function load() {
   busy = true;
   const q = zoom ? `start=${zoom[0]}&end=${zoom[1]}` : `rng=${rng}`;
   try {
-    const [m, u] = await Promise.all([api("/api/metrics?" + q), api("/api/uptime/series?" + q).catch(() => null)]);
-    M = m; U = u; say("");
+    const [m, u, c] = await Promise.all([api("/api/metrics?" + q), api("/api/uptime/series?" + q).catch(() => null),
+      api("/api/metrics/containers?" + q).catch(() => null)]);
+    M = m; U = u; C = c; say("");
     if (zoom) zoom = [m.start, m.end];
     $("when").textContent = zoom ? `${new Date(zoom[0] * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} to ${new Date(zoom[1] * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`
       : "Updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

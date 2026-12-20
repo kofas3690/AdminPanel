@@ -25,7 +25,7 @@ with store._lock:
                         "ts INTEGER PRIMARY KEY, cpu REAL, mem REAL, disk REAL, rx REAL, tx REAL)")
     # Added in 6.6.0 for the phone app. Older rows keep NULL here, which the app shows as "not recorded".
     have = {r[1] for r in store._conn.execute("PRAGMA table_info(metrics)")}
-    for col, typ in (("load1", "REAL"), ("temp", "REAL"), ("err", "TEXT")):
+    for col, typ in (("load1", "REAL"), ("temp", "REAL"), ("err", "TEXT"), ("dr", "REAL"), ("dw", "REAL")):   # dr, dw: 7.9.53
         if col not in have:
             store._conn.execute(f"ALTER TABLE metrics ADD COLUMN {col} {typ}")
     store._conn.commit()
@@ -64,10 +64,28 @@ def _net_bytes():
     return rx, tx
 
 
+SKIP_DISKS = ("loop", "ram", "zram", "sr", "fd", "md", "dm-")   # not disks of their own, or counted again through their members (RAID, LVM)
+
+
+def _disk_bytes():
+    """Bytes read and written by the whole disks (7.9.53): not partitions (sda1 when sda is there), loop devices, RAM
+    disks or CD drives, so nothing is counted twice. (None, None) when the machine cannot tell."""
+    try:
+        per = psutil.disk_io_counters(perdisk=True) or {}
+    except Exception:
+        return None, None
+    names = [n for n in per if not n.startswith(SKIP_DISKS)]
+    whole = [n for n in names if not any(o != n and n.startswith(o) for o in names)]
+    if not whole:
+        return None, None
+    return sum(per[n].read_bytes for n in whole), sum(per[n].write_bytes for n in whole)
+
+
 class Sampler:
     def __init__(self):
         self.cpu = _cpu_times()
         self.net = _net_bytes()
+        self.disk = _disk_bytes()
         self.at = time.time()
 
     def take(self):
@@ -82,6 +100,11 @@ class Sampler:
         self.cpu, self.net, self.at = (total, idle), (rx, tx), now
         if drx < 0 or dtx < 0:          # counters restarted
             drx = dtx = 0
+        dr, dw = _disk_bytes()
+        rd = wr = None
+        if dr is not None and self.disk[0] is not None and dr >= self.disk[0] and dw >= self.disk[1]:
+            rd, wr = (dr - self.disk[0]) / dt, (dw - self.disk[1]) / dt
+        self.disk = (dr, dw)
         errs = []
         try:
             disk = psutil.disk_usage("/").percent
@@ -104,14 +127,14 @@ class Sampler:
             temp = None
             errs.append("temp")
         return {"ts": int(now), "cpu": cpu, "mem": mem, "disk": disk, "rx": drx / dt, "tx": dtx / dt,
-                "load1": load, "temp": temp, "err": ",".join(errs) or None}
+                "load1": load, "temp": temp, "dr": rd, "dw": wr, "err": ",".join(errs) or None}
 
 
 def record(row):
     with store._lock:
-        store._conn.execute("INSERT OR REPLACE INTO metrics (ts, cpu, mem, disk, rx, tx, load1, temp, err) VALUES (?,?,?,?,?,?,?,?,?)",
+        store._conn.execute("INSERT OR REPLACE INTO metrics (ts, cpu, mem, disk, rx, tx, load1, temp, err, dr, dw) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                             (row["ts"], row["cpu"], row["mem"], row["disk"], row["rx"], row["tx"],
-                             row.get("load1"), row.get("temp"), row.get("err")))
+                             row.get("load1"), row.get("temp"), row.get("err"), row.get("dr"), row.get("dw")))
         store._conn.execute("DELETE FROM metrics WHERE ts < ?", (row["ts"] - KEEP,))
         store._conn.commit()
 
@@ -127,11 +150,12 @@ def series_between(start, end):
     bucket = max(INTERVAL, ((end - start) // POINTS) // INTERVAL * INTERVAL)
     with store._lock:
         rows = store._conn.execute(
-            "SELECT (ts / ?) * ? AS t, AVG(cpu), AVG(mem), AVG(disk), AVG(rx), AVG(tx), AVG(load1), AVG(temp) FROM metrics "
+            "SELECT (ts / ?) * ? AS t, AVG(cpu), AVG(mem), AVG(disk), AVG(rx), AVG(tx), AVG(load1), AVG(temp), AVG(dr), AVG(dw) FROM metrics "
             "WHERE ts >= ? AND ts <= ? GROUP BY t ORDER BY t", (bucket, bucket, int(start), int(end))).fetchall()
     r = lambda v, n: None if v is None else round(v, n)
-    return bucket, [{"t": t, "cpu": r(c, 1), "mem": r(m, 1), "disk": r(d, 1), "rx": r(rx, 0), "tx": r(tx, 0), "load1": r(ld, 2), "temp": r(tp, 1)}
-                    for t, c, m, d, rx, tx, ld, tp in rows]
+    return bucket, [{"t": t, "cpu": r(c, 1), "mem": r(m, 1), "disk": r(d, 1), "rx": r(rx, 0), "tx": r(tx, 0), "load1": r(ld, 2), "temp": r(tp, 1),
+                     "dr": r(dr, 0), "dw": r(dw, 0)}
+                    for t, c, m, d, rx, tx, ld, tp, dr, dw in rows]
 
 
 def window(rng=None, start=None, end=None, now=None):
