@@ -7,7 +7,9 @@ background check. Nothing is ever deleted or hidden. When a window ends, an aler
   * Reading needs `view`. Starting, scheduling or ending a window needs the `maintenance` capability (admins, never a
     read-only phone), plus an Idempotency-Key. Every change is written to the audit log with the phone and request ID.
   * Windows last 5 minutes to 24 hours, start at most 30 days ahead, and never overlap.
-  * The panel's own clock decides what is active; the phone only displays."""
+  * The panel's own clock decides what is active; the phone only displays.
+  * 7.9.51: while a window that holds alerts is on, every uptime monitor is in maintenance too (uptimemaint.py): not
+    checked, and listed on the Uptime page, where it can also be ended."""
 import time
 from typing import Optional
 from fastapi import Depends, HTTPException, Request

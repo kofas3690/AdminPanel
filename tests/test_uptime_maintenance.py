@@ -136,7 +136,7 @@ r = boss.post(f"/api/uptime/maintenance/{wk_id}/end")
 w = um.windows.get(wk_id)
 check(r.status_code == 200 and not r.json()["active"] and len(w["cut"]) == 1 and r.json()["next"] and r.json()["next"][0] > cur + 80000, f"weekly: only this time ends, tomorrow's stays {r.json()['next']}")
 check(boss.delete(f"/api/uptime/maintenance/{wk_id}").json() == {"ok": True} and um.windows.get(wk_id) is None, "removed")
-check(boss.delete("/api/uptime/maintenance/nothing").status_code == 400 and boss.delete("/api/uptime/maintenance/ffffffffffff").status_code == 404, "bad and unknown ids")
+check(boss.delete("/api/uptime/maintenance/nothing").status_code == 400 and boss.delete("/api/uptime/maintenance/eeeeeeeeeeee").status_code == 404, "bad and unknown ids")
 [um.windows.pop(k) for k, _ in um.windows.items()]
 for i in range(50):
     um.windows[f"{i:012x}"] = {"title": "x", "kind": "once", "start": now + 3600, "end": now + 7200, "monitors": []}

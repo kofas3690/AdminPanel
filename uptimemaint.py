@@ -9,6 +9,11 @@ and covers chosen monitors, or all of them (an empty list: monitors added later 
 for a weekly one it ends only this time. After a window its monitors start afresh: checked at once, their failures
 before it forgotten. No heartbeats are recorded during one, so it does not count in the uptime; the history chart
 shows it as a band (periods()). Everyone may look; administrators add, end and remove windows (roles.py, /api/uptime).
+
+7.9.51: the whole-server maintenance (mobilemaint.py, 6.8.0, started from the phone) counts too. While a server window
+that holds alerts is on, every monitor is in maintenance: the server that runs the checks may be restarting, and its
+alerts are held anyway. Such a window is listed here under an id of its own (SERVER_PREFIX and its number in hex) and
+can be ended, or cancelled before it starts, from here; it is made and changed on the phone.
 """
 import datetime, re, secrets, threading, time
 from typing import List, Literal, Optional
@@ -26,6 +31,7 @@ ID_RE = re.compile(r"[0-9a-f]{12}")
 MID_RE = re.compile(r"[0-9a-f]{12}")
 HM_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+SERVER_PREFIX = "fffff"                       # + 7 hex digits: a whole-server window (mobilemaint.py) in this list
 _lock = threading.Lock()
 
 
@@ -124,9 +130,47 @@ def covers(w, mid):
     return not w["monitors"] or mid in w["monitors"]
 
 
+# ---- the whole-server maintenance (mobilemaint.py, 7.9.51) -----------------------------------------------------------
+
+def server_id(n):
+    return SERVER_PREFIX + format(int(n), "07x")
+
+
+def server_number(wid):
+    return int(wid[len(SERVER_PREFIX):], 16) if wid.startswith(SERVER_PREFIX) and ID_RE.fullmatch(wid) else None
+
+
+def _server_rows(t0, t1):
+    """Whole-server windows that hold alerts and overlap t0 to t1 (cancelled ones never happened): [row]."""
+    try:
+        import mobilemaint
+        rows = [mobilemaint._row(r) for r in mobilemaint.q(
+            f"SELECT {mobilemaint.COLS} FROM maint WHERE mute=1 AND start < ? AND end > ? ORDER BY start", (int(t1), int(t0)))]  # nosec B608: COLS is a fixed module constant; times are bound
+    except Exception:
+        return []
+    out = []
+    for w in rows:
+        end = w["end"] if w["ended"] is None else w["ended"]
+        if end > w["start"] and end > t0:
+            out.append({**w, "until": end})
+    return out
+
+
+def _server_window(w):
+    reason = w.get("reason") or ""
+    return {"title": "Whole server" + (f": {reason}" if reason else ""), "kind": "server", "monitors": [], "start": w["start"],
+            "end": w["until"], "by": w.get("owner", ""), "server": w["id"]}
+
+
+def server_active(now=None):
+    now = int(now or time.time())
+    w = next((x for x in _server_rows(now, now + 1) if x["start"] <= now < x["until"]), None)
+    return (server_id(w["id"]), _server_window(w), w["until"]) if w else None
+
+
 def active_for(mid, now=None):
     """The window a monitor is in now: (id, window, end), the one ending last; or None."""
-    best = None
+    best = server_active(now)
     for wid, w in windows.items():
         if not covers(w, mid):
             continue
@@ -138,7 +182,8 @@ def active_for(mid, now=None):
 
 def periods(mid, t0, t1):
     """The times a monitor was (or will be) in maintenance between t0 and t1, merged: [[start, end]] (the history chart)."""
-    spans = sorted(x for _, w in windows.items() if covers(w, mid) for x in occurrences(w, t0, t1))
+    spans = sorted([x for _, w in windows.items() if covers(w, mid) for x in occurrences(w, t0, t1)]
+                   + [(w["start"], w["until"]) for w in _server_rows(t0, t1)])
     out = []
     for s, e in spans:
         s, e = max(s, int(t0)), min(e, int(t1))
@@ -150,12 +195,21 @@ def periods(mid, t0, t1):
 
 
 def describe(w):
-    if w["kind"] == "once":
+    if w["kind"] in ("once", "server"):
         return None
     ds = w["days"]
     days = "every day" if len(ds) == 7 else "weekdays" if ds == [0, 1, 2, 3, 4] else "weekends" if ds == [5, 6] else ", ".join(DAYS[d] for d in ds)
     m = w["minutes"]
     return f"{days} at {w['at']} for " + (f"{m // 60} h" + (f" {m % 60} min" if m % 60 else "") if m >= 60 else f"{m} min")
+
+
+def server_view(w, now):
+    sw = _server_window(w)
+    on = w["start"] <= now < w["until"]
+    return {"id": server_id(w["id"]), "title": sw["title"], "kind": "server", "monitors": [], "names": [], "all": True,
+            "start": w["start"], "end": w["until"], "days": None, "at": None, "minutes": None,
+            "every": "every monitor, and every alert is held", "active": on, "until": w["until"] if on else None,
+            "next": None if on else [w["start"], w["until"]], "over": False, "by": w.get("owner", ""), "server": True}
 
 
 def view(wid, w, now=None):
@@ -184,6 +238,31 @@ def _prune(now=None):
 
 # ---- the API --------------------------------------------------------------------------------
 
+def new_id():
+    """A new window's id, never one that looks like a whole-server window's."""
+    while True:
+        wid = secrets.token_hex(6)
+        if not wid.startswith(SERVER_PREFIX):
+            return wid
+
+
+def end_server(wid, user, ip, via):
+    """Ends a whole-server window now, or cancels it before it starts (mobilemaint's own rules and audit)."""
+    import mobilemaint
+    n = server_number(wid)
+    w = mobilemaint.get(n) if n is not None else None
+    if not w:
+        raise HTTPException(404, "No such maintenance window")
+    now = int(time.time())
+    st = mobilemaint.state_of(w, now)
+    if st not in ("active", "scheduled"):
+        raise HTTPException(409, "It is not on now.")
+    mobilemaint.q("UPDATE maint SET ended=? WHERE id=?", (now, n))
+    audit(user, ip, "maintenance_end", id=n, was=st, via=via, page="uptime")
+    mobilemaint._nudge()
+    return server_view({**mobilemaint.get(n), "until": now}, now) | {"active": False, "next": None, "over": True}
+
+
 def _get(wid):
     if not ID_RE.fullmatch(wid):
         raise HTTPException(400, "Not a maintenance window")
@@ -197,7 +276,7 @@ def _get(wid):
 def listing(user: str = Depends(current_user)):
     _prune()
     now = int(time.time())
-    out = [view(wid, w, now) for wid, w in windows.items()]
+    out = [view(wid, w, now) for wid, w in windows.items()] + [server_view(w, now) for w in _server_rows(now, now + 31 * 86400)]
     out.sort(key=lambda v: (not v["active"], v["over"], (v["next"] or [v["start"] or 0])[0]))
     return {"windows": out, "max": MAX_WINDOWS, "now": now, "tz": time.strftime("%Z")}
 
@@ -208,7 +287,7 @@ def create(body: Window, request: Request, user: str = Depends(current_user)):
     with _lock:
         if len(windows.items()) >= MAX_WINDOWS:
             raise HTTPException(400, f"At most {MAX_WINDOWS} maintenance windows.")
-        wid = secrets.token_hex(6)
+        wid = new_id()
         windows[wid] = {**w, "by": user, "created": int(time.time())}
     audit(user, request.client.host, "uptime_maintenance_add", target=w["title"], kind=w["kind"], monitors=len(w["monitors"]) or "all")
     return view(wid, windows.get(wid))
@@ -216,6 +295,8 @@ def create(body: Window, request: Request, user: str = Depends(current_user)):
 
 @router.post("/{wid}/end")
 def end_now(wid: str, request: Request, user: str = Depends(current_user)):
+    if server_number(wid) is not None:
+        return end_server(wid, user, request.client.host, "browser")
     w = _get(wid)
     now = int(time.time())
     c = current(w, now)
@@ -231,6 +312,8 @@ def end_now(wid: str, request: Request, user: str = Depends(current_user)):
 
 @router.delete("/{wid}")
 def remove(wid: str, request: Request, user: str = Depends(current_user)):
+    if server_number(wid) is not None:
+        raise HTTPException(409, "A whole-server window is ended or cancelled, not removed.")
     w = _get(wid)
     windows.pop(wid)
     audit(user, request.client.host, "uptime_maintenance_remove", target=w["title"])

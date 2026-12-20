@@ -197,6 +197,15 @@ function renderMaint() {
     r.appendChild(what);
     if (isAdmin) {
       if (w.active) { const b = el("button", "", "End now"); b.onclick = () => maintAct(() => send("POST", `/api/uptime/maintenance/${w.id}/end`), `${w.title}: ended. Its monitors are checked again now.`); r.appendChild(b); }
+      if (w.server) {                                      // the phone's whole-server maintenance (7.9.51): ended or cancelled, not removed
+        if (!w.active) {
+          const b = el("button", "", "Cancel");
+          b.onclick = () => { if (confirm(`Cancel the planned maintenance "${w.title}"?`)) maintAct(() => send("POST", `/api/uptime/maintenance/${w.id}/end`), `${w.title}: cancelled.`); };
+          r.appendChild(b);
+        }
+        box.appendChild(r);
+        continue;
+      }
       const x = el("button", "danger", "Remove");
       x.onclick = () => { if (confirm(`Remove the maintenance window "${w.title}"?`)) maintAct(() => send("DELETE", `/api/uptime/maintenance/${w.id}`), `Removed ${w.title}.`); };
       r.appendChild(x);

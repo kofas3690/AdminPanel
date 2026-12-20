@@ -67,7 +67,7 @@ def mobile_uptime(request: Request, user: str = Depends(current_user)):
 # ---- maintenance windows (7.9.50, contract section 45) ----------------------------------------------
 
 def phone_window(w):
-    return {k: w.get(k) for k in ("id", "title", "kind", "all", "start", "end", "every", "active", "until", "next", "over")} | {
+    return {k: w.get(k) for k in ("id", "title", "kind", "all", "start", "end", "every", "active", "until", "next", "over")} | {"server": bool(w.get("server")),
         "names": [str(n)[:60] for n in (w.get("names") or [])[:20]], "monitors": list(w.get("monitors") or [])[:50]}
 
 
@@ -106,6 +106,11 @@ def mobile_maintenance_start(body: StartNow, request: Request, user: str = Depen
 def mobile_maintenance_end(wid: str, request: Request, user: str = Depends(current_user)):
     require(request, user, "uptime_manage")
     ph = getattr(request.state, "phone", None) or {}
+
+    if uptimemaint.server_number(wid) is not None:          # 7.9.51: a whole-server window, the phone's own maintenance
+        require(request, user, "maintenance")
+        return idempotent(request, user, "uptime_maint_end:" + wid, {},
+                          lambda: (200, phone_window(uptimemaint.end_server(wid, user, request.client.host, "phone"))))
 
     def make():
         w = uptimemaint._get(wid)
