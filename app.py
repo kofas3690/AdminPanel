@@ -159,6 +159,7 @@ app.include_router(network_router)
 app.include_router(power_router)
 app.include_router(alerts_router)
 app.include_router(uptimemaint.router)
+app.include_router(mobilemaint.web)                 # 7.9.52: the whole-server maintenance on the web
 app.include_router(uptime.router)
 app.include_router(hangguard.router)
 app.include_router(metrics_router)

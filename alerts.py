@@ -271,7 +271,12 @@ def scan():
 @router.get("")
 def current(user: str = Depends(current_user)):
     cfg, active, muted = scan()
-    return {"alerts": active, "muted_active": muted, "settings": cfg,
+    try:
+        import mobilemaint
+        mw = mobilemaint.overview_data()["active"]       # 7.9.52: the top bar's Maintenance chip
+    except Exception:
+        mw = None
+    return {"alerts": active, "muted_active": muted, "settings": cfg, "maintenance": mw,
             "critical": sum(a["severity"] == "critical" for a in active),
             "warning": sum(a["severity"] == "warning" for a in active)}
 
@@ -418,6 +423,12 @@ def notify_once():
             chans.append((name, chatalerts.states[name], lambda subject, text, n=name: chatalerts.send(n, subject + "\n\n" + text), True, None))
     if not chans:
         return False
+    try:                                      # 7.9.52: a whole-server maintenance that holds alerts holds them here too;
+        import mobilemaint                    # what is still wrong when it ends is new to the channels then, and is sent
+        if mobilemaint.muting():
+            return False
+    except Exception:
+        pass
     cfg, active, _ = scan()
     host = socket.gethostname()
     sent, errors = False, []

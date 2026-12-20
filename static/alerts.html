@@ -30,12 +30,40 @@
   #tmsg, #wmsg, #smsg { margin: 8px 0; min-height: 1.2em; }
   .found { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
   .found button { font-size: 13px; }
+  .mwin { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px 14px; margin: 10px 0;
+          border: 1px solid var(--line); border-left: 4px solid #3b82f6; border-radius: 8px; background: var(--panel); }
+  .mwin.planned { border-left-color: var(--line); }
+  .mwin .ti { font-weight: 600; } .mwin .de { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .mgrid { display: grid; grid-template-columns: 160px minmax(220px, 360px); gap: 10px 12px; align-items: center; max-width: 600px; margin: 10px 0; }
+  .mgrid input[type=text], .mgrid select, .mgrid input[type=datetime-local] { width: 100%; }
+  #mpast div { font-size: 13px; color: var(--muted); padding: 3px 0; }
+  #mmsg2 { margin: 8px 0; min-height: 1.2em; }
 </style>
 
 <h1>Alerts</h1>
 <p class="muted">Problems found on this machine right now: a disk filling up or out of file slots, memory running out, failed services, failing disks, expiring certificates, and backups that failed or stopped running. The list refreshes by itself, and the number also shows in the top bar on every page.</p>
 
 <div id="list"></div>
+
+<h2 id="maintenance">Maintenance</h2>
+<p class="muted">Before an update, a reboot or a move, start a maintenance window. While one is on, alerts are <b>held</b>: they still show here,
+but no email, chat message or phone notification is sent, and every uptime monitor is in maintenance (not checked). When it ends, anything
+still wrong is sent. A window lasts 5 minutes to a day, can be planned up to 30 days ahead, and can be started from the phone app too.</p>
+<div id="mnow"></div>
+<div id="mup"></div>
+<div id="mform" hidden>
+  <div class="mgrid">
+    <label for="mreason">Reason</label><input id="mreason" type="text" maxlength="120" placeholder="Kernel update and reboot" autocomplete="off">
+    <label for="mwhen">Starts</label><select id="mwhen"><option value="now">Now</option><option value="at">At a time</option></select>
+    <label for="mat2" id="matl" hidden>At</label><input id="mat2" type="datetime-local" hidden>
+    <label for="mmins2">For</label><select id="mmins2"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60" selected>1 hour</option>
+      <option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option><option value="1440">a day</option></select>
+  </div>
+  <label class="chk"><input type="checkbox" id="mhold" checked> Hold alerts (and pause the uptime monitors). Without it the window is only a note.</label>
+  <p><button id="mstart" class="primary">Start maintenance</button></p>
+</div>
+<div id="mmsg2" class="muted"></div>
+<details id="mpastbox" hidden><summary>Recent windows</summary><div id="mpast"></div></details>
 
 <h2>Settings</h2>
 <div class="setgrid">

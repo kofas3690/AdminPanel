@@ -156,6 +156,67 @@ $("tfind").onclick = async () => {
 };
 (async () => { const r = await api("/api/chatalerts"); if (r.ok) fillChat(await r.json()); })();
 
+// ---- maintenance (7.9.52): the whole-server windows, here and on the phone ----
+let maintAdmin = false;
+const maintWhen = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const maintSay = (t, bad) => { const m = $("mmsg2"); m.textContent = t; m.className = bad ? "crit" : "muted"; };
+function maintCard(w, planned) {
+  const d = document.createElement("div"); d.className = "mwin" + (planned ? " planned" : "");
+  const mid = document.createElement("div");
+  const ti = document.createElement("div"); ti.className = "ti";
+  ti.textContent = (planned ? "Planned: " : "Maintenance on now: ") + (w.reason || "no reason given");
+  const de = document.createElement("div"); de.className = "de";
+  de.textContent = (planned ? `${maintWhen(w.start)} to ${maintWhen(w.end)}` : `Until ${maintWhen(w.end)}`) + (w.mute ? " · alerts held" : " · alerts not held") +
+    (!planned && w.held ? ` · ${w.held} held so far` : "") + " · by " + w.by;
+  mid.append(ti, de); d.appendChild(mid);
+  if (maintAdmin) {
+    const b = document.createElement("button"); b.textContent = planned ? "Cancel" : "End now";
+    b.onclick = async () => {
+      if (!confirm(planned ? "Cancel this planned maintenance?" : "End the maintenance now? Anything still wrong is sent at once.")) return;
+      const r = await api(`/api/maintenance/${w.id}/end`, { method: "POST" });
+      if (!r.ok) { maintSay(await errText(r), true); return; }
+      maintSay(planned ? "Cancelled." : "Ended. Alerts are sent again."); loadMaint(); refresh();
+    };
+    d.appendChild(b);
+  }
+  return d;
+}
+async function loadMaint() {
+  let r;
+  try { r = await api("/api/maintenance"); } catch (e) { return; }
+  if (!r.ok) return;
+  const m = await r.json();
+  $("mnow").replaceChildren(...(m.active ? [maintCard(m.active, false)] : []));
+  $("mup").replaceChildren(...m.upcoming.map((w) => maintCard(w, true)));
+  $("mform").hidden = !maintAdmin || !!m.active;
+  const past = $("mpast"); past.replaceChildren();
+  for (const w of m.past) {
+    const x = document.createElement("div");
+    x.textContent = `${maintWhen(w.start)} to ${maintWhen(w.end)} · ${w.reason || "no reason given"} · ${w.state === "cancelled" ? "cancelled" : (w.held || 0) + " held"} · by ${w.by}`;
+    past.appendChild(x);
+  }
+  $("mpastbox").hidden = !m.past.length;
+}
+$("mwhen").onchange = () => { const at = $("mwhen").value === "at"; $("mat2").hidden = !at; $("matl").hidden = !at; };
+$("mstart").onclick = async () => {
+  const body = { reason: $("mreason").value.trim(), minutes: +$("mmins2").value, mute: $("mhold").checked };
+  if ($("mwhen").value === "at") {
+    const t = Math.floor(new Date($("mat2").value).getTime() / 1000);
+    if (!t) { maintSay("Choose when it starts.", true); return; }
+    body.start = t;
+  }
+  $("mstart").disabled = true;
+  try {
+    const r = await api("/api/maintenance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) { maintSay(await errText(r), true); return; }
+    const w = await r.json();
+    maintSay(w.state === "active" ? `Maintenance on until ${maintWhen(w.end)}.` + (w.mute ? " Alerts are held." : "") : `Planned for ${maintWhen(w.start)}.`);
+    $("mreason").value = ""; loadMaint(); refresh();
+  } finally { $("mstart").disabled = false; }
+};
+fetch("/api/system").then(async (r) => { if (r.ok) { const d = await r.json(); maintAdmin = !d.panel_role || d.panel_role === "admin"; } loadMaint(); }).catch(() => loadMaint());
+setInterval(loadMaint, 30000);
+
 // ---- sign-in notices ----
 function fillSignin(c) {
   $("sen").checked = c.enabled; $("smode").value = c.mode; $("slock").checked = c.lockout;

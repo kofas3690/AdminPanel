@@ -75,6 +75,11 @@
     const alertChip = el("a", "chip warn", "");
     alertChip.href = "/alerts.html";
     alertChip.hidden = true;
+    // 7.9.52: a whole-server maintenance window is on (alerts held)
+    const maintChip = el("a", "chip", "");
+    maintChip.href = "/alerts.html#maintenance";
+    maintChip.style.color = maintChip.style.borderColor = "#3b82f6";
+    maintChip.hidden = true;
     const menu = el("div", "menu");
     const sess = el("button", "", "Session \u25be");
     const pop = el("div", "menu-pop");
@@ -84,7 +89,7 @@
     pop.append(who, out);
     menu.append(sess, pop);
     const themeBtn = window.AdminTheme ? window.AdminTheme.button() : null;
-    top.append(burger, brand, el("div", "spacer"), alertChip, chip);
+    top.append(burger, brand, el("div", "spacer"), maintChip, alertChip, chip);
     if (themeBtn) top.append(themeBtn);
     top.append(menu);
 
@@ -185,6 +190,13 @@
       fetch("/api/alerts").then(async (r) => {
         if (!r.ok) return;
         const a = await r.json(), total = a.critical + a.warning;
+        const mw = a.maintenance;
+        maintChip.hidden = !mw;
+        if (mw) {
+          const t = new Date(mw.end * 1000);
+          maintChip.textContent = "Maintenance until " + t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          maintChip.title = (mw.reason || "Maintenance") + (mw.mute ? ": alerts are held" : "");
+        }
         alertChip.hidden = total === 0;
         if (total) {
           alertChip.textContent = total + (total === 1 ? " alert" : " alerts");
