@@ -34,6 +34,11 @@
           border: 1px solid var(--line); border-left: 4px solid #3b82f6; border-radius: 8px; background: var(--panel); }
   .mwin.planned { border-left-color: var(--line); }
   .mwin .ti { font-weight: 600; } .mwin .de { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  @media (max-width: 600px) {                     /* 7.9.62: labels above their fields on a phone */
+    .setgrid { grid-template-columns: minmax(0, 1fr) 90px; max-width: none; }
+    .mailgrid, .mgrid { grid-template-columns: minmax(0, 1fr) !important; max-width: none; }
+    .mailgrid label, .mgrid label { margin-top: 6px; }
+  }
   .mgrid { display: grid; grid-template-columns: 160px minmax(220px, 360px); gap: 10px 12px; align-items: center; max-width: 600px; margin: 10px 0; }
   .mgrid input[type=text], .mgrid select, .mgrid input[type=datetime-local] { width: 100%; }
   #mpast div { font-size: 13px; color: var(--muted); padding: 3px 0; }

@@ -357,3 +357,39 @@ a.openport:hover { border-color: var(--accent, #4aa3ff); }
 .hchart .leg { font-size: 12px; color: var(--muted); display: flex; gap: 12px; }
 .hchart .leg i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
 @media (max-width: 900px) { .hist { grid-template-columns: 1fr; } }
+
+/* ---------- 7.9.62: phones ----------
+   Measured on all 63 pages at 390 px: wide tables and tab rows made pages scroll sideways, text boxes were small enough
+   for iPhone Safari to zoom in on every tap, and buttons were small to hit. */
+.tscroll { overflow-x: auto; max-width: 100%; margin: 8px 0 22px; -webkit-overflow-scrolling: touch; border-radius: 8px; }
+.tscroll > table { margin: 0; }
+@media (max-width: 900px) {
+  body.nav-open .app::after { content: ""; position: fixed; inset: 56px 0 0 0; background: var(--backdrop); z-index: 25; }
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px; }   /* iOS zooms in below 16 px */
+  .content textarea { font-size: 16px !important; }   /* the pages' own code boxes (12 to 13 px), and the Terminal's typing box */
+  .seg { display: flex; flex-wrap: wrap; max-width: 100%; }
+  .seg button { flex: 0 0 auto; }
+  .seg.side button { margin-left: -1px; }
+  #q { min-width: 0; width: 100%; }
+  .filters > input[type=text], .filters > input[type=search], .filters > input:not([type]) { flex: 1 1 220px; min-width: 0; }
+  h1 { font-size: 22px; overflow-wrap: anywhere; }
+  .kv td:first-child, .props td:first-child { width: auto; min-width: 110px; }
+  pre { font-size: 12px; }
+}
+@media (pointer: coarse) {
+  button, a.btn, select { min-height: 40px; }
+  input:not([type=checkbox]):not([type=radio]):not([type=range]) { min-height: 40px; }
+  input[type=checkbox], input[type=radio] { width: 20px; height: 20px; vertical-align: -5px; }
+  .nav a { padding: 11px 12px; }
+}
+@media (max-width: 480px) {
+  .content { padding: 16px 12px 50px; }
+  th, td { padding: 10px 10px; }
+  .cards { gap: 12px; }
+  /* the Overview's four dials: two to a row */
+  .cards:has(> .dialcard) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .card.dialcard { padding: 12px 8px; }
+  .card.dialcard .dial { width: 104px; height: 104px; }
+  .card.dialcard .dial .mid .big { font-size: 24px; }
+  .card.dialcard .muted { font-size: 12px; }
+}

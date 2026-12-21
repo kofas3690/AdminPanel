@@ -39,6 +39,30 @@
   const isHere = (href) =>
     location.pathname === href || SUBPAGES[location.pathname] === href || (href === "/" && location.pathname === "/index.html");
 
+  /* 7.9.62: on a phone a wide table made the whole page scroll sideways. Each table now sits in a box of its own that
+     scrolls sideways (.tscroll), unless something around it already scrolls; tables a page draws later are wrapped as
+     they appear. */
+  function fitTables(root) {
+    const wrap = (t) => {
+      if (t.closest(".tscroll, .noscrollwrap")) return;
+      for (let p = t.parentElement; p && p !== root; p = p.parentElement) {
+        if (/(auto|scroll)/.test(getComputedStyle(p).overflowX)) return;
+      }
+      const w = document.createElement("div");
+      w.className = "tscroll";
+      t.parentNode.insertBefore(w, t);
+      w.appendChild(t);
+    };
+    const all = () => root.querySelectorAll("table").forEach(wrap);
+    all();
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; all(); });
+    }).observe(root, { childList: true, subtree: true });
+  }
+
   function build() {
     // The old "Back" links are replaced by the sidebar.
     for (const p of Array.from(document.body.children)) {
@@ -141,6 +165,10 @@
     burger.onclick = (e) => { e.stopPropagation(); document.body.classList.toggle("nav-open"); };
     document.addEventListener("click", () => { pop.hidden = true; });
     content.addEventListener("click", () => document.body.classList.remove("nav-open"));
+    document.addEventListener("click", (e) => {        // 7.9.62: a tap on the dimmed page beside the open menu closes it
+      if (document.body.classList.contains("nav-open") && !side.contains(e.target)) document.body.classList.remove("nav-open");
+    });
+    fitTables(content);
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { pop.hidden = true; document.body.classList.remove("nav-open"); }
     });
