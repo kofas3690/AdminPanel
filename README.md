@@ -4,7 +4,7 @@
 
 ![Dashboard](screenshots/dashboard.png)
 
-> **Status:** version 7.9.54, active development. Install only on machines you control. The panel can change disks, networking and accounts.
+> **Status:** version 7.9.55, active development. Install only on machines you control. The panel can change disks, networking and accounts.
 
 ---
 
