@@ -60,6 +60,22 @@ myips() { hostname -I 2>/dev/null || ip -o addr show scope global 2>/dev/null | 
 make_group() { if [ "$FAMILY" = fedora ]; then groupadd -r "$1"; else addgroup --system "$1" >/dev/null; fi; }
 not_yet() { [ "$FAMILY" != fedora ] || die "$1 does not work on Fedora and the RHEL family yet: it comes in AdminPanel $2."; }
 
+# true when the certificate's subjectAltName text lacks one of the given addresses (compared as addresses)
+cert_lacks_ips() {
+    python3 -I - "$@" <<'PYEOF'
+import ipaddress, re, sys
+have = set()
+for t in re.findall(r"IP Address:([0-9A-Fa-f:.]+)", sys.argv[1]):
+    try: have.add(ipaddress.ip_address(t))
+    except ValueError: pass
+for t in sys.argv[2:]:
+    try: ip = ipaddress.ip_address(t.split("%")[0])
+    except ValueError: continue
+    if ip not in have: sys.exit(0)
+sys.exit(1)
+PYEOF
+}
+
 say()  { printf '\n== %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -212,10 +228,13 @@ step_tls() {
         case "$n" in ''|*[!A-Za-z0-9.-]*) continue ;; esac
         case ",$sans," in *",DNS:$n,"*) ;; *) sans="$sans,DNS:$n" ;; esac
     done
-    if [ ! -f "$CERT" ] || [ ! -f "$KEY" ]; then regen=1; fi
+    local had_cert=0
+    if [ ! -f "$CERT" ] || [ ! -f "$KEY" ]; then regen=1; else had_cert=1; fi
     if [ "$regen" = 0 ]; then
         have_san=$(openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null || true)
-        for ip in $ips; do case "$have_san" in *"$ip"*) ;; *) regen=1 ;; esac; done
+        # compare as addresses, not text: openssl writes IPv6 in capitals and in full (2A05:D016:34E:...), so a text
+        # match failed for every IPv6 address and each run made a new certificate, which broke every phone pairing
+        cert_lacks_ips "$have_san" $ips && regen=1
         openssl x509 -in "$CERT" -noout -checkend 2592000 >/dev/null 2>&1 || regen=1
     fi
     if [ "$regen" = 1 ]; then
@@ -255,6 +274,12 @@ step_tls() {
     systemctl enable nginx >/dev/null 2>&1 || true
     if ! { systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; }; then nginx_start_failed "$port"; fi
     echo "$port" > "$STATE/port"
+    # 7.9.55: a phone remembers both the panel's port and its certificate, so say when either changed
+    if [ "$regen" = 1 ] && [ "$had_cert" = 1 ]; then
+        echo "NOTE: phones paired before now trust the old certificate. In the app: More, Servers, this server, Re-pair, and scan a new code from the panel's Mobile page."
+    elif [ -n "$old" ] && [ "$old" != "$port" ]; then
+        echo "NOTE: phones paired before now still use port $old. In the app: More, Servers, this server, Re-pair, and scan a new code from the panel's Mobile page."
+    fi
     # 7.9.47: the firewall's rules follow the panel to its new port (everyone, the Quick VPN's network, an address), so
     # who may reach it stays the same; a panel that was only for the VPN stays only for the VPN.
     local fwh=/usr/local/sbin/adminpanel-ufw rc=0

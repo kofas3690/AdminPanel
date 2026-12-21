@@ -174,7 +174,9 @@ check("selinuxpage" in re.search(r"MODULES=\(([^)]*)\)", b).group(1).split() and
 su = (ROOT / "packaging/files/usr/share/adminpanel/sudoers/adminpanel-selinux").read_text()
 check("adminpanel-selinux status," in su and "adminpanel-selinux relabel *" in su and "ALL=(root) NOPASSWD:" in su, "the sudo rule")
 sc = (ROOT / "packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
-check("adminpanel-offsite adminpanel-selinux; do" in sc and "freespace selinux; do" in sc and 'smoke "SELinux helper"' in sc, "the self-check knows the helper")
+import re as _re
+_lists = _re.findall(r"^\s*for [nh] in ([^;]+); do", sc, _re.M)
+check(any("adminpanel-selinux" in l.split() for l in _lists) and any("selinux" in l.split() for l in _lists) and 'smoke "SELinux helper"' in sc, "the self-check knows the helper")
 for f in ("packaging/debian/postrm", "packaging/rpm/postun.sh"):
     check("adminpanel-selinux " in (ROOT / f).read_text(), f"{f}: its sudo rule goes on removal")
 html = (ROOT / "static/selinux.html").read_text()
