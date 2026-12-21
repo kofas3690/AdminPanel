@@ -18,8 +18,16 @@ between two containers. A service that systemd gave up on has no container at al
 7.9.29: containers on a schedule (7.9.24). Such a container is stopped between its runs, and a failed run leaves its
 service failed, so it used to be reported as "stopped with an error", "is down: its service failed" and, on the Alerts
 page, as a failed systemd unit. Now its last run is what counts: one alert, "The job NAME failed its last run", until a
-run ends well (event container_job_failed, warning, screen containers), linked to its Runs tab."""
+run ends well (event container_job_failed, warning, screen containers), linked to its Runs tab.
+
+7.9.61: a CPU and memory limit of its own for a container, set on the Dashboard's container graphs (or none at all: no
+use alerts for it). A container without its own uses the limits above. GET /api/containers/health/limits gives every
+container's limits, whether they are its own, and what the graphs need to draw them (the number of processors, and the
+memory its percentage is of); PUT and DELETE /api/containers/health/limits/{name} change them (administrators). The
+CPU and memory alerts now open the Dashboard at that container's graphs."""
 import hashlib, json, re, subprocess, threading, time
+from typing import Optional
+from urllib.parse import urlencode
 from datetime import datetime, timezone
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -51,6 +59,27 @@ def settings():
     s = dict(DEFAULTS)
     s.update(store.get("cfg") or {})
     return s
+
+
+MAX_LIMITS = 200
+
+
+def own_limits():
+    """7.9.61: {name: {"cpu": int or None, "mem": int or None, "off": bool}}; None is the default limit."""
+    return dict(store.get("limits") or {})
+
+
+def limits_for(name, cfg=None, own=None):
+    """The CPU and memory limits that count for this container (% of the server's CPU, % of its memory limit or the
+    server's memory), None when it has no use alerts, and whether they are its own."""
+    cfg = cfg or settings()
+    o = (own if own is not None else own_limits()).get(name)
+    if not o:
+        return {"cpu": cfg["cpu"], "mem": cfg["mem"], "own": False, "off": False}
+    if o.get("off"):
+        return {"cpu": None, "mem": None, "own": True, "off": True}
+    return {"cpu": o.get("cpu") or cfg["cpu"], "mem": o.get("mem") or cfg["mem"], "own": True, "off": False,
+            "own_cpu": o.get("cpu") is not None, "own_mem": o.get("mem") is not None}
 
 
 def _run(*args, timeout=90):
@@ -99,6 +128,7 @@ def sample(now=None, cfg=None):
             c["restarts"] = (c.get("restarts") or 0) + (sv.get("restarts") or 0)
             c["service"] = sv.get("unit", "")
     stats = {}
+    own = own_limits()
     if any(c.get("status") == "running" for c in cs):  # 7.9.23: also for the resource history, with the alerts off
         try:
             stats = _run("stats", timeout=60).get("stats", {})
@@ -129,8 +159,9 @@ def sample(now=None, cfg=None):
             o = _mem["over"].setdefault(n, {})
             cpu = st.get("cpu")
             cpu = cpu / _ncpu() if isinstance(cpu, (int, float)) else None
-            for k, v, lim in (("cpu", cpu, cfg["cpu"]), ("mem", st.get("mem_pct"), cfg["mem"])):
-                if c.get("status") == "running" and isinstance(v, (int, float)) and v >= lim:
+            lims = limits_for(n, cfg, own)                  # 7.9.61: its own limits, or none
+            for k, v, lim in (("cpu", cpu, lims["cpu"]), ("mem", st.get("mem_pct"), lims["mem"])):
+                if lim is not None and c.get("status") == "running" and isinstance(v, (int, float)) and v >= lim:
                     o.setdefault(k, now)
                     o[k + "_now"] = round(v, 1)
                 else:
@@ -198,6 +229,7 @@ def findings(now=None, cfg=None):
     cfg = cfg or settings()
     if not cfg["enabled"]:
         return []
+    own = own_limits()
     out = []
     with _lock:
         cs, restarts, over, oom = list(_mem["containers"]), dict(_mem["restarts"]), dict(_mem["over"]), dict(_mem["oom"])
@@ -240,13 +272,17 @@ def findings(now=None, cfg=None):
             out.append({**base, "id": "ctr-unhealthy:" + n, "severity": "critical", "title": f"{n} is unhealthy",
                         "detail": f"Its own health check failed {c.get('failing_streak') or 'several'} times in a row" + (f": {msg[-1][:150]}" if msg else ".")})
         o = over.get(n) or {}
-        if "cpu" in o and now - o["cpu"] >= cfg["cpu_minutes"] * 60:
-            out.append({**base, "id": "ctr-cpu:" + n, "severity": "warning", "title": f"{n} uses {o['cpu_now']:.0f}% of the CPU",
-                        "detail": f"Over {cfg['cpu']}% of this server's CPU for {int((now - o['cpu']) // 60)} minutes. A CPU limit on its page keeps it from slowing everything else."})
-        if "mem" in o and now - o["mem"] >= cfg["mem_minutes"] * 60:
+        lims = limits_for(n, cfg, own)
+        graphs = {"link": "/dashboard.html?" + urlencode({"rng": "6h", "focus": n}) + "#ccpu"}   # 7.9.61: its graphs
+        if "cpu" in o and lims["cpu"] is not None and now - o["cpu"] >= cfg["cpu_minutes"] * 60:
+            whose = "its own limit of " if lims.get("own_cpu") else ""
+            out.append({**base, **graphs, "id": "ctr-cpu:" + n, "severity": "warning", "title": f"{n} uses {o['cpu_now']:.0f}% of the CPU",
+                        "detail": f"Over {whose}{lims['cpu']}% of this server's CPU for {int((now - o['cpu']) // 60)} minutes. A CPU limit on its page keeps it from slowing everything else."})
+        if "mem" in o and lims["mem"] is not None and now - o["mem"] >= cfg["mem_minutes"] * 60:
             lim = "its memory limit" if c.get("memory_limit") else "this server's memory"
-            out.append({**base, "id": "ctr-mem:" + n, "severity": "warning", "title": f"{n} uses {o['mem_now']:.0f}% of {lim}",
-                        "detail": f"Over {cfg['mem']}% for {int((now - o['mem']) // 60)} minutes. Near the limit, it is stopped for running out of memory."})
+            whose = "its own limit of " if lims.get("own_mem") else ""
+            out.append({**base, **graphs, "id": "ctr-mem:" + n, "severity": "warning", "title": f"{n} uses {o['mem_now']:.0f}% of {lim}",
+                        "detail": f"Over {whose}{lims['mem']}% for {int((now - o['mem']) // 60)} minutes. Near the limit, it is stopped for running out of memory."})
     for sv in lone:                                   # 7.9.18: services with no container now
         n, unit = sv["name"], sv.get("unit", "")
         if n in jobs:                                 # 7.9.29: a job between runs, or after a failed run (reported above)
@@ -317,3 +353,71 @@ def save(body: Settings, request: Request, user: str = Depends(current_user)):
     if cfg["enabled"]:
         threading.Thread(target=sample, daemon=True).start()
     return cfg
+
+
+# ---- 7.9.61: a container's own limits, set on the Dashboard ----
+
+@router.get("/limits")
+def limits_get(user: str = Depends(current_user)):
+    """Every container's limits, for the Dashboard: [{name, cpu, mem, own, off, mem_base, running}], the defaults, and
+    the number of processors (the graphs show CPU as % of one processor; the limits are % of all of them)."""
+    cfg = settings()
+    own = own_limits()
+    with _lock:
+        cs = list(_mem["containers"])
+        ncpu = _mem.get("ncpu") or _ncpu()
+    try:
+        import psutil
+        total = psutil.virtual_memory().total
+    except Exception:
+        total = 0
+    seen, out = set(), []
+    for c in cs:
+        n = c.get("name")
+        if not n or n in seen:
+            continue
+        seen.add(n)
+        out.append({"name": n, **limits_for(n, cfg, own), "running": c.get("status") == "running",
+                    "mem_base": c.get("memory_limit") or total})
+    for n in sorted(set(own) - seen):            # limits kept for a container that is not there now
+        out.append({"name": n, **limits_for(n, cfg, own), "running": False, "mem_base": total})
+    return {"enabled": cfg["enabled"], "defaults": {k: cfg[k] for k in ("cpu", "cpu_minutes", "mem", "mem_minutes")},
+            "ncpu": ncpu, "containers": out}
+
+
+class Limits(BaseModel):
+    cpu: Optional[int] = Field(default=None, ge=10, le=100)    # None: the default
+    mem: Optional[int] = Field(default=None, ge=10, le=100)
+    off: bool = False                                           # no CPU or memory alerts for it at all
+
+
+def _name(name):
+    if not NAME.match(name or ""):
+        raise HTTPException(400, "Not a container name")
+    return name
+
+
+@router.put("/limits/{name}")
+def limits_put(name: str, body: Limits, request: Request, user: str = Depends(current_user)):
+    _name(name)
+    own = own_limits()
+    if name not in own and len(own) >= MAX_LIMITS:
+        raise HTTPException(400, f"At most {MAX_LIMITS} containers can have limits of their own")
+    v = {"cpu": None if body.off else body.cpu, "mem": None if body.off else body.mem, "off": body.off}
+    if v == {"cpu": None, "mem": None, "off": False}:
+        own.pop(name, None)                     # nothing of its own: the defaults
+    else:
+        own[name] = v
+    store["limits"] = own
+    audit(user, request.client.host, "container_alert_limits", container=name, **v)
+    return {"name": name, **limits_for(name, own=own)}
+
+
+@router.delete("/limits/{name}")
+def limits_delete(name: str, request: Request, user: str = Depends(current_user)):
+    _name(name)
+    own = own_limits()
+    if own.pop(name, None) is not None:
+        store["limits"] = own
+        audit(user, request.client.host, "container_alert_limits", container=name, cleared=True)
+    return {"name": name, **limits_for(name, own=own)}

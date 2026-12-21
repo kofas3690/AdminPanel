@@ -64,13 +64,17 @@ def record(rows, now=None):
         store._conn.commit()
 
 
-def series_between(start, end, limit=MAX_SHOWN):
-    """The busiest containers between start and end, their readings averaged into the same buckets as metrics.series_between."""
+def series_between(start, end, limit=MAX_SHOWN, focus=None):
+    """The busiest containers between start and end, their readings averaged into the same buckets as metrics.series_between.
+    7.9.61: focus, a container's name, is always among them (in place of the least busy) when it has readings."""
     bucket = max(INTERVAL, ((end - start) // metrics.POINTS) // INTERVAL * INTERVAL)
     with store._lock:
         top = [r[0] for r in store._conn.execute(
             "SELECT name FROM ctr_metrics WHERE ts >= ? AND ts <= ? GROUP BY name ORDER BY AVG(COALESCE(cpu, 0)) DESC, AVG(COALESCE(mem, 0)) DESC LIMIT ?",
             (int(start), int(end), limit)).fetchall()]
+        if focus and focus not in top and store._conn.execute(
+                "SELECT 1 FROM ctr_metrics WHERE ts >= ? AND ts <= ? AND name = ? LIMIT 1", (int(start), int(end), focus)).fetchone():
+            top = top[:max(0, limit - 1)] + [focus]
         rows = store._conn.execute(
             "SELECT name, (ts / ?) * ? AS t, AVG(cpu), AVG(mem) FROM ctr_metrics WHERE ts >= ? AND ts <= ? GROUP BY name, t ORDER BY t",
             (bucket, bucket, int(start), int(end))).fetchall()
@@ -85,9 +89,10 @@ def series_between(start, end, limit=MAX_SHOWN):
 
 
 @router.get("")
-def history(rng: str = "1h", start: Optional[int] = None, end: Optional[int] = None, user: str = Depends(current_user)):
+def history(rng: str = "1h", start: Optional[int] = None, end: Optional[int] = None, focus: Optional[str] = None,
+            user: str = Depends(current_user)):
     t0, t1 = metrics.window(rng, start, end)
-    step, cs = series_between(t0, t1)
+    step, cs = series_between(t0, t1, focus=(focus or "")[:63] or None)
     return {"step": step, "start": t0, "end": t1, "containers": cs, "engine": bool(status["engine"] or engine())}
 
 

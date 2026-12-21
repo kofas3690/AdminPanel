@@ -1,11 +1,15 @@
 // Dashboard (7.9.43), in the manner of Grafana: every graph on one time range, a crosshair that reads all of them at
 // the same moment, drag to zoom all of them in. From /api/metrics and /api/uptime/series; thresholds from /api/alerts.
 // 7.9.53: disk reads and writes, and each container's CPU and memory (/api/metrics/containers).
+// 7.9.61: click a container in a legend (or come from its alert, ?focus=NAME) to focus it: its alert limits are drawn,
+// and administrators set its own (/api/containers/health/limits).
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
 const SPANS = { "1h": 3600, "6h": 21600, "24h": 86400, "7d": 604800, "30d": 2592000 };
 let rng = "24h", zoom = null, M = null, U = null, C = null, TH = {}, hoverT = null, timer = null, busy = false;
 try { const r = localStorage.getItem("dash-range"); if (SPANS[r]) rng = r; } catch (e) {}
+let focus = null, LIM = null, admin = false;          // 7.9.61
+{ const q = new URLSearchParams(location.search); if (SPANS[q.get("rng")]) rng = q.get("rng"); if (/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(q.get("focus") || "")) focus = q.get("focus"); }
 
 async function api(path) {
   const r = await fetch(path);
@@ -67,7 +71,8 @@ function lines(p) {
 }
 function linesAll(p) {
   if (p.ctr) {                                       // one line per container, the busiest first (7.9.53)
-    return (C ? C.containers : []).map((c, i) => ({ label: c.name, color: CCOL[i % CCOL.length], step: C.step, points: c[p.ctr] }))
+    return (C ? C.containers : []).map((c, i) => ({ label: c.name, color: CCOL[i % CCOL.length], step: C.step, points: c[p.ctr],
+      dim: focus != null && c.name !== focus }))
       .filter((l) => l.points.length);
   }
   if (p.key === "uptime") {
@@ -97,6 +102,7 @@ function build() {
     box.appendChild(el("div", "sub"));
     const svg = mk("svg", { role: "img", "aria-label": p.title }); box.appendChild(svg);
     box.appendChild(el("div", "lg"));
+    if (p.ctr === "cpu") { const lim = el("div", "lim"); lim.id = "ctrlim"; lim.hidden = true; box.appendChild(lim); box.id = "ccpu"; }
     g.appendChild(box);
     hook(svg);
   }
@@ -113,6 +119,8 @@ function draw() {
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.textContent = "";
     const all = ls.flatMap((l) => l.points.map((x) => x[1]));
     const ths = (p.th || []).filter(([k]) => typeof TH[k] === "number").map(([k, c]) => [TH[k], c]);   // the alert levels (Alerts page settings)
+    const fl = p.ctr ? focusLimit(p) : null;          // 7.9.61: the focused container's alert limit, in this graph's units
+    if (fl != null && (!all.length || fl <= Math.max(...all) * 2)) all.push(fl);   // a limit far above the readings is said in words, not drawn
     let lo = 0, yTop;
     if (p.max) yTop = p.max;
     else if (!all.length) yTop = 1;
@@ -135,6 +143,11 @@ function draw() {
       tx.textContent = tfmt(t0 + span * f, span); svg.appendChild(tx);
     }
     for (const [v, c] of ths) if (v <= yTop) svg.appendChild(mk("line", { class: "th", x1: L, x2: W - R, y1: ys(v), y2: ys(v), stroke: `var(${c})` }));
+    if (fl != null && fl <= yTop) {
+      const fc = (ls.find((l) => !l.dim) || {}).color || "var(--warn)";
+      svg.appendChild(mk("line", { class: "th", x1: L, x2: W - R, y1: ys(fl), y2: ys(fl), stroke: fc }));
+      const tx = mk("text", { x: W - R - 4, y: ys(fl) - 4, "text-anchor": "end" }); tx.textContent = "alert over " + p.fmt(fl); svg.appendChild(tx);
+    }
     for (const l of ls) {
       for (const d of l.down || []) svg.appendChild(mk("rect", { x: xs(d), y: T, width: Math.max(2, xs(d + l.step) - xs(d)), height: H - T - B, fill: "color-mix(in srgb, var(--crit) 25%, transparent)" }));
     }
@@ -146,7 +159,7 @@ function draw() {
         if (seg.length === 1) svg.appendChild(mk("circle", { cx: pts[0].split(",")[0], cy: pts[0].split(",")[1], r: 2.2, fill: l.color }));
         else {
           if (ls.length === 1) svg.appendChild(mk("path", { d: `M${pts[0].split(",")[0]},${ys(lo)}L${pts.join("L")}L${pts[pts.length - 1].split(",")[0]},${ys(lo)}Z`, fill: l.color, "fill-opacity": 0.12 }));
-          svg.appendChild(mk("path", { d: "M" + pts.join("L"), fill: "none", stroke: l.color, "stroke-width": 1.6, "stroke-linejoin": "round" }));
+          svg.appendChild(mk("path", { d: "M" + pts.join("L"), fill: "none", stroke: l.color, "stroke-width": l.dim ? 1.1 : (focus && p.ctr ? 2.2 : 1.6), "stroke-linejoin": "round", "stroke-opacity": l.dim ? 0.25 : 1 }));
         }
         seg = [];
       };
@@ -180,7 +193,14 @@ function draw() {
       const sp = el("span"); const i = el("i"); i.style.background = l.color; sp.appendChild(i);
       const v = hoverT != null ? at(l.points, hoverT, l.step) : (l.points.length ? l.points[l.points.length - 1][1] : null);
       sp.appendChild(document.createTextNode(l.label + " " + p.fmt(v))); lg.appendChild(sp);
+      if (p.ctr) {                                   // 7.9.61: click a container to focus it (again: all of them)
+        sp.classList.add("pick"); sp.tabIndex = 0; sp.setAttribute("role", "button"); if (l.dim) sp.classList.add("dim");
+        sp.title = focus === l.label ? "Show all containers alike" : "Focus " + l.label + ": its alert limits";
+        const go = () => setFocus(focus === l.label ? null : l.label);
+        sp.onclick = go; sp.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } };
+      }
     }
+    if (p.ctr === "cpu") renderLim();
   }
 }
 
@@ -229,7 +249,7 @@ async function load() {
   const q = zoom ? `start=${zoom[0]}&end=${zoom[1]}` : `rng=${rng}`;
   try {
     const [m, u, c] = await Promise.all([api("/api/metrics?" + q), api("/api/uptime/series?" + q).catch(() => null),
-      api("/api/metrics/containers?" + q).catch(() => null)]);
+      api("/api/metrics/containers?" + q + (focus ? "&focus=" + encodeURIComponent(focus) : "")).catch(() => null)]);
     M = m; U = u; C = c; say("");
     if (zoom) zoom = [m.start, m.end];
     $("when").textContent = zoom ? `${new Date(zoom[0] * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} to ${new Date(zoom[1] * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`
@@ -252,9 +272,71 @@ function zoomOut() {
   load();
 }
 
+// ---- 7.9.61: a container's own alert limits ----
+async function loadLim() { try { LIM = await api("/api/containers/health/limits"); } catch (e) { LIM = null; } }
+function limOf(name) { return LIM ? LIM.containers.find((c) => c.name === name) : null; }
+function focusLimit(p) {                            // the focused container's limit in the graph's units, or null
+  const c = focus && limOf(focus);
+  if (!c || !LIM.enabled || c.off) return null;
+  if (p.ctr === "cpu") return c.cpu != null ? c.cpu * (LIM.ncpu || 1) : null;          // % of the server -> % of one processor
+  return c.mem != null && c.mem_base ? c.mem / 100 * c.mem_base : null;                // % of its limit or the server's memory -> bytes
+}
+function setFocus(name) {
+  focus = name;
+  const u = new URL(location.href);
+  if (name) u.searchParams.set("focus", name); else u.searchParams.delete("focus");
+  history.replaceState(null, "", u);
+  load();
+}
+function renderLim() {
+  const box = $("ctrlim");
+  if (!box) return;
+  const c = focus && limOf(focus);
+  box.hidden = !focus;
+  if (!focus) return;
+  box.textContent = "";
+  const d = LIM ? LIM.defaults : null;
+  const head = el("div", "lh");
+  head.appendChild(el("b", "", focus));
+  const words = !LIM ? "Its alert limits could not be read." : !LIM.enabled ? "Container alerts are off (Alerts page)."
+    : !c ? "Not a container the alerts know of now."
+    : c.off ? "No CPU or memory alerts for it."
+    : `An alert when its CPU stays over ${c.cpu}% of this server for ${d.cpu_minutes} minutes, or its memory over ${c.mem}% of ${c.mem_base ? "its limit or this server's memory" : "this server's memory"} for ${d.mem_minutes} minutes` + (c.own ? " (its own limits)." : " (the defaults).");
+  head.appendChild(document.createTextNode(" · " + words));
+  const all = el("button", "link", "Show all containers"); all.onclick = () => setFocus(null); head.appendChild(all);
+  box.appendChild(head);
+  if (!admin || !LIM || !c) return;
+  const f = el("div", "lf");
+  const num = (id, v, ph) => { const i = el("input"); i.type = "number"; i.min = 10; i.max = 100; i.id = id; i.placeholder = ph; i.value = v ?? ""; i.style.width = "5.5em"; return i; };
+  const cpu = num("lcpu", c.own && !c.off && c.own_cpu ? c.cpu : "", String(d.cpu)), mem = num("lmem", c.own && !c.off && c.own_mem ? c.mem : "", String(d.mem));
+  const off = el("input"); off.type = "checkbox"; off.id = "loff"; off.checked = !!c.off;
+  const lab = (t, i) => { const l = el("label"); l.append(t + " ", i); return l; };
+  f.append(lab("CPU over", cpu), document.createTextNode(`% (empty: the default, ${d.cpu}%)`), lab("Memory over", mem), document.createTextNode(`% (empty: ${d.mem}%)`));
+  const lo = el("label"); lo.append(off, " No CPU or memory alerts for it"); f.appendChild(lo);
+  const save = el("button", "", "Save"), reset = el("button", "", "Use the defaults"), msg = el("span", "muted");
+  off.onchange = () => { cpu.disabled = mem.disabled = off.checked; };
+  off.onchange();
+  const send = async (method, body) => {
+    msg.textContent = "";
+    const r = await fetch("/api/containers/health/limits/" + encodeURIComponent(focus), { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) { let m = "Not saved (" + r.status + ")"; try { const j = await r.json(); if (typeof j.detail === "string") m = j.detail; else if (Array.isArray(j.detail)) m = "Limits are from 10 to 100 %."; } catch (e) {} msg.textContent = m; msg.className = "crit"; return; }
+    await loadLim(); draw();
+    const m2 = $("ctrlim").querySelector(".lf span"); if (m2) { m2.textContent = "Saved."; m2.className = "muted"; }
+  };
+  save.onclick = () => {
+    const v = (i) => i.value.trim() === "" ? null : Number(i.value);
+    send("PUT", { cpu: off.checked ? null : v(cpu), mem: off.checked ? null : v(mem), off: off.checked });
+  };
+  reset.onclick = () => send("DELETE");
+  f.append(save, reset, msg);
+  box.appendChild(f);
+}
+
 async function init() {
   build();
   try { const a = await api("/api/alerts"); TH = (a && a.settings) || {}; } catch (e) {}
+  try { const s = await api("/api/system"); admin = !s.panel_role || s.panel_role === "admin"; } catch (e) {}
+  await loadLim();
   for (const b of document.querySelectorAll("#ranges button")) b.onclick = () => { rng = b.dataset.r; zoom = null; try { localStorage.setItem("dash-range", rng); } catch (e) {} load(); };
   $("zreset").onclick = () => { zoom = null; load(); };
   $("zout").onclick = zoomOut;
@@ -263,6 +345,7 @@ async function init() {
   window.addEventListener("resize", () => draw());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && zoom) { zoom = null; load(); } });
   await load();
+  if (focus && location.hash === "#ccpu") { const b = $("ccpu"); if (b) b.scrollIntoView({ block: "start" }); }
   schedule();
 }
 function schedule() {

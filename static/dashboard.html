@@ -26,12 +26,18 @@
   .lg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 4px 0 2px; }
   .lg span { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
   .lg i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+  .lg .pick { cursor: pointer; border-radius: 4px; padding: 0 3px; } .lg .pick:hover, .lg .pick:focus-visible { background: var(--panel2); color: var(--fg); outline: none; }
+  .lg .pick.dim { opacity: .55; }
+  .lim { border-top: 1px solid var(--line); margin-top: 6px; padding: 8px 0 4px; font-size: 13px; }
+  .lim .lh { color: var(--muted); } .lim .lh b { color: var(--fg); } .lim .lh .link { margin-left: 8px; }
+  .lim .lf { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 8px; }
   .tip { position: fixed; pointer-events: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px;
          font-size: 12px; z-index: 50; box-shadow: 0 4px 14px rgba(0,0,0,.25); font-variant-numeric: tabular-nums; }
 </style>
 <h1>Dashboard</h1>
 <p class="muted">This server's CPU, memory, disk, load, temperature and network, and the response times of the Uptime monitors, on
-one time range. Hover a graph to read every graph at that moment; drag across one to zoom all of them in. Readings are kept 30 days.</p>
+one time range. Hover a graph to read every graph at that moment; drag across one to zoom all of them in. Readings are kept 30 days.
+Click a container under its graphs to see, and set, when it raises an alert.</p>
 <p id="err" class="crit"></p>
 <div class="dbar">
   <div class="seg" id="ranges" role="group" aria-label="Time range">
