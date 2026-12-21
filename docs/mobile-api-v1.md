@@ -641,3 +641,14 @@ The web's maintenance windows (7.9.49) on the phone. During one, its monitors ar
 ## 46. Disks and containers on the phone's graphs (since 7.9.54, `features.metrics_containers`)
 - `GET /metrics/history` (sections 11 and 43) also has `dr` and `dw` in `points`, `summary`, `available` and `current`: bytes a second read from and written to the disks (whole disks only), whole numbers; `thresholds` has them as null. Recorded since 7.9.53.
 - `GET /metrics/containers?range=` (or `start` and `end`, as section 43), for anyone who may view: `{from, to, step_seconds, containers, engine}`. `containers` holds the 8 busiest in that time, busiest first, each `{name, points}`, each point `[t, cpu, mem]`: the bucket's start, CPU in % of one core (so above 100 on more than one core), and memory in bytes; either may be null. `engine` is false where neither Docker nor Podman is installed. Recorded since 7.9.53, one reading a minute.
+
+## 47. Hang guard (since 7.9.57, `features.hangguard`)
+- `GET /hangguard`, for anyone who may view: `{boot, last_boot, protections, todo, memory_mb, swap_mb, watchdog}`.
+  - `boot`: when this boot started (seconds).
+  - `last_boot`: `{known, clean, start, end, boots, title, detail, kinds, signs}`, how the boot before this one ended. When it ended without shutting down, `title` and `detail` say so in words, `kinds` lists the signs found (`memory`, `lockup`, `hung`, `kernel`, `disk`), and `signs` holds the newest 10, each `{t, kind, m, u}` (`m` at most 300 characters). Otherwise `title` and `detail` are empty, and `kinds` and `signs` are empty lists. `known` is false when the journal has no earlier boot.
+  - `protections`: always three, in this order, each `{id, title, on, available, detail, note}`: `earlyoom`, `restart` (restart 10 seconds after a kernel crash) and `journal` (keep the log across restarts). `available` is false for earlyoom when it is not installed, and `note` then says how to install it.
+  - `todo`: the ids that are available and off.
+  - `watchdog`: `{device, runtime}`.
+- `POST /hangguard/{id}` `{on}` turns one protection on or off. `POST /hangguard/recommended` (no body) turns on everything in `todo`. Both need capability `hangguard_manage` (an administrator on a full phone) and an Idempotency-Key, and answer with the same body as the GET, read again after the change. An unknown id is 404; a helper failure is 400 with its message.
+
+- Since 7.9.57, the alert after a boot that ended without shutting down (the web's Hang guard) arrives as `type` `server_stopped` (warning, `target.kind` `host`, `screen` `hangguard`), not the generic `alert`.
