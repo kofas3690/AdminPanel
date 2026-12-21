@@ -21,8 +21,8 @@ from mobileapi import router, reply, require
 
 RANGES = {k: metrics.RANGES[k] for k in ("1h", "6h", "24h", "7d", "30d")}   # 30d since 7.9.45 (the web since 7.9.43)
 POINTS = metrics.POINTS
-COLS = {"cpu": "cpu", "mem": "mem", "disk": "disk", "load": "load1", "temp": "temp", "rx": "rx", "tx": "tx"}
-DIGITS = {"load": 2, "rx": 0, "tx": 0}
+COLS = {"cpu": "cpu", "mem": "mem", "disk": "disk", "load": "load1", "temp": "temp", "rx": "rx", "tx": "tx", "dr": "dr", "dw": "dw"}   # dr, dw: 7.9.54
+DIGITS = {"load": 2, "rx": 0, "tx": 0, "dr": 0, "dw": 0}
 
 
 def _r(v, n=1):
@@ -80,7 +80,7 @@ def history(seconds, now=None, start=None):
         "from": since, "to": now, "step_seconds": bucket, "points": points, "summary": summary, "available": available,
         "current": cur,
         "host": {"cores": psutil.cpu_count() or None, "uptime_seconds": max(0, int(time.time() - psutil.boot_time())), "load_average": load_avg},
-        "thresholds": {"cpu": None, "load": None, "temp": None, "rx": None, "tx": None,
+        "thresholds": {"cpu": None, "load": None, "temp": None, "rx": None, "tx": None, "dr": None, "dw": None,
                        "mem": {"warning": cfg["mem_warn"], "critical": None},
                        "disk": {"warning": cfg["disk_warn"], "critical": cfg["disk_crit"]}},
         "coverage": {"samples": total, "expected": expected, "ratio": round(min(1.0, total / expected), 3)},
@@ -103,6 +103,29 @@ def metrics_history(request: Request, user: str = Depends(current_user), range: 
         return reply(request, {"range": range, **history(RANGES[range])})
     t0, t1 = metrics.window(None, start, end)
     return reply(request, {"range": "window", **history(t1 - t0, now=t1, start=t0)})
+
+
+PHONE_CONTAINERS = 8
+
+
+@router.get("/metrics/containers")
+def metrics_containers(request: Request, user: str = Depends(current_user), range: str = Query("24h", pattern=r"^(1h|6h|24h|7d|30d)$"),
+                       start: Optional[int] = None, end: Optional[int] = None):
+    """7.9.54: each container's CPU (% of one core) and memory (bytes) over the same range or window as /metrics/history,
+    the 8 busiest; each point [t, cpu, mem] (either may be null). From the readings the Dashboard uses (ctrmetrics.py)."""
+    require(request, user, "view")
+    import ctrmetrics
+    t0, t1 = metrics.window(range if start is None and end is None else None, start, end)
+    step, cs = ctrmetrics.series_between(t0, t1, limit=PHONE_CONTAINERS)
+    out = []
+    for c in cs:
+        pts = {}
+        for t, v in c["cpu"]:
+            pts.setdefault(t, [t, None, None])[1] = v
+        for t, v in c["mem"]:
+            pts.setdefault(t, [t, None, None])[2] = v
+        out.append({"name": str(c["name"])[:80], "points": [pts[t] for t in sorted(pts)]})
+    return reply(request, {"from": t0, "to": t1, "step_seconds": step, "containers": out, "engine": bool(ctrmetrics.status["engine"] or ctrmetrics.engine())})
 
 
 @router.get("/metrics/monitors")
