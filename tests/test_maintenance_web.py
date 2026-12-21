@@ -31,7 +31,8 @@ check(eye.post("/api/maintenance", json={"minutes": 30}).status_code == 403 and 
       "viewers and operators may not start one")
 r = boss.post("/api/maintenance", json={"minutes": 30, "reason": "  Kernel   update ", "mute": True})
 w = r.json()
-check(r.status_code == 200 and w["state"] == "active" and w["reason"] == "Kernel update" and w["mute"] and w["by"] == "boss" and 1790 <= w["seconds_left"] <= 1800,
+check(r.status_code == 200 and w["state"] == "active" and w["reason"] == "Kernel update" and w["mute"] and w["by"] == "boss"
+      and w["planned_end"] - w["start"] == 1800 and 0 < w["seconds_left"] <= 1800,
       f"an administrator starts one now: {w}")
 check(mm.muting() and mm.active()["id"] == w["id"], "the phone's maintenance sees it: the same window")
 check(boss.post("/api/maintenance", json={"minutes": 10}).status_code == 409, "an overlapping one: 409, as on the phone")

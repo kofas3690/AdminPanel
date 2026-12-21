@@ -127,7 +127,12 @@ if ls tests/test_*.py >/dev/null 2>&1; then
         elif echo "$out" | grep -q "ModuleNotFoundError"; then
             m="$(echo "$out" | grep -o "No module named '[^']*'" | tail -1)"
             wn "$(basename "$t") skipped: $m (install it into the panel virtualenv: ./.venv/bin/pip install <name>)"
-        else bad "$(basename "$t")"; echo "$out" | tail -4 | sed 's/^/        /'; fi
+        else
+            bad "$(basename "$t")"
+            failed_checks="$(echo "$out" | grep '^FAIL ' || true)"
+            if [ -n "$failed_checks" ]; then echo "$failed_checks" | sed 's/^/        /'
+            else echo "$out" | tail -4 | sed 's/^/        /'; fi
+        fi
     done
 else wn "no tests found in tests/"; fi
 
