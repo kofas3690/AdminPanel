@@ -42,6 +42,7 @@ import mobileclock                       # the clock, on the phone (v1 router; m
 import mobileuptime                      # 7.9.42: uptime monitors, on the phone (v1 router; must come before include_router)
 import mobilejournal                     # 7.9.46: the journal (Logs explorer), on the phone (v1 router; before include_router)
 import mobilehangguard                   # 7.9.57: the Hang guard, on the phone (v1 router; before include_router)
+import mobilefirstrun                    # 7.9.66: the setup checklist, on the phone (v1 router; before include_router)
 import mobilemetrics                     # registers the performance-history route on the v1 router (must come before include_router)
 import mobileevents                       # registers the alert-center routes on the v1 router (must come before include_router)
 from mobileapi import router as mobileapi_router

@@ -665,3 +665,11 @@ Since 7.9.58, updates start a whole-server maintenance window by themselves (sec
   `window` is the window that source has on now (as in section 13), or null.
 - `POST /maintenance/auto` `{containers, system, manual}`, all three booleans, sets them. It needs capability `maintenance` (administrators, never a read-only phone) and an Idempotency-Key, and answers with the same body as the GET. A missing field is 422.
 - A window from an update ends 2 minutes after the update finishes, is not started while another window is on, and stops where a planned window begins. It can be ended with `POST /maintenance/{id}/end`, like any other.
+
+## 49. The setup checklist (since 7.9.66, `features.setup`)
+- `GET /setup` (`?fresh=1` checks again; otherwise the answer may be up to a minute old), for anyone who may view: `{items, done, total}`.
+  - `items` are always in this order: `alerts`, `backups`, `updates`, `firewall`, `hangguard`, then the optional `phone`, `uptime`, `vpn`. Each is `{id, title, done, detail, optional, screen, web}`.
+  - `done` is true, false, or null when it could not be checked. Show null as unknown, never as done.
+  - `screen` is the app's screen for it (`backups`, `updates`, `hangguard`, `uptime`, `vpn`), or null. `web` is the web panel's page for it.
+  - The `phone` item is done when asked from a phone.
+  - `done` and `total` count the items that are not optional.
