@@ -19,7 +19,7 @@ post = Path("packaging/debian/postinst").read_text()
 check('if [ -n "$2" ]; then' in post and "adminpanel: updated. To check it:  sudo adminpanel-selfcheck" in post,
       "an upgrade of the .deb does not say to run setup again")
 build = Path("packaging/build.sh").read_text()
-check('"$PKG/etc/apt/apt.conf.d/15adminpanel-update-stamp"' in build and "/etc/apt/apt.conf.d/15adminpanel-update-stamp > \"$PKG/DEBIAN/conffiles\"" in build,
+check('"$PKG/etc/apt/apt.conf.d/15adminpanel-update-stamp"' in build and "/etc/apt/apt.conf.d/15adminpanel-update-stamp" in [l for l in build.splitlines() if 'DEBIAN/conffiles"' in l][0],
       "installed, and kept as a conffile")
 check('rm -rf "$TREE/etc/apt"' in Path("packaging/rpm/build-rpm.sh").read_text(), "not in the .rpm")
 import updates

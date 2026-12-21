@@ -36,6 +36,7 @@ TREE="$WORK/tree"
 dpkg-deb -x "$DEB" "$TREE"
 rm -rf "$TREE/etc/update-motd.d"          # Debian's login messages; Fedora does not use them
 rm -rf "$TREE/etc/apt"                    # 7.9.6: apt's update stamp hook
+rm -rf "$TREE/etc/needrestart"            # 7.9.60: Debian's needrestart (Fedora has none)
 [ -z "$(find "$TREE" -name '*.pyc' -o -name __pycache__ -o -name users.json -o -name '*.key' | head -1)" ] || die "the .deb holds files that must never be shipped"
 
 say "Writing the spec"
