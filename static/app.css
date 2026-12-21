@@ -428,3 +428,76 @@ button.link.small { font-size: 12px; color: var(--muted); padding: 6px 0 0; }
 .slist .st .muted { font-size: 12.5px; }
 .slist a.btn { margin: 0; white-space: nowrap; }
 @media (max-width: 480px) { .slist li { grid-template-columns: 24px minmax(0, 1fr); } .slist li a.btn { grid-column: 2; justify-self: start; } }
+
+/* ---------- 7.9.67: the new look, as the phone app (0.73.0) ----------
+   Purple, teal and ember; near-black charcoal in the dark theme and a soft off-white in the light one; see-through glass
+   panels over three soft coloured lights. Only the bars, menus and pop-ups blur what is behind them (a blur on every card
+   would slow scrolling on weaker machines); the cards are simply see-through. Everything is here, after the older rules,
+   so it can be read (or taken out) in one place. */
+:root {
+  --bg: #0e0e10; --page-top: #0e0e10;
+  --panel: rgba(255, 255, 255, .055); --panel2: #1f1f24; --input: #141416; --panel-solid: #1c1c20;
+  --line: rgba(255, 255, 255, .10); --line2: rgba(255, 255, 255, .18); --text: #ededef; --muted: #a1a1aa;
+  --accent: #b794ff; --accent-ink: #fff; --accent-hover: #c9adff; --ok: #4ade9f; --warn: #ff8a3d; --crit: #ff5a3c;
+  --hover: rgba(255, 255, 255, .08); --row-hover: rgba(255, 255, 255, .035); --seg-hover: rgba(255, 255, 255, .06);
+  --sel: rgba(155, 107, 255, .32); --ctx-hover: rgba(255, 255, 255, .10); --list-line: rgba(255, 255, 255, .06);
+  --dial-track: rgba(255, 255, 255, .10); --code-bg: #141416; --pill-off-bg: rgba(255, 255, 255, .10);
+  --d1: #4fe3d0; --d2: #9b6bff; --d3: #c3a2ff; --d4: #ff6a3d; --d5: #ff4d2e;
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .07);
+  --light1: rgba(124, 77, 255, .30); --light2: rgba(20, 184, 166, .17); --light3: rgba(240, 90, 42, .24);
+  --btn-bg: rgba(255, 255, 255, .06); --bar-bg: rgba(18, 18, 22, .62);
+  --primary: linear-gradient(90deg, #6d3df2, #a57bff); --primary-glow: 0 4px 18px rgba(155, 107, 255, .40);
+}
+:root[data-theme="light"] {
+  --bg: #f5f4f8; --page-top: #f5f4f8;
+  --panel: rgba(255, 255, 255, .62); --panel2: #f1eef8; --input: #fff; --panel-solid: #fff;
+  --line: rgba(24, 24, 27, .10); --line2: rgba(24, 24, 27, .18); --text: #18181b; --muted: #5b5b66;
+  --accent: #6d3df2; --accent-ink: #fff; --accent-hover: #5b2be0; --ok: #0e7f62; --warn: #b45309; --crit: #d9381e;
+  --hover: rgba(109, 61, 242, .07); --row-hover: rgba(109, 61, 242, .035); --seg-hover: rgba(109, 61, 242, .07);
+  --sel: rgba(109, 61, 242, .16); --ctx-hover: rgba(109, 61, 242, .08); --list-line: rgba(24, 24, 27, .06);
+  --dial-track: rgba(109, 61, 242, .12); --code-bg: #f1eff6; --pill-off-bg: rgba(24, 24, 27, .07);
+  --d1: #14b8a6; --d2: #6d3df2; --d3: #a57bff; --d4: #f05a2a; --d5: #d9381e;
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .9), 0 6px 22px rgba(60, 30, 120, .06);
+  --light1: rgba(185, 163, 255, .50); --light2: rgba(143, 232, 218, .42); --light3: rgba(255, 177, 153, .45);
+  --btn-bg: rgba(255, 255, 255, .72); --bar-bg: rgba(255, 255, 255, .62);
+}
+body { background: var(--bg); }
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(60vmax 45vmax at 0% 8%, var(--light1), transparent 70%),
+    radial-gradient(50vmax 40vmax at 100% 45%, var(--light2), transparent 70%),
+    radial-gradient(55vmax 45vmax at 95% 105%, var(--light3), transparent 70%);
+}
+/* glass: see-through panels with a light edge; rounder corners */
+.card, table, #form, .gbox, .hchart, .setupcard, #summary, #listbox, .dkform { box-shadow: var(--glass-edge); border-radius: 14px; }
+.tscroll { border-radius: 14px; }
+.topbar, aside.side, .menu-pop, .tour-card, .login-card, #sshgen {
+  -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%);
+}
+.topbar, aside.side { background: var(--bar-bg); }
+.menu-pop { background: var(--bar-bg); border-radius: 14px; }
+.tour-card, .login-card { background: var(--bar-bg); }
+.topbar .brand img.distro { width: 34px; height: 34px; padding: 5px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--glass-edge); }
+/* the menu: rounded, the open page in purple */
+.nav a { border-radius: 10px; }
+.nav a.on { background: var(--sel); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+/* buttons: glass, and the main one purple with a soft glow */
+button, a.btn { background: var(--btn-bg); border-color: var(--line2); border-radius: 10px; }
+button.primary, #apply, #keep, #connect, #esave, #add button, #create button, #pw button, .tab.active {
+  background: var(--primary); border-color: transparent; color: #fff; box-shadow: var(--primary-glow);
+}
+button.primary:hover:not(:disabled), #apply:hover:not(:disabled), #keep:hover:not(:disabled),
+#connect:hover:not(:disabled), #esave:hover:not(:disabled), #add button:hover, #create button:hover, #pw button:hover {
+  background: var(--primary); filter: brightness(1.08);
+}
+button.danger { background: var(--btn-bg); }
+input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { border-radius: 10px; }
+:root:not([data-theme="light"]) .dial .val { filter: drop-shadow(0 0 6px rgba(155, 107, 255, .55)); }
+:root:not([data-theme="light"]) .dial.warm .val { filter: drop-shadow(0 0 6px rgba(255, 106, 61, .5)); }
+@media (max-width: 900px) {
+  /* the menu slides over the page on a phone: make it nearly solid so the page under it does not show through */
+  aside.side { background: var(--panel-solid); }
+}
+/* the Dashboard's chosen time range was teal (its own rule): purple like every other chosen thing */
+body .dbar .seg button.on { background: var(--primary); color: #fff; border-color: transparent; }
