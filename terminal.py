@@ -25,9 +25,27 @@ AUTH_PHASE = 120                   # only the first two minutes of a session can
 # ssh's own failure messages. A remote command's "Permission denied" looks different
 # ("ls: cannot open directory ...: Permission denied"), so it does not match.
 FAIL_RE = re.compile(rb"Permission denied(?:, please try again| \()")
+TMUX_UP = b"\x1b[?1049h"   # 7.9.64: tmux switches to the full screen as it starts: the sign-in worked and the session runs
 LOCKED_MSG = b"\r\n[Too many failed sign-ins. Try again in a few minutes.]\r\n"
 
 active = {}   # panel user -> number of open terminals
+
+# 7.9.64: a session that survives. The page asks for keep=ID (8 to 16 letters and digits, kept in the browser for that
+# Linux account), and the login runs tmux: "tmux new-session -A -s adminpanel-ID" makes that session, or joins it again
+# when it is still there. The ssh connection belongs to the panel's service, so restarting the panel (an update) used to
+# end the shell and whatever ran in it; now only the view goes, the shell runs on in tmux, and the page joins it again
+# when the panel is back. Mouse mode on, so the wheel scrolls back through the output (Shift+drag still selects text).
+KEEP = re.compile(r"[a-z0-9]{8,16}")
+TMUX = "/usr/bin/tmux"
+
+
+def tmux_command(keep):
+    """The remote command that runs the kept session, or None (no keep, or tmux not installed here)."""
+    if not keep or not KEEP.fullmatch(keep) or not os.path.exists(TMUX):
+        return None
+    name = "adminpanel-" + keep
+    # ssh hands the words to the account's shell as one line: the ; is escaped, or the shell would take it as its own
+    return [TMUX, "new-session", "-A", "-s", name, "\\;", "set-option", "-t", name, "mouse", "on"]
 
 
 def is_root(name):
@@ -89,7 +107,7 @@ async def write_all(fd, data):
             await asyncio.sleep(0.01)
 
 
-def ssh_args(u, keyfile=None):
+def ssh_args(u, keyfile=None, remote=None):
     args = ["-tt", "-e", "none", "-F", "/dev/null",
             "-o", "StrictHostKeyChecking=yes",
             "-o", f"UserKnownHostsFile={KNOWN_HOSTS}",
@@ -109,6 +127,8 @@ def ssh_args(u, keyfile=None):
              "-o", "ClearAllForwardings=yes",
              "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
              "-l", u, "127.0.0.1"]
+    if remote:                    # 7.9.64: tmux; ssh joins the words with spaces, and none of them has one
+        args += ["--", *remote]
     return args
 
 
@@ -158,10 +178,10 @@ async def read_key(ws):
 
 
 @router.websocket("/api/terminal/ws")
-async def terminal(ws: WebSocket, u: str = "", cols: int = 80, rows: int = 24, auth: str = "password"):
+async def terminal(ws: WebSocket, u: str = "", cols: int = 80, rows: int = 24, auth: str = "password", keep: str = ""):
     user = ws_user(ws)
     if (user is None or not origin_ok(ws) or not NAME.fullmatch(u)
-            or auth not in ("password", "key") or not KNOWN_HOSTS.exists()):
+            or auth not in ("password", "key") or not KNOWN_HOSTS.exists() or (keep and not KEEP.fullmatch(keep))):
         await ws.close(code=1008)
         return
     if is_root(u):
@@ -212,6 +232,8 @@ async def terminal(ws: WebSocket, u: str = "", cols: int = 80, rows: int = 24, a
     proc = None
     tasks = []
     watch = FailureWatch(started)
+    why = ""                                         # 7.9.64: why the connection ends, for the page
+    joined = False                                   # the kept session's tmux came up (so the sign-in worked)
 
     def on_readable():
         try:
@@ -220,6 +242,9 @@ async def terminal(ws: WebSocket, u: str = "", cols: int = 80, rows: int = 24, a
             return
         except OSError:               # EIO: the program closed the terminal
             data = b""
+        nonlocal joined
+        if data and not joined and TMUX_UP in data:
+            joined = True
         failed = watch.feed(data, time.time()) if data else 0
         if failed:
             loginlock.record_failure(lock_key, failed)
@@ -291,21 +316,31 @@ async def terminal(ws: WebSocket, u: str = "", cols: int = 80, rows: int = 24, a
                 except Exception:
                     pass
                 return
+        remote = tmux_command(keep)
+        try:                                     # tell the page whether the session is kept (text; the output is bytes)
+            await ws.send_text(json.dumps({"type": "session", "kept": bool(remote), "name": ("adminpanel-" + keep) if remote else "",
+                                           "tmux": os.path.exists(TMUX)}))
+        except Exception:
+            return
         master, slave = pty.openpty()
         os.set_blocking(master, False)
         set_size(master, clamp(rows), clamp(cols))
         proc = await asyncio.create_subprocess_exec(
-            SETSID, "--ctty", SSH, *ssh_args(u, keyfile),
+            SETSID, "--ctty", SSH, *ssh_args(u, keyfile, remote),
             stdin=slave, stdout=slave, stderr=slave, env=ENV,
         )
         os.close(slave)
         slave = -1
         if keyfile is not None:  # ssh reads the key as it starts; do not leave it lying around
             loop.call_later(KEY_LIFETIME, drop_key, keyfile)
-        audit(user, ws.client.host, "terminal_open", target=u, method=auth)
+        audit(user, ws.client.host, "terminal_open", target=u, method=auth, kept=bool(remote))
         start_reading()
         tasks = [asyncio.create_task(c()) for c in (pump_out, pump_in, watchdog)]
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if tasks[2] in done:
+            why = "signedout" if ws_user(ws) is None else "idle"
+        elif tasks[0] in done:
+            why = "ssh"                              # ssh ended: how, its exit status says (below)
     finally:
         for t in tasks:
             t.cancel()
@@ -325,6 +360,17 @@ async def terminal(ws: WebSocket, u: str = "", cols: int = 80, rows: int = 24, a
                 os.close(fd)
         drop_key(keyfile)
         release()
+        if why == "ssh" and proc is not None:
+            # 7.9.64: 0 is "exit" in the shell, or leaving tmux. ssh stopped from outside, as when the panel's service
+            # restarts, ends by a signal (negative) or, on SIGTERM, with 255; 255 is also a failed sign-in, so it counts
+            # as lost only once the kept session had come up. The page joins a lost session again.
+            rc = proc.returncode
+            why = "exit" if rc == 0 else "lost" if rc is None or rc < 0 or (rc == 255 and joined) else "ended"
+        if why:
+            try:
+                await ws.send_text(json.dumps({"type": "end", "why": why}))
+            except Exception:
+                pass
         if proc is not None:
             audit(user, ws.client.host, "terminal_close", target=u,
                   seconds=int(time.time() - started), auth_failures=watch.total)

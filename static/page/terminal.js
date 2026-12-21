@@ -55,34 +55,97 @@ function setState(text, connected) {
   for (const b of document.querySelectorAll("#tbar button:not(.always)")) b.disabled = !connected;
 }
 
-function connect() {
+/* 7.9.64: a session that survives. With "Keep it running" on, the login runs in tmux, under a name this browser keeps
+   for each Linux account (adminpanel-...). Restarting the panel (an update) used to end the shell and whatever ran in
+   it; now the shell runs on, and when the connection drops without Disconnect the page waits for the panel to answer
+   again and joins the same session (with a password, SSH asks for it again; with a key, choose it again). Connect
+   later, from this browser, joins it too. "exit" in it ends it. */
+const KEEPS = "adminpanel.termKeeps";
+const keepMem = {};                                    // when this browser keeps nothing (private mode)
+function keepOn() { const k = document.getElementById("keep"); return !k || k.checked; }
+function keepId(user) {
+  const fresh = () => { const a = new Uint8Array(8); crypto.getRandomValues(a); return Array.from(a, (b) => (b % 36).toString(36)).join("") + Date.now().toString(36).slice(-4); };
+  let all = keepMem;
+  try { all = JSON.parse(localStorage.getItem(KEEPS) || "{}") || {}; } catch (e) {}
+  if (!/^[a-z0-9]{8,16}$/.test(all[user] || "")) {
+    all[user] = fresh().slice(0, 12);
+    try { localStorage.setItem(KEEPS, JSON.stringify(all)); } catch (e) { keepMem[user] = all[user]; }
+  }
+  return all[user];
+}
+function termUrl(user, auth) {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${location.host}/api/terminal/ws?u=${encodeURIComponent(user)}&cols=${term.cols}&rows=${term.rows}` +
+    (auth === "key" ? "&auth=key" : "") + (keepOn() ? "&keep=" + keepId(user) : "");
+}
+let userClosed = false, rejoinTimer = null;
+function stopRejoin() { if (rejoinTimer) { clearTimeout(rejoinTimer); rejoinTimer = null; } }
+function rejoin(auth) {                                 // wait for the panel, then join the same session again
+  stopRejoin();
+  const started = Date.now();
+  let wasDown = false;
+  const tick = async () => {
+    rejoinTimer = null;
+    if (ws) return;
+    let up = false;
+    try { const r = await fetch("/api/system", { cache: "no-store" }); up = r.ok; if (r.status === 401) { location.href = "/login.html"; return; } } catch (e) {}
+    if (!up) {
+      wasDown = true;
+      setState("the panel is restarting… the session keeps running", false);
+      if (Date.now() - started < 10 * 60 * 1000) rejoinTimer = setTimeout(tick, 3000);
+      else term.write("\r\n[The panel did not come back within 10 minutes. The session still runs: Connect to join it.]\r\n");
+      return;
+    }
+    if (auth === "key") { term.write("\r\n[The panel is back. Choose your key, then Connect, to join the session again.]\r\n"); setState("disconnected", false); return; }
+    term.write(wasDown ? "\r\n[The panel is back. Joining the session again…]\r\n" : "\r\n[Joining the session again…]\r\n");
+    connect(true);
+  };
+  rejoinTimer = setTimeout(tick, 1500);
+}
+/* The socket's events, for a password or a key sign-in (terminal-key.js uses this too). */
+function termWire(sock, auth, onOpen) {
+  sock.binaryType = "arraybuffer";
+  let opened = false, kept = false, why = "";
+  ws = sock;
+  userClosed = false;
+  stopRejoin();
+  setState("connecting…", true);
+  sock.onopen = () => { opened = true; onOpen && onOpen(); setState("connected", true); term.focus(); };
+  sock.onmessage = (e) => {
+    if (e.data instanceof ArrayBuffer) { term.write(new Uint8Array(e.data)); return; }
+    let m = null;
+    try { m = JSON.parse(e.data); } catch (x) { return; }
+    if (m && m.type === "end") { why = String(m.why || ""); return; }   // the panel says why it closes (7.9.64)
+    if (m && m.type === "session") {
+      kept = !!m.kept;
+      setState(kept ? "connected · kept running (tmux)" : "connected", true);
+      if (keepOn() && !m.tmux) tmsg("tmux is not installed on this server, so this session ends with the connection. To keep sessions running: sudo apt install tmux (Fedora and RHEL: sudo dnf install tmux).");
+    }
+  };
+  sock.onclose = (e) => {
+    if (ws === sock) ws = null;
+    setState("disconnected", false);
+    if (!opened) { term.write("\r\n[could not connect: not logged in, too many terminals open, or the host key file is missing]\r\n"); return; }
+    if (!kept) { term.write("\r\n[connection closed]\r\n"); return; }
+    if (userClosed) { term.write("\r\n[Disconnected. The session keeps running on the server: Connect to join it again, or type exit in it to end it.]\r\n"); return; }
+    if (why === "exit") { term.write("\r\n[connection closed. If you left tmux without exit, the session still runs: Connect to join it again.]\r\n"); return; }
+    if (why === "idle") { term.write("\r\n[Closed after 15 minutes without typing. The session keeps running: Connect to join it again.]\r\n"); return; }
+    if (why === "signedout") { term.write("\r\n[Signed out of the panel. The session keeps running: sign in, then Connect to join it again.]\r\n"); return; }
+    if (why === "ended") { term.write("\r\n[connection closed]\r\n"); return; }
+    term.write("\r\n[The connection to the panel was lost. The session keeps running on the server.]\r\n");
+    rejoin(auth);
+  };
+}
+
+function connect(again) {
   if (ws) return;
   const user = document.getElementById("luser").value.trim();
   if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(user)) { alert("Invalid user name"); return; }
-  term.reset();
+  if (again !== true) term.reset();          // joining again keeps what was on the screen
   fit.fit();
-  const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${proto}//${location.host}/api/terminal/ws` +
-    `?u=${encodeURIComponent(user)}&cols=${term.cols}&rows=${term.rows}`;
-  const sock = new WebSocket(url);
-  sock.binaryType = "arraybuffer";
-  let opened = false;
-  ws = sock;
-  setState("connecting…", true);
-  sock.onopen = () => {
-    opened = true; setState("connected", true); term.focus();
+  termWire(new WebSocket(termUrl(user, "password")), "password", () => {
     try { localStorage.setItem("termUser", user); } catch (e) {}
-  };
-  sock.onmessage = (e) => {
-    if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data));
-  };
-  sock.onclose = () => {
-    if (ws === sock) ws = null;
-    setState("disconnected", false);
-    term.write(opened
-      ? "\r\n[connection closed]\r\n"
-      : "\r\n[could not connect: not logged in, too many terminals open, or the host key file is missing]\r\n");
-  };
+  });
 }
 
 /* Copy and paste with the mouse and keys, as in a desktop terminal (7.9.2). Before, a right-click opened the
@@ -154,11 +217,18 @@ window.addEventListener("resize", layout);
   try { box.value = localStorage.getItem("termUser") || ""; } catch (e) {}
   if (!box.value) box.focus();
 })();
-document.getElementById("connect").onclick = connect;
+document.getElementById("connect").onclick = () => connect();
 {
   document.getElementById("luser").addEventListener("keydown", (e) => { if (e.key === "Enter") connect(); });
 }
-document.getElementById("disconnect").onclick = () => { if (ws) ws.close(); };
+document.getElementById("disconnect").onclick = () => { stopRejoin(); if (ws) { userClosed = true; ws.close(); } else setState("disconnected", false); };
+{
+  const k = document.getElementById("keep");
+  if (k) {
+    try { const v = localStorage.getItem("adminpanel.termKeepOn"); if (v != null) k.checked = v === "1"; } catch (e) {}
+    k.onchange = () => { try { localStorage.setItem("adminpanel.termKeepOn", k.checked ? "1" : "0"); } catch (e) {} };
+  }
+}
 
 /* Pasting and the keys a phone keyboard lacks (6.48.1). A phone cannot paste into the terminal itself, so:
    - Send: the line typed or pasted in the box below the terminal goes in as if typed, then Enter.
