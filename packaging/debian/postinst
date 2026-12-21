@@ -163,7 +163,14 @@ EOF
         systemctl enable adminpanel.service >/dev/null 2>&1 || true
         systemctl enable --now adminpanel-backup.timer >/dev/null 2>&1 || true
         if [ -n "$2" ] && [ -z "$MIGRATED" ]; then
-            systemctl try-restart adminpanel.service || true
+            # 7.9.56: restart only after this install has finished. Restarting here, under an install run from the panel's
+            # Terminal page, killed that Terminal's ssh, and the hang-up stopped the install halfway.
+            if systemd-run --quiet --collect --unit="adminpanel-restart-$$" --description="AdminPanel: restart after the update" \
+                   /usr/bin/python3 -I /usr/share/adminpanel/restart-after-install.py >/dev/null 2>&1; then
+                echo "adminpanel: the panel restarts once this install has finished. An open Terminal page closes then; open it again."
+            else
+                systemctl try-restart adminpanel.service || true
+            fi
         else
             systemctl start adminpanel.service || true
         fi
