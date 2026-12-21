@@ -654,3 +654,14 @@ The web's maintenance windows (7.9.49) on the phone. During one, its monitors ar
 - Since 7.9.57, the alert after a boot that ended without shutting down (the web's Hang guard) arrives as `type` `server_stopped` (warning, `target.kind` `host`, `screen` `hangguard`), not the generic `alert`.
 
 - Since 7.9.58, `GET /maintenance` (section 13) also has `auto`: the updates that start a window by themselves (`containers`, `system`, `manual`). Their windows have `by` `system` and a `reason` that names the update.
+
+## 48. Maintenance during updates (since 7.9.59, `features.maintenance_auto`)
+Since 7.9.58, updates start a whole-server maintenance window by themselves (section 13's windows, `by` `system`). Since 7.9.58, `GET /maintenance` also has `auto`, the ids of the sources that are on.
+- `GET /maintenance/auto`, for anyone who may view: `{sources}`, always three, in this order, each `{id, title, on, window}`:
+  - `containers`: the daily container and stack automatic updates (on by default);
+  - `system`: the automatic system updates (on by default);
+  - `manual`: updates an administrator starts (off by default).
+
+  `window` is the window that source has on now (as in section 13), or null.
+- `POST /maintenance/auto` `{containers, system, manual}`, all three booleans, sets them. It needs capability `maintenance` (administrators, never a read-only phone) and an Idempotency-Key, and answers with the same body as the GET. A missing field is 422.
+- A window from an update ends 2 minutes after the update finishes, is not started while another window is on, and stops where a planned window begins. It can be ended with `POST /maintenance/{id}/end`, like any other.

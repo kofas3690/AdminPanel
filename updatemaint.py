@@ -175,13 +175,41 @@ class Holding:
         return False
 
 
-# ---- the web: the switches, on the Alerts page's Maintenance section (administrators: roles.py, /api/maintenance) ----
-
 class Settings(BaseModel):
     containers: bool
     system: bool
     manual: bool
 
+
+# ---- the phone (7.9.59): the same switches; features.maintenance_auto, contract section 48 ----
+
+from mobileapi import router as phone, reply, require, idempotent
+
+
+@phone.get("/maintenance/auto")
+def phone_get(request: Request, user: str = Depends(current_user)):
+    require(request, user, "view")
+    return reply(request, view())
+
+
+@phone.post("/maintenance/auto")
+def phone_set(body: Settings, request: Request, user: str = Depends(current_user)):
+    """Change the switches from the phone: capability maintenance (administrators, never a read-only phone) and an
+    Idempotency-Key. Answers with the same body as the GET."""
+    require(request, user, "maintenance")
+    ph = getattr(request.state, "phone", None) or {}
+
+    def make():
+        before = settings()
+        db["cfg"] = body.model_dump()
+        changed = {k: v for k, v in body.model_dump().items() if before.get(k) != v}
+        if changed:
+            audit(user, request.client.host, "maintenance_auto", phone=ph.get("id", ""), **changed)
+        return 200, view()
+    return idempotent(request, user, "maintenance_auto", body.model_dump(), make)
+
+
+# ---- the web: the switches, on the Alerts page's Maintenance section (administrators: roles.py, /api/maintenance) ----
 
 def view(now=None):
     now = int(now or time.time())
