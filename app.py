@@ -56,6 +56,7 @@ from updates import router as updates_router
 from firewall import router as firewall_router
 from users import router as users_router
 from terminal import router as terminal_router
+import firstrun                         # 7.9.65: page tours and the setup checklist
 from termsnips import router as termsnips_router
 from storage import router as storage_router
 from network import router as network_router
@@ -156,6 +157,8 @@ app.include_router(updates_router)
 app.include_router(firewall_router)
 app.include_router(users_router)
 app.include_router(terminal_router)
+app.include_router(firstrun.router)
+app.include_router(firstrun.setup_router)
 app.include_router(termsnips_router)
 app.include_router(storage_router)
 app.include_router(network_router)

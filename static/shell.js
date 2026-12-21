@@ -178,6 +178,7 @@
     };
 
     document.body.classList.add("ready");
+    { const t = document.createElement("script"); t.src = "/tour.js"; t.defer = true; document.head.appendChild(t); }   // 7.9.65: tours
     window.dispatchEvent(new Event("resize"));   // lets the terminal re-measure its new width
 
     fetch("/api/system").then(async (r) => {
