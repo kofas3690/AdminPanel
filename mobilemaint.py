@@ -96,7 +96,12 @@ def overview_data(now=None):
     act = next((w for w in ws if state_of(w, now) == "active"), None)
     up = sorted([w for w in ws if state_of(w, now) == "scheduled"], key=lambda w: w["start"])
     past = [w for w in ws if state_of(w, now) in ("done", "cancelled")][:KEEP_PAST]
-    return {"active": window_view(act, now) if act else None, "muting": bool(act and act["mute"]),
+    try:                                   # 7.9.58: which updates start a window by themselves (updatemaint.py)
+        import updatemaint
+        auto = [k for k, on in updatemaint.settings().items() if on]
+    except Exception:
+        auto = []
+    return {"active": window_view(act, now) if act else None, "muting": bool(act and act["mute"]), "auto": auto,
             "upcoming": [window_view(w, now) for w in up], "past": [window_view(w, now) for w in past]}
 
 

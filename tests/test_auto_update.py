@@ -187,7 +187,8 @@ check(r["web"]["ok"] and not r["blog"]["ok"] and r["blog"]["rolled_back"] and r[
 st = AU.state()
 check(list(st["held"]) == ["s:blog"] and st["held"]["s:blog"]["remote"] == ["sha256:r2"] and st["last_day"] == AU._today(), f"held: {st['held']}")
 check(((("web",), None) in forgot) and not any(p == "blog" for _, p in forgot), "the update tags go for what was updated")
-check(events and events[0][0] == "container_auto_updated" and events[0][6] == "containers", f"phone event: {events}")
+ev = [e for e in events if e[0] == "container_auto_updated"]   # 7.9.58: a maintenance_started comes with the run too
+check(ev and ev[0][6] == "containers", f"phone event: {events}")
 al = AU.alerts()
 check(len(al) == 1 and al[0]["id"] == "auto-update:s:blog" and al[0]["kind"] == "auto-update" and "rolled back" in al[0]["title"], f"alert: {al}")
 check(mobileevents.classify(al[0]) == ("container_update_rolled_back", "container", "blog", "containers", None), "phone: rolled back")

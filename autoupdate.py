@@ -18,7 +18,7 @@ or chat, the phone: container_update_rolled_back) while it is held. An update th
 not only the chosen ones, with the same watching and rolling back. It shares the lock with the daily run, so the two
 never overlap, and it does not count as the day's run. Its progress (which one now, each result) is kept in memory for
 the phone to follow; the last one stays until the next."""
-import json, subprocess, threading, time
+import contextlib, json, subprocess, threading, time
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -160,31 +160,10 @@ def run_once(who="system", ip="-", all_now=False):
         with _lock:
             _progress.update(total=len(todo), current="", skipped=[{"name": n, "why": w} for n, w in skipped])
         done = []
-        for kind, name, cid, remotes in todo:
-            with _lock:
-                _progress["current"] = f"{kind} {name}"
-            if kind == "container":
-                code, lines = _helper(DOCKER, "autoupdate", cid, who, str(cfg["wait"]))
-            else:
-                code, lines = _helper(STACKS, "autoupdate", name, str(cfg["wait"]))
-            rolled = code == 4
-            why = next((l[13:] for l in lines if l.startswith("ROLLED BACK: ")), "") if rolled else (lines[-1] if lines and code else "")
-            r = {"t": int(time.time()), "kind": kind, "name": name, "ok": code == 0, "rolled_back": rolled, "why": why[:300]}
-            done.append(r)
-            key = ("c:" if kind == "container" else "s:") + name
-            if rolled:
-                st["held"][key] = {"remote": remotes, "t": r["t"], "why": why[:300]}
-            elif code == 0:
-                st["held"].pop(key, None)
-                try:
-                    imageupdates.forget([name]) if kind == "container" else imageupdates.forget(project=name)
-                except Exception:
-                    pass
-            audit(who, ip, "container_update_all" if all_now else "container_auto_update", target=f"{kind} {name}"[:100], ok=code == 0,
-                  **({"rolled_back": True} if rolled else {}), **({"error": why[:200]} if code else {}))
-            _event(r, all_now)
-            with _lock:
-                _progress["done"].append(r)
+        import updatemaint                     # 7.9.58: a maintenance window while they are recreated (when switched on)
+        minutes = min(240, 10 + len(todo) * (int(cfg["wait"]) + 180) // 60)
+        with (updatemaint.Holding("manual" if all_now else "containers", minutes) if todo else contextlib.nullcontext()):
+            _update_each(todo, cfg, who, ip, all_now, st, done)
         for name, why in skipped:
             done.append({"t": int(time.time()), "kind": "skip", "name": name, "ok": True, "rolled_back": False, "why": why})
         st = {**state(), "held": st["held"]}           # the history and holds of this run, on today's state as it is now
@@ -195,6 +174,37 @@ def run_once(who="system", ip="-", all_now=False):
         with _lock:
             _run["on"] = False
             _progress.update(on=False, current="", ended=int(time.time()))
+
+
+def _update_each(todo, cfg, who, ip, all_now, st, done):
+    """Each container and stack of one run, in turn (7.9.58: its own function, so the run can hold a maintenance window
+    around it)."""
+    import imageupdates
+    for kind, name, cid, remotes in todo:
+        with _lock:
+            _progress["current"] = f"{kind} {name}"
+        if kind == "container":
+            code, lines = _helper(DOCKER, "autoupdate", cid, who, str(cfg["wait"]))
+        else:
+            code, lines = _helper(STACKS, "autoupdate", name, str(cfg["wait"]))
+        rolled = code == 4
+        why = next((l[13:] for l in lines if l.startswith("ROLLED BACK: ")), "") if rolled else (lines[-1] if lines and code else "")
+        r = {"t": int(time.time()), "kind": kind, "name": name, "ok": code == 0, "rolled_back": rolled, "why": why[:300]}
+        done.append(r)
+        key = ("c:" if kind == "container" else "s:") + name
+        if rolled:
+            st["held"][key] = {"remote": remotes, "t": r["t"], "why": why[:300]}
+        elif code == 0:
+            st["held"].pop(key, None)
+            try:
+                imageupdates.forget([name]) if kind == "container" else imageupdates.forget(project=name)
+            except Exception:
+                pass
+        audit(who, ip, "container_update_all" if all_now else "container_auto_update", target=f"{kind} {name}"[:100], ok=code == 0,
+              **({"rolled_back": True} if rolled else {}), **({"error": why[:200]} if code else {}))
+        _event(r, all_now)
+        with _lock:
+            _progress["done"].append(r)
 
 
 def _event(r, all_now=False):

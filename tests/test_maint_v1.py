@@ -39,7 +39,7 @@ P = "/api/mobile/v1/maintenance"
 cap = lambda c: c.get("/api/mobile/v1/capabilities").json()["data"]
 assert cap(a)["capabilities"]["maintenance"] is True and cap(a)["features"]["maintenance"] is True and cap(a)["features"]["service_dependents"] is True
 for c in (o, v, ro): assert cap(c)["capabilities"]["maintenance"] is False
-r = a.get(P); d = r.json()["data"]; assert d == {"active": None, "muting": False, "upcoming": [], "past": []}, d
+r = a.get(P); d = r.json()["data"]; assert d == {"active": None, "muting": False, "auto": ["containers", "system"], "upcoming": [], "past": []}, d
 save("maintenance_empty", r)
 for c in (a, o, v, ro): assert c.get(P).status_code == 200
 K = {"Idempotency-Key": "maint-key-0001"}

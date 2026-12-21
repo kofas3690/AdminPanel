@@ -26,7 +26,7 @@ def login(u, p, ip):
 boss, op, eye = login("boss", "Boss!pass123", "203.0.113.40"), login("op", "Op!pass12345", "203.0.113.41"), login("eye", "Eye!pass1234", "203.0.113.42")
 
 r = eye.get("/api/maintenance")
-check(r.status_code == 200 and r.json() == {"active": None, "muting": False, "upcoming": [], "past": []}, "anyone may look: nothing yet")
+check(r.status_code == 200 and r.json() == {"active": None, "muting": False, "auto": ["containers", "system"], "upcoming": [], "past": []}, "anyone may look: nothing yet")
 check(eye.post("/api/maintenance", json={"minutes": 30}).status_code == 403 and op.post("/api/maintenance", json={"minutes": 30}).status_code == 403,
       "viewers and operators may not start one")
 r = boss.post("/api/maintenance", json={"minutes": 30, "reason": "  Kernel   update ", "mute": True})

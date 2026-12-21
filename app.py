@@ -19,6 +19,7 @@ import mobilepush                     # push alerts info (v1 router; must come b
 import mobiletemp                     # temporary read-only access (v1 router; must come before include_router)
 import mobileapprovals                 # two-person approval (v1 router; must come before include_router)
 import mobilemaint                      # maintenance windows (v1 router; must come before include_router)
+import updatemaint                      # 7.9.58: updates start a maintenance window (adds /api/maintenance/auto; before include_router)
 import mobileunits                      # service dependents (v1 router)
 import mobilecontainers                 # 6.79.0: Docker containers on the phone (v1 router)
 import mobilestacks                     # 6.89.0: stacks on the phone (v1 router)
@@ -241,6 +242,7 @@ def _start_alert_mail():
     containerhealth.start_watcher()   # 6.84.0: a look at the containers once a minute, for their alerts
     uptime.start()                    # 7.9.41: the uptime monitors' checks
     autoupdate.start_watcher()        # 6.88.0: the daily automatic updates, when they are on
+    updatemaint.start_watcher()       # 7.9.58: a maintenance window while the system updates run
     cbackups.start_watcher()          # 6.94.0: the scheduled container and stack backups, when they are on
     offsite.start_watcher()           # 6.99.0: the daily copy to another server, when it is on
     import remote as _remote

@@ -64,6 +64,13 @@ still wrong is sent. A window lasts 5 minutes to a day, can be planned up to 30 
 </div>
 <div id="mmsg2" class="muted"></div>
 <details id="mpastbox" hidden><summary>Recent windows</summary><div id="mpast"></div></details>
+<div id="mauto" hidden>
+  <h3>During updates</h3>
+  <p class="muted">While these run, the panel starts a maintenance window by itself, so the few minutes of restarts do not page anyone.
+  It ends 2 minutes after the update finishes, and anything still wrong is sent then. It never starts one while another window is on.</p>
+  <div id="mautolist"></div>
+  <p><button id="mautosave">Save</button> <span id="mautomsg" class="muted"></span></p>
+</div>
 
 <h2>Settings</h2>
 <div class="setgrid">

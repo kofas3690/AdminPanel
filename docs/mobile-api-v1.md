@@ -652,3 +652,5 @@ The web's maintenance windows (7.9.49) on the phone. During one, its monitors ar
 - `POST /hangguard/{id}` `{on}` turns one protection on or off. `POST /hangguard/recommended` (no body) turns on everything in `todo`. Both need capability `hangguard_manage` (an administrator on a full phone) and an Idempotency-Key, and answer with the same body as the GET, read again after the change. An unknown id is 404; a helper failure is 400 with its message.
 
 - Since 7.9.57, the alert after a boot that ended without shutting down (the web's Hang guard) arrives as `type` `server_stopped` (warning, `target.kind` `host`, `screen` `hangguard`), not the generic `alert`.
+
+- Since 7.9.58, `GET /maintenance` (section 13) also has `auto`: the updates that start a window by themselves (`containers`, `system`, `manual`). Their windows have `by` `system` and a `reason` that names the update.

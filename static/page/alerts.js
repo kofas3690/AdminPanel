@@ -197,6 +197,30 @@ async function loadMaint() {
   }
   $("mpastbox").hidden = !m.past.length;
 }
+// ---- 7.9.58: updates start a window by themselves ----
+async function loadAuto() {
+  let r;
+  try { r = await api("/api/maintenance/auto"); } catch (e) { return; }
+  if (!r.ok) return;
+  const a = await r.json();
+  const box = $("mautolist"); box.replaceChildren();
+  for (const s of a.sources) {
+    const l = document.createElement("label"); l.className = "chk";
+    const c = document.createElement("input"); c.type = "checkbox"; c.id = "ma_" + s.id; c.checked = s.on; c.disabled = !maintAdmin;
+    l.append(c, " " + s.title + (s.window ? ` (a window is on now, until ${maintWhen(s.window.end)})` : ""));
+    box.appendChild(l);
+  }
+  $("mautosave").hidden = !maintAdmin;
+  $("mauto").hidden = false;
+}
+$("mautosave").onclick = async () => {
+  const body = {};
+  for (const id of ["containers", "system", "manual"]) body[id] = !!($("ma_" + id) || {}).checked;
+  const r = await api("/api/maintenance/auto", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  $("mautomsg").textContent = r.ok ? "Saved." : await errText(r);
+  $("mautomsg").className = r.ok ? "muted" : "crit";
+  if (r.ok) loadAuto();
+};
 $("mwhen").onchange = () => { const at = $("mwhen").value === "at"; $("mat2").hidden = !at; $("matl").hidden = !at; };
 $("mstart").onclick = async () => {
   const body = { reason: $("mreason").value.trim(), minutes: +$("mmins2").value, mute: $("mhold").checked };
@@ -214,7 +238,7 @@ $("mstart").onclick = async () => {
     $("mreason").value = ""; loadMaint(); refresh();
   } finally { $("mstart").disabled = false; }
 };
-fetch("/api/system").then(async (r) => { if (r.ok) { const d = await r.json(); maintAdmin = !d.panel_role || d.panel_role === "admin"; } loadMaint(); }).catch(() => loadMaint());
+fetch("/api/system").then(async (r) => { if (r.ok) { const d = await r.json(); maintAdmin = !d.panel_role || d.panel_role === "admin"; } loadMaint(); loadAuto(); }).catch(() => { loadMaint(); loadAuto(); });
 setInterval(loadMaint, 30000);
 
 // ---- sign-in notices ----
