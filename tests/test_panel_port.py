@@ -45,6 +45,7 @@ src = (src.replace("export PATH=/usr/local/sbin:", f"export PATH={FAKE}:/usr/loc
           .replace("STATE=/var/lib/adminpanel", f"STATE={SB}/state")
           .replace("/usr/local/sbin/adminpanel-ufw", str(fwh))
           .replace("/etc/nginx/", f"{SB}/etc/nginx/")
+          .replace("/etc/ssl/", f"{SB}/ssl/")           # 7.9.78: making a certificate writes there; as a normal user that failed
           .replace("/proc/net/if_inet6", f"{SB}/no-ipv6"))
 SETUP = SB / "adminpanel-setup"; SETUP.write_text(src); SETUP.chmod(0o755)
 SITE = SB / "etc/nginx/sites-available/adminpanel.conf"
@@ -85,13 +86,13 @@ rc, out = setup("panel-port", "8443")
 rc, out = setup("panel-port", "9443")
 check(listens() == [8443, 9443], f"moving back to the old port: no second listen on it: {listens()}")
 rc, out = setup("tls", "--port", "10443", "--close-old")
-check(rc == 0 and listens() == [10443] and old_file() is None, "tls --close-old moves without keeping the old port")
+check(rc == 0 and listens() == [10443] and old_file() is None, f"tls --close-old moves without keeping the old port (this run may make a certificate): {rc} {out[-300:]}")
 for bad in ("22", "80", "8000"):
     rc, out = setup("panel-port", bad)
     check(rc != 0 and "kept for" in out, f"port {bad} is refused")
 (SB / "etc/nginx/sites-enabled/shop.conf").write_text("server {\n    listen 7443 ssl;\n}\n")
 rc, out = setup("panel-port", "7443")
-check(rc != 0 and "another website in nginx" in out and listens() == [10443], f"a port another nginx site uses is refused, nothing changes: {out[-200:]}")
+check(rc != 0 and "another website in nginx" in out and listens() == [10443], f"a port another nginx site uses is refused, nothing changes: {listens()} {out[-200:]}")
 rc, out = setup("panel-port", "443")
 check(rc == 0, "443 is fine when no other site uses it (only 7443 is taken)")
 check(subprocess.run(["bash", "-n", "packaging/files/usr/sbin/adminpanel-setup"]).returncode == 0, "the setup script parses")

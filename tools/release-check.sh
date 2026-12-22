@@ -128,7 +128,12 @@ if ls tests/test_*.py >/dev/null 2>&1; then
         elif echo "$out" | grep -q "ModuleNotFoundError"; then
             m="$(echo "$out" | grep -o "No module named '[^']*'" | tail -1)"
             wn "$(basename "$t") skipped: $m (install it into the panel virtualenv: ./.venv/bin/pip install <name>)"
-        else bad "$(basename "$t")"; echo "$out" | tail -4 | sed 's/^/        /'; fi
+        else
+            bad "$(basename "$t")"
+            # 7.9.78: the lines that failed first (a test prints them as it goes), then its last line; the last lines alone
+            # were often checks that passed
+            { echo "$out" | grep -E '^(FAIL|Traceback|AssertionError|[A-Za-z]*Error)' | head -6; echo "$out" | tail -1; } | cut -c1-300 | sed 's/^/        /'
+        fi
     done
 else wn "no tests found in tests/"; fi
 

@@ -14,6 +14,9 @@ rc = Path("tools/release-check.sh").read_text()
 runs = [l for l in rc.splitlines() if '"$PY" "$t"' in l]
 check(len(runs) == 1 and "</dev/null" in runs[0], f"the release check runs each test with stdin from /dev/null: {runs!r}")
 
+# 7.9.78: a failing test shows its FAIL lines, not only its last lines (which were often checks that passed)
+check("grep -E '^(FAIL|Traceback" in rc, "the release check shows the lines that failed")
+
 fw = Path("tests/test_firewalld.py").read_text()
 check("'\"/usr/bin/systemctl\"', f'\"{fake_systemctl}\"'" in fw, "test_firewalld swaps the helper's systemctl for a stand-in")
 check("the test's helper can never reach the real systemctl" in fw, "and checks the swap took")
