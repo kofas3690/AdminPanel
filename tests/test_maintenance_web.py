@@ -19,6 +19,9 @@ auth.save_users({"boss": {"hash": ph.hash("Boss!pass123"), "totp": "x"}, "op": {
 auth.check_totp = lambda u, s, c: c.isdigit() and len(c) == 6
 from app import app
 import mobilemaint as mm, alerts, mailer, uptime, uptimemaint as um
+check(mm.state_of({"ended": 100, "start": 100}, 100) == "done" and
+      mm.state_of({"ended": 99, "start": 100}, 100) == "cancelled",
+      "only a window ended before it starts is cancelled")
 def login(u, p, ip):
     c = TestClient(app, base_url="https://testserver", client=(ip, 4444))
     assert c.post("/api/login", json={"username": u, "password": p, "code": "123456"}).status_code == 200

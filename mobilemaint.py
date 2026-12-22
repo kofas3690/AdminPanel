@@ -45,7 +45,7 @@ def q(sql, args=()):
 def state_of(w, now):
     """scheduled | active | done | cancelled (a window ended before it began never happened)."""
     if w["ended"] is not None:
-        return "cancelled" if w["ended"] <= w["start"] else "done"
+        return "cancelled" if w["ended"] < w["start"] else "done"
     if now < w["start"]:
         return "scheduled"
     return "active" if now < w["end"] else "done"
