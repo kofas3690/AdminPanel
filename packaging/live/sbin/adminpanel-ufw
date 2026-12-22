@@ -749,6 +749,30 @@ def fw_ufw(*args):
 FEDORA = False                # set from /etc/os-release just before main() runs
 
 
+def rules_for_port(port, added):
+    """7.9.72: the allow (or limit) rules in 'ufw show added' that let this TCP port in, from anywhere or from one source."""
+    pat = re.compile(r"(^|[\s/])" + str(port) + r"(/tcp|\s|$)")
+    out = []
+    for line in added.splitlines():
+        line = COMMENT_TAIL.sub("", line.strip())
+        if line.startswith(("ufw allow", "ufw limit")) and "/udp" not in line and " proto udp" not in line and pat.search(line[4:]):
+            out.append(line)
+    return out
+
+
+def ssh_ports():
+    """7.9.72: the TCP ports sshd listens on (ss), or 22 when that cannot be told."""
+    r = run(SS, "-tlnpH")
+    ports = set()
+    for line in r.stdout.splitlines():
+        cols = line.split()
+        if '"sshd' in line and len(cols) >= 4 and ":" in cols[3]:
+            p = cols[3].rsplit(":", 1)[1]
+            if p.isdigit() and 0 < int(p) < 65536:
+                ports.add(int(p))
+    return sorted(ports) or [22]
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -765,14 +789,29 @@ def main():
         port, proto, source = parse_rule(rest)
         if port == 22:
             die("refusing to remove SSH (port 22) rules; do that from the console")
+        # 7.9.72: nor the last rule that lets this panel in while the firewall is on (it would lock the browser out)
+        if port == panel_port() and proto == "tcp" and len(rules_for_port(port, ufw("show", "added").stdout)) <= 1 \
+                and re.search(r"^Status:\s*active", ufw("status").stdout, re.M):
+            die(f"refusing to remove the last rule that lets this panel's port ({port}) in: it would lock you out of the panel. "
+                "To reach the panel only through the VPN, use Only through the VPN on the VPN page.")
         show(ufw("delete", "allow", *rule_args(port, proto, source)))
     if cmd == "enable" and not rest:
+        # 7.9.72: never lock anyone out. SSH (every port sshd listens on) and this panel's own port are allowed first
+        # when no rule lets them in yet; each rule added is named on stdout ("added: 22/tcp (SSH)") for the page.
         added = ufw("show", "added").stdout
-        ok = any(l.startswith(("ufw allow", "ufw limit")) and SSH_LINE.search(l)
-                 for l in added.splitlines())
-        if not ok:
-            die("refusing to enable: no SSH (22/tcp) allow rule exists yet")
-        show(ufw("--force", "enable"))
+        notes = []
+        for port, why in [(p, "SSH") for p in ssh_ports()] + [(panel_port(), "this panel")]:
+            if rules_for_port(port, added):
+                continue
+            r = ufw("allow", f"{port}/tcp")
+            if r.returncode != 0:
+                die(f"refusing to enable: {why} (port {port}) could not be allowed first")
+            added += f"ufw allow {port}/tcp\n"
+            notes.append(f"added: {port}/tcp ({why})")
+        r = ufw("--force", "enable")
+        if notes:
+            print("\n".join(notes))
+        show(r)
     if cmd == "blocks" and not rest:
         print("\n".join(current_blocks()))
         return

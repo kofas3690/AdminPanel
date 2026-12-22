@@ -14,4 +14,17 @@ for ip in $(hostname -I 2>/dev/null); do
     urls="$urls or https://$ip:$port/"
 done
 echo "AdminPanel Web console: $urls"
+# 7.9.72: a firewall that is on but does not let the panel's port in makes the console unreachable from other machines
+# (the browser only says it timed out). Say so here, where it is seen, with the one command that fixes it.
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | head -1 | grep -q '^Status: active'; then
+    if ! ufw status 2>/dev/null | grep -Eq "^$port(/tcp)?[[:space:]]+(ALLOW|LIMIT)"; then
+        echo "WARNING: the firewall (ufw) is on and does not allow port $port, so the web console cannot be reached."
+        echo "         Fix: sudo ufw allow $port/tcp"
+    fi
+elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    if ! firewall-cmd --query-port="$port/tcp" >/dev/null 2>&1 && ! { [ "$port" = 443 ] && firewall-cmd --list-services 2>/dev/null | grep -qw https; }; then
+        echo "WARNING: the firewall (firewalld) does not allow port $port, so the web console cannot be reached."
+        echo "         Fix: sudo firewall-cmd --permanent --add-port=$port/tcp && sudo firewall-cmd --reload"
+    fi
+fi
 echo

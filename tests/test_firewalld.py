@@ -174,7 +174,9 @@ check(out.startswith("Status: inactive"), "stopped firewalld is inactive")
 check('run(SYSTEMCTL_BIN, "enable", "--now", "firewalld")' in src, "enable runs systemctl enable --now firewalld")
 reset(perm={"ports": ["8443/tcp"], "services": [], "rich": [], "target": "default"})
 rc, out, err = helper("enable")
-check(rc == 2 and "no SSH (22/tcp) allow rule" in err, "no SSH rule: firewalld is not started")
+# 7.9.72: no SSH rule: SSH is allowed first (never a lock-out), then firewalld starts; the panel's port was there already
+# (this test machine has no firewalld unit to start, so only what comes before the start is checked)
+check("added: 22/tcp (SSH)" in out and "this panel" not in out and "22/tcp" in json.dumps(st()), f"no SSH rule: it is allowed first, before the firewall starts: {rc} {out!r} {err!r}")
 
 # a machine where everything is let in
 reset(perm={"ports": [], "services": ["ssh"], "rich": [], "target": "ACCEPT"})

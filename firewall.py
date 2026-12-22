@@ -89,9 +89,11 @@ def delete(rule: Rule, request: Request, user: str = Depends(current_user)):
 @router.post("/enable")
 def enable(request: Request, user: str = Depends(current_user)):
     r = run("enable")
-    audit(user, request.client.host, "firewall_enable", ok=(r.returncode == 0))
+    # 7.9.72: the helper first allows SSH and this panel's own port when no rule lets them in, and names each one it added
+    added = [l[len("added: "):].strip() for l in (r.stdout or "").splitlines() if l.startswith("added: ")][:10]
+    audit(user, request.client.host, "firewall_enable", ok=(r.returncode == 0), **({"added": ", ".join(added)} if added else {}))
     must(r)
-    return {"ok": True}
+    return {"ok": True, "added": added}
 
 
 # ---- connections the rules no longer allow (6.43.0)

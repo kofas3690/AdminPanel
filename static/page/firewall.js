@@ -144,10 +144,14 @@ async function loadStale() {
 }
 
 async function enableFw() {
-  if (!confirm("Enable the firewall now? Incoming connections without an allow rule will be blocked. SSH (22/tcp) must already be allowed."))
+  if (!confirm("Enable the firewall now? Incoming connections without an allow rule will be blocked. SSH and this panel's own port are allowed first if no rule lets them in yet, so you are not locked out."))
     return;
   const r = await post("/api/firewall/enable");
   if (!r.ok) alert(await errText(r));
+  else {
+    const d = await r.json().catch(() => ({}));
+    if (d.added && d.added.length) alert("The firewall is on. So nobody is locked out, these were allowed first: " + d.added.join(", ") + ".");
+  }
   load();
 }
 

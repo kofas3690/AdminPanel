@@ -193,6 +193,11 @@ if [ "$FAMILY" = fedora ]; then
     fi
 else
     systemctl is-active --quiet systemd-networkd || note "systemd-networkd is not the active network manager: the Network and VPN pages can look but not change settings"
+    # 7.9.72: ufw on without the panel's port makes the console unreachable from other machines (the browser only times out)
+    if [ -n "$port" ] && command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | head -1 | grep -q '^Status: active'; then
+        if ufw status 2>/dev/null | grep -Eq "^$port(/tcp)?[[:space:]]+(ALLOW|LIMIT)"; then ok "the firewall (ufw) lets other machines reach port $port"
+        else note "the firewall (ufw) is on and blocks port $port from other machines, so the web console cannot be reached. Run: sudo ufw allow $port/tcp"; fi
+    fi
 fi
 systemctl is-active --quiet ssh || systemctl is-active --quiet sshd || note "no SSH server is running (Terminal and File manager). $([ -x /usr/sbin/sshd ] && echo "Start it: sudo systemctl enable --now $([ "$FAMILY" = fedora ] && echo sshd || echo ssh)" || echo "Install it: $INSTALL openssh-server")"
 # Lightsail's "Connect using SSH" signs in with a certificate from this CA; an upgrade that replaces sshd_config drops the line (6.46.0)
