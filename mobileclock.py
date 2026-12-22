@@ -10,7 +10,12 @@ Idempotency-Key required, as for every change from a phone. The audit log record
 
 7.9.35 + 7.9.36: GET also gives `servers` (the panel's own time servers, beside the system's) and `chrony` (chrony's
 time servers, each with how it is doing). An administrator on a full phone (capability `clock_servers`) can set them with
-POST /api/mobile/v1/clock/servers, as under Time servers on the Date & time page."""
+POST /api/mobile/v1/clock/servers, as under Time servers on the Date & time page.
+
+7.9.74: POST /api/mobile/v1/clock/set {now} sets the clock from the phone's own clock, as the web's "Fix the clock"
+(7.9.70) does from the browser's: the helper checks the time again (2024 to 2100), sets it through a systemd job, turns
+network time on and saves it to the hardware clock. Administrators on a full phone (capability clock_set), as on the
+web. Closer than a minute, nothing is changed (409). The app offers it on Home when the clocks differ by over 2 minutes."""
 import re, json, subprocess, time
 from typing import Literal
 from pydantic import Field
@@ -100,6 +105,42 @@ def fix(body: Fix, request: Request, user: str = Depends(current_user)):
             raise HTTPException(400, msg or "The helper failed")
         return 200, {"action": body.action, "clock": view()}
     return idempotent(request, user, "clock_fix", body.model_dump(), make)
+
+
+class SetNow(BaseModel):
+    now: int = Field(ge=1704067200000, le=4102444800000)   # the phone's clock, milliseconds since 1970 (2024 to 2100)
+
+
+@router.post("/clock/set")
+def set_now(body: SetNow, request: Request, user: str = Depends(current_user)):
+    require(request, user, "clock_set")
+    ph = getattr(request.state, "phone", None) or {}
+
+    def make():
+        target = body.now / 1000
+        off = target - time.time()
+        if abs(off) < clock.FIX_MIN:
+            raise HTTPException(409, "The server's clock is already within a minute of your phone's; nothing was changed.")
+        shown = f"{'+' if off > 0 else '-'}{abs(int(off))} s"
+        try:
+            r = run([clock.SUDO, "-n", clock.HELPER, "fix", str(int(round(target)))])
+        except subprocess.TimeoutExpired:
+            audit(user, request.client.host, "clock_fix", target=shown, ok=False, error="timeout", phone=ph.get("id", ""))
+            raise HTTPException(504, "The helper took too long to answer")
+        ok = r.returncode == 0
+        msg = (r.stderr or r.stdout).strip()[:300]
+        audit(user, request.client.host, "clock_fix", target=shown, ok=ok, phone=ph.get("id", ""), **({} if ok else {"error": msg[:200]}))
+        if not ok:
+            raise HTTPException(400, msg or "The helper failed")
+        try:
+            out = json.loads((r.stdout or "").strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            out = {}
+        if not isinstance(out, dict):
+            out = {}
+        return 200, {"offset": int(round(off)), "ntp": str(out.get("ntp") or "")[:32], "service": str(out.get("service") or "")[:32],
+                     "rtc": bool(out.get("rtc")), "clock": view()}
+    return idempotent(request, user, "clock_set", body.model_dump(), make)
 
 
 class Servers(BaseModel):

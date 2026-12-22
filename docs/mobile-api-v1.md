@@ -449,6 +449,17 @@ Look and copy only. Snippets are made, changed and deleted on the web panel's Te
 - `POST /clock/servers` with 1 to 5 host names or addresses sets them (lower-cased); with `[]` it goes back to the system's own. A name that is not a host name or an address is refused (400); more than 5 is 422. The server waits up to 20 seconds for one to answer: `reached` is true when one did, false when none did yet, null when it cannot tell (systemd-timesyncd). A server without chrony or systemd-timesyncd refuses with 400 and the reason.
 - Why: Ubuntu's chrony (25.10 and later) uses NTS time servers only, and NTS needs TCP port 4460 out. Where a network blocks it, no server is reached and the clock never synchronizes; `pool.ntp.org` usually is.
 
+**Set the clock from the phone (since 7.9.74, `features.clock_set`).** The web's Fix the clock (7.9.70), with the phone's own clock in place of the browser's.
+
+| Call | Who | Answer |
+|---|---|---|
+| `POST /clock/set` `{now}` | `clock_set` (administrators on a full phone); Idempotency-Key | `{offset, ntp, service, rtc, clock}` |
+
+- `now`: the phone's clock in milliseconds since 1970, between 2024 and 2100 (422 outside). Closer than a minute to the server's clock: 409, and nothing is changed.
+- The helper checks the time again, sets it, turns network time on where a time service is installed (`ntp`: `on`, or empty when there is none to turn on; `service` names it) and saves the time to the hardware clock (`rtc` true when that worked). `offset`: seconds the clock was moved (positive: forward). `clock` is the same as `GET /clock`, after the change.
+- When to offer it: `GET /summary` has `time`, the server's clock in seconds. Take the middle of the time you sent the request and the time the answer came, and compare; past 2 minutes, show the warning (if the answer took more than 10 seconds, do not judge). A server clock hours off breaks package updates ("Release file is not valid yet"), sign-in codes and certificates.
+- Recorded in the audit log as `clock_fix`, with the phone and how far the clock moved (such as `+21600 s`).
+
 ## 35. Docker containers (since 6.79.0, `features.containers`)
 
 | Call | Who | Answer |
