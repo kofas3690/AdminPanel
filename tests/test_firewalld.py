@@ -81,6 +81,10 @@ def st():
 
 osr = d / "os-release"; osr.write_text('ID=fedora\nVERSION_ID=44\n')
 ss = d / "ss"; ss.write_text("#!/bin/sh\nexit 0\n"); ss.chmod(0o755)
+# 7.9.73: a stand-in for systemctl too. Since 7.9.72 enable goes on to start firewalld after allowing SSH, and with the real
+# systemctl a release check run as a normal user stopped at a password prompt (polkit, manage-unit-files).
+sysctl_log = d / "systemctl.calls"
+fake_systemctl = d / "systemctl"; fake_systemctl.write_text(f'#!/bin/sh\necho "$@" >> {sysctl_log}\nexit 0\n'); fake_systemctl.chmod(0o755)
 port = d / "port"; port.write_text("8443\n")
 src = Path("packaging/live/sbin/adminpanel-ufw").read_text()
 check('FEDORA = os_family() == "fedora"\nmain()' in src and "    if FEDORA:" in src, "on Fedora the helper's ufw() is firewalld")
@@ -89,7 +93,9 @@ h.write_text(src.replace('FIREWALL_CMD = "/usr/bin/firewall-cmd"', f'FIREWALL_CM
                 .replace('FIREWALL_OFFLINE = "/usr/bin/firewall-offline-cmd"', f'FIREWALL_OFFLINE = "{fake}"')
                 .replace('OS_RELEASE = "/etc/os-release"', f'OS_RELEASE = "{osr}"')
                 .replace('PORT_FILE = "/var/lib/adminpanel/port"', f'PORT_FILE = "{port}"')
-                .replace('"/usr/bin/ss"', f'"{ss}"').replace('UFW = "/usr/sbin/ufw"', 'UFW = "/nonexistent/ufw"'))
+                .replace('"/usr/bin/ss"', f'"{ss}"').replace('"/usr/bin/systemctl"', f'"{fake_systemctl}"')
+                .replace('UFW = "/usr/sbin/ufw"', 'UFW = "/nonexistent/ufw"'))
+check("/usr/bin/systemctl" not in h.read_text(), "the test's helper can never reach the real systemctl")
 def helper(*a):
     r = subprocess.run([sys.executable, "-I", str(h), *a], capture_output=True, text=True, timeout=30)
     return r.returncode, r.stdout, r.stderr
@@ -175,8 +181,9 @@ check('run(SYSTEMCTL_BIN, "enable", "--now", "firewalld")' in src, "enable runs 
 reset(perm={"ports": ["8443/tcp"], "services": [], "rich": [], "target": "default"})
 rc, out, err = helper("enable")
 # 7.9.72: no SSH rule: SSH is allowed first (never a lock-out), then firewalld starts; the panel's port was there already
-# (this test machine has no firewalld unit to start, so only what comes before the start is checked)
-check("added: 22/tcp (SSH)" in out and "this panel" not in out and "22/tcp" in json.dumps(st()), f"no SSH rule: it is allowed first, before the firewall starts: {rc} {out!r} {err!r}")
+calls_now = sysctl_log.read_text() if sysctl_log.exists() else ""
+check("added: 22/tcp (SSH)" in out and "this panel" not in out and "22/tcp" in json.dumps(st()), f"no SSH rule: it is allowed first: {rc} {out!r} {err!r}")
+check("enable --now firewalld" in calls_now, f"then firewalld is started (the stand-in systemctl): {calls_now!r}")
 
 # a machine where everything is let in
 reset(perm={"ports": [], "services": ["ssh"], "rich": [], "target": "ACCEPT"})

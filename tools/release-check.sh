@@ -121,7 +121,8 @@ section "Tests"
 echo "      (tests run with: $PY)"
 if ls tests/test_*.py >/dev/null 2>&1; then
     for t in tests/test_*.py; do
-        out="$(PYTHONPATH=. timeout 180 "$PY" "$t" 2>&1)"; rc=$?
+        # 7.9.73: stdin from /dev/null, so nothing a test runs can ever stop at a password prompt (polkit and sudo ask only on a terminal)
+        out="$(PYTHONPATH=. timeout 180 "$PY" "$t" 2>&1 </dev/null)"; rc=$?
         if [ $rc -eq 0 ]; then ok "$(basename "$t")"
         elif [ $rc -eq 77 ]; then wn "$(basename "$t") $(echo "$out" | tail -1)"
         elif echo "$out" | grep -q "ModuleNotFoundError"; then
