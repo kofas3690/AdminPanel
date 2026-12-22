@@ -32,6 +32,10 @@ check(s(0, 0, 96, 96, 0, False, "failed")["score"] == 100 - 20 - 10 - 15, "disk 
 check(s(0, 0, 50, 50, 50, False, "running")["score"] == 100 and s(0, 0, 50, 50, 50, False, None)["score"] == 100, "a running backup, or none set up, costs nothing")
 check(s(0, 0, 50, 50, 50, False, "ok", alerts_known=False)["score"] == 95, "alerts that cannot be read: -5")
 # --- the health reading, from the real modules (with their helpers answering)
+# 7.9.71: with fixed readings of this machine too. The real ones counted: a small test server under the release check's
+# load had memory at 95% or more, which outranked the one warning this checks for ("FAIL one warning lowers it").
+meters.psutil = types.SimpleNamespace(virtual_memory=lambda: types.SimpleNamespace(percent=40.0), disk_usage=lambda p: types.SimpleNamespace(percent=50.0),
+                                      cpu_percent=lambda interval=None: 10.0, sensors_temperatures=lambda: {})
 alerts.scan = lambda: ({}, [{"severity": "warning", "title": "x"}], [])
 backupcheck.brief = lambda: {"schedule": "daily", "last": {"ok": True, "t": 1}}
 reboot.info = lambda: {"required": False}
