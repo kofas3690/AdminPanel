@@ -338,6 +338,8 @@ Since 6.41.0 the VPN also raises alerts (on the Alerts page, by email, chat and 
 
 Since 6.44.0, once "Allow only the VPN" was kept on a server, the alert `vpn-panel-open` (event `vpn_panel_open`, warning) is raised when its panel's port is open to others again for 3 minutes, for example after `sudo adminpanel-setup vpnonly off` or a rule added by hand. It clears (with `vpn_recovered`) when the port is closed again or someone presses Open to everyone again on the web page, which makes the open port the wanted state.
 
+Since 7.9.75 a server's `panel_url` uses that server's own panel port, which an administrator sets on the hub's Quick VPN page (each server, Panel port) when the server's panel is not on the hub's port; before, every server's link used the hub's port. Each server also has `panel`: what the hub last found at that address over the VPN: `up` (an AdminPanel answered), `down` (nothing answered), `not_adminpanel` (something else answered), `checking` (the first check is running), or `null` (the server is not connected). Show a server whose `panel` is `down` or `not_adminpanel` with a note that its panel port may have changed.
+
 ## 26. Software (since 6.47.0)
 `features.packages`. Install and remove software, with the same checks as the web Packages page.
 

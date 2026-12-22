@@ -210,6 +210,7 @@
     out.push(muted("This server is " + d.address + " in the private network " + d.subnet + ", which is run by the server at " + hub.endpoint + ". Link to that server: " + linkText(hub) + "."));
     const url = location.protocol + "//" + d.address + (location.port ? ":" + location.port : "") + "/";
     out.push(h("p", {}, "From your devices on the VPN, open this panel at ", h("code", { text: url }), " ", btn("Copy", () => copy(url))));
+    if (PANEL_PORT !== 8443) out.push(muted("This panel uses port " + PANEL_PORT + ". On the VPN server, set it under Servers, this server, Panel port, so its link and phones use it."));
     if (!hub.online && hub.handshake_ago == null) {
       out.push(warn("Not connected yet. Check that the address in the join code is right, and that the other server's UDP port is open, in its firewall and in its cloud provider's firewall."));
     }
@@ -277,11 +278,20 @@
         const rm = btn("Remove", () => removeDevice(x, kind), "danger");
         if (x.you) { rm.disabled = true; rm.title = "This is the device you are using right now"; }
         const name = h("td", {}, h("strong", { text: x.label + (x.you ? " (this device)" : "") }), h("br"), h("span", { class: "muted", text: x.address }));
+        const acts = h("td", {}, rm);
         if (kind === "server") {
-          const href = location.protocol + "//" + x.address + (location.port ? ":" + location.port : "") + "/";
-          name.append(" ", h("a", { href, target: "_blank", rel: "noopener noreferrer", text: "open its panel" }));
+          // 7.9.75: each server's own panel port (it may differ from this panel's), and whether a panel answers there
+          const port = x.panel_port || PANEL_PORT;
+          const href = location.protocol + "//" + x.address + ":" + port + "/";
+          name.append(" ", h("a", { href, target: "_blank", rel: "noopener noreferrer", text: "open its panel" }),
+            h("span", { class: "muted", text: " (port " + port + ")" }));
+          if (x.panel === "down" || x.panel === "not_adminpanel") {
+            name.append(h("br"), h("span", { class: "warn", text: (x.panel === "down" ? "Nothing answers on port " : "Something other than AdminPanel answers on port ") + port +
+              ". If its panel's port was changed, set the new one with Panel port." }));
+          }
+          acts.prepend(btn("Panel port", () => setServerPort(x, port)), " ");
         }
-        return h("tr", {}, name, status, h("td", {}, rm));
+        return h("tr", {}, name, status, acts);
       });
       return h("table", {}, h("thead", {}, head), h("tbody", {}, ...rows));
     };
@@ -383,6 +393,20 @@
     const body = { port, proto }; if (source) body.source = source;
     const r = await api("/api/firewall/allow", { method: "POST", headers: JSON_H, body: JSON.stringify(body) });
     if (!r.ok) alert(await errText(r));
+    load();
+  }
+
+  // 7.9.75: the port this server's panel listens on (set on that server with: sudo adminpanel-setup tls --port N)
+  async function setServerPort(x, now) {
+    const v = prompt("The port " + x.label + "'s panel listens on.\n\nThis changes only the link here and on phones. The port itself is set on that server (sudo adminpanel-setup tls --port N).", String(now));
+    if (v == null) return;
+    const p = Number(v.trim());
+    if (!Number.isInteger(p) || p < 1 || p > 65535) { alert("The port must be a number from 1 to 65535."); return; }
+    const r = await api("/api/network/vpn/easy/server-port", { method: "POST", headers: JSON_H, body: JSON.stringify({ public_key: x.public_key, port: p }) });
+    if (!r.ok) { alert(await errText(r)); return; }
+    const j = await r.json();
+    if (j.panel === "up") alert("Saved. " + x.label + "'s panel answers on port " + p + ".");
+    else alert("Saved, but " + (j.panel === "not_adminpanel" ? "something other than AdminPanel answers" : "nothing answers") + " on port " + p + " at " + x.address + ". Check the port on that server: cat /var/lib/adminpanel/port");
     load();
   }
 

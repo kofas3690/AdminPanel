@@ -24,12 +24,21 @@ def _ago(v):
     return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
 
 
+PANEL_STATES = ("up", "down", "not_adminpanel", "checking")
+
+
 def _peer(v, kind, panel_port):
     addr = v.get("address") if isinstance(v.get("address"), str) else ""
-    return {"name": str(v.get("label") or kind)[:64], "address": addr, "online": bool(v.get("online")),
-            "seen_ago": _ago(v.get("handshake_ago")), "rx": _int(v.get("rx")), "tx": _int(v.get("tx")),
-            "this_phone": bool(v.get("you")),
-            "panel_url": f"https://{addr}:{panel_port}/" if kind == "server" and addr and panel_port else None}
+    out = {"name": str(v.get("label") or kind)[:64], "address": addr, "online": bool(v.get("online")),
+           "seen_ago": _ago(v.get("handshake_ago")), "rx": _int(v.get("rx")), "tx": _int(v.get("tx")),
+           "this_phone": bool(v.get("you")), "panel_url": None}
+    if kind == "server":
+        # 7.9.75: a joined server's own panel port (it may differ from this panel's), and whether a panel answers there
+        own = v.get("panel_port")
+        port = own if isinstance(own, int) and not isinstance(own, bool) and 1 <= own <= 65535 else panel_port
+        out["panel_url"] = f"https://{addr}:{port}/" if addr and port else None
+        out["panel"] = v.get("panel") if v.get("panel") in PANEL_STATES else None
+    return out
 
 
 def _access(v):

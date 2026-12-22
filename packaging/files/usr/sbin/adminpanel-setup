@@ -278,7 +278,15 @@ step_tls() {
     if [ "$regen" = 1 ] && [ "$had_cert" = 1 ]; then
         echo "NOTE: phones paired before now trust the old certificate. In the app: More, Servers, this server, Re-pair, and scan a new code from the panel's Mobile page."
     elif [ -n "$old" ] && [ "$old" != "$port" ]; then
-        echo "NOTE: phones paired before now still use port $old. In the app: More, Servers, this server, Re-pair, and scan a new code from the panel's Mobile page."
+        echo "NOTE: phones paired before now still use port $old. In the app (0.75.3 or newer): More, Servers, the menu beside this server, Edit, and change the address to the new port; no new code is needed. Older app: Re-pair, and scan a new code from the panel's Mobile page."
+    fi
+    # 7.9.75: a server that joined another server's Quick VPN is linked from that server with its panel port
+    if [ -n "$old" ] && [ "$old" != "$port" ]; then
+        local vaddr
+        vaddr=$(ip -o -4 addr show dev adminvpn 2>/dev/null | awk '{print $4; exit}')
+        if [ -n "$vaddr" ] && python3 -I -c 'import ipaddress, sys; i = ipaddress.ip_interface(sys.argv[1]); sys.exit(0 if int(i.ip) - int(i.network.network_address) >= 128 else 1)' "$vaddr" 2>/dev/null; then
+            echo "NOTE: this server joined a Quick VPN as ${vaddr%/*}. On the VPN server, open Network, Quick VPN, and under Servers set this server's Panel port to $port, so its link there and on phones works."
+        fi
     fi
     # 7.9.47: the firewall's rules follow the panel to its new port (everyone, the Quick VPN's network, an address), so
     # who may reach it stays the same; a panel that was only for the VPN stays only for the VPN.

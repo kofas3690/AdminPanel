@@ -518,8 +518,14 @@ def easy_view(request, user, panel_port=None):
         out.update(devices=[], servers=[], hub={"endpoint": hub.get("endpoint", ""), "online": hv["online"],
                                                 "handshake_ago": hv["handshake_ago"]})
     else:
-        out.update(devices=[v for v in views if not is_server_addr(v["address"], net)],
-                   servers=[v for v in views if is_server_addr(v["address"], net)], hub=None)
+        servers = [v for v in views if is_server_addr(v["address"], net)]
+        # 7.9.75: each joined server's own panel port (the hub's own until an administrator sets another), and whether an
+        # AdminPanel answers there over the VPN (checked in the background; see vpnpanels)
+        import vpnpanels
+        for v in servers:
+            v["panel_port"] = vpnpanels.port_of(v["public_key"], panel_port)
+            v["panel"] = vpnpanels.status(v["address"], v["panel_port"], v["online"]) if v["panel_port"] else None
+        out.update(devices=[v for v in views if not is_server_addr(v["address"], net)], servers=servers, hub=None)
     return out
 
 
@@ -823,6 +829,32 @@ def easy_join(body: EasyJoin, request: Request, user: str = Depends(current_user
 
 class EasyRevoke(BaseModel):
     public_key: str = Field(min_length=44, max_length=44)
+
+
+class ServerPort(BaseModel):
+    public_key: str = Field(min_length=40, max_length=60)
+    port: int = Field(ge=1, le=65535)
+
+
+@router.post("/vpn/easy/server-port")
+def easy_server_port(body: ServerPort, request: Request, user: str = Depends(current_user)):
+    """7.9.75: the panel port of a server that joined this VPN, for its links here and on phones. Changes nothing on that
+    server (its port is set there, with adminpanel-setup tls --port N); checks at once that a panel answers there."""
+    import vpnpanels
+    d = net_state()
+    it = d["state"].get("wireguard", {}).get(EASY_IFACE)
+    if it is None or role_of(it) != "hub":
+        raise HTTPException(400, "This server does not run a Quick VPN.")
+    p = next((x for x in it.get("peers", []) if x.get("public_key") == body.public_key), None)
+    if p is None:
+        raise HTTPException(404, "That server is not in this VPN.")
+    addr = peer_addr(p)
+    if not is_server_addr(addr, ipaddress.ip_interface(it["addresses"][0]).network):
+        raise HTTPException(400, "That is a device, not a server.")
+    vpnpanels.set_port(body.public_key, body.port)
+    st = vpnpanels.recheck(addr, body.port)
+    audit(user, request.client.host, "vpn_easy_server_port", label=p.get("label", ""), address=addr, port=body.port, ok=True)
+    return {"ok": True, "label": p.get("label", ""), "address": addr, "panel_port": body.port, "panel": st}
 
 
 @router.post("/vpn/easy/revoke")
