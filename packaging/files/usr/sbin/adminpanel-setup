@@ -1,7 +1,9 @@
 #!/bin/bash
 # adminpanel-setup: first-run setup and maintenance for the admin panel.
 #   sudo adminpanel-setup                          everything, in order
-#   sudo adminpanel-setup tls [--port N] [--regen] certificate and web server site
+#   sudo adminpanel-setup tls [--port N] [--regen] [--close-old]   certificate and web server site; after a new port the
+#                                                  old one keeps working 14 days, so phones and bookmarks follow (7.9.76)
+#   sudo adminpanel-setup tls-close-old            stop answering on the old port now (7.9.76)
 #   sudo adminpanel-setup ssh                      pin this machine's SSH host key
 #   sudo adminpanel-setup ssh-local                allow password sign-in over SSH from this machine only
 #   sudo adminpanel-setup ssh-restrict GROUP|off   limit that password sign-in to members of GROUP (off: everyone)
@@ -198,12 +200,16 @@ EOF
     fi
 }
 
+OLD_DAYS=14                                  # 7.9.76: how long the old port keeps answering after a move
+
 step_tls() {
-    local port="" regen=0
+    local port="" regen=0 keep_cert=0 close_old=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --port) port="${2:-}"; shift 2 ;;
             --regen) regen=1; shift ;;
+            --keep-cert) keep_cert=1; shift ;;      # 7.9.76: from the web: never a new certificate unless there is none
+            --close-old) close_old=1; shift ;;      # 7.9.76: do not keep the old port answering
             *) die "unknown option: $1" ;;
         esac
     done
@@ -213,10 +219,31 @@ step_tls() {
     [ -n "$port" ] || port=${old:-$DEFAULT_PORT}
     case "$port" in ''|*[!0-9]*) die "the port must be a number" ;; esac
     { [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || die "the port must be 1 to 65535"
+    case "$port" in 22|80|8000) die "port $port is kept for SSH, the web server's default site or the panel itself. Choose another." ;; esac
     command -v nginx >/dev/null 2>&1 || die "nginx is not installed ($INSTALL nginx)"
     if ss -H -ltnp "sport = :$port" 2>/dev/null | grep -v nginx | grep -q .; then
         die "port $port is already used by another program. Choose another: adminpanel-setup tls --port N"
     fi
+    # 7.9.76: nor by another website in nginx (two sites on one port: nginx would pick one, and it may not be the panel)
+    local other
+    other=$(grep -lsE "^[[:space:]]*listen[[:space:]]+([^;]*:)?$port([[:space:];]|\$)" /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | grep -v adminpanel | head -1 || true)
+    [ -z "$other" ] || die "port $port is already used by another website in nginx ($other). Choose another port."
+
+    # 7.9.76: after a move the old port keeps answering for $OLD_DAYS days (the panel then shows browsers the new address,
+    # and phones move by themselves), unless --close-old. kept: the port that keeps answering; dropped: one that stops now.
+    local kept="" until="" dropped="" prev="" prev_until=""
+    if [ -f "$STATE/port-old" ]; then
+        read -r prev prev_until < "$STATE/port-old" || true
+        case "$prev" in ''|*[!0-9]*) prev="" ;; esac
+        case "$prev_until" in ''|*[!0-9]*) prev_until=0 ;; esac
+    fi
+    if [ -n "$old" ] && [ "$old" != "$port" ] && [ "$close_old" = 0 ]; then
+        kept=$old; until=$(( $(date +%s) + OLD_DAYS * 86400 ))
+    elif [ -n "$prev" ] && [ "$close_old" = 0 ] && [ "$prev_until" -gt "$(date +%s)" ]; then
+        kept=$prev; until=$prev_until
+    fi
+    [ "$kept" != "$port" ] || kept=""
+    if [ -n "$prev" ] && [ "$prev" != "$kept" ] && [ "$prev" != "$port" ]; then dropped=$prev; fi
 
     say "TLS certificate and web server site (port $port)"
     local ips names sans ip n have_san
@@ -230,7 +257,7 @@ step_tls() {
     done
     local had_cert=0
     if [ ! -f "$CERT" ] || [ ! -f "$KEY" ]; then regen=1; else had_cert=1; fi
-    if [ "$regen" = 0 ]; then
+    if [ "$regen" = 0 ] && [ "$keep_cert" = 0 ]; then
         have_san=$(openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null || true)
         # compare as addresses, not text: openssl writes IPv6 in capitals and in full (2A05:D016:34E:...), so a text
         # match failed for every IPv6 address and each run made a new certificate, which broke every phone pairing
@@ -249,13 +276,17 @@ step_tls() {
         echo "the existing certificate is still valid for this machine's addresses"
     fi
 
-    local listen6=""
+    local listen6="" listenold=""
     [ -e /proc/net/if_inet6 ] && listen6="    listen [::]:$port ssl;"
+    if [ -n "$kept" ]; then
+        listenold="    listen $kept ssl;   # the old port, until $(date -u -d "@$until" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || echo "$until")"
+        [ -e /proc/net/if_inet6 ] && listenold="$listenold\n    listen [::]:$kept ssl;"
+    fi
     install -d "$SNIP" "$(dirname "$SITE_AV")" "$STATE"
     [ -z "$SITE_EN" ] || install -d "$(dirname "$SITE_EN")"
     install -m 644 "$SHARE/nginx/adminpanel-upload.conf" "$SNIP/adminpanel-upload.conf"
     install -m 644 "$SHARE/nginx/adminpanel-disks.conf" "$SNIP/adminpanel-disks.conf"
-    sed -e "s|@PORT@|$port|g" -e "s|^@LISTEN6@\$|$listen6|" "$SHARE/nginx/site.conf.tmpl" > "$SITE_AV"
+    sed -e "s|@PORT@|$port|g" -e "s|^@LISTEN6@\$|$listen6|" -e "s|^@LISTENOLD@\$|$listenold|" "$SHARE/nginx/site.conf.tmpl" > "$SITE_AV"
     [ -z "$SITE_EN" ] || ln -sf "$SITE_AV" "$SITE_EN"
     [ "$FAMILY" != fedora ] || selinux_web "$port"
     chk=$(mktemp)
@@ -274,12 +305,18 @@ step_tls() {
     systemctl enable nginx >/dev/null 2>&1 || true
     if ! { systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null; }; then nginx_start_failed "$port"; fi
     echo "$port" > "$STATE/port"
+    if [ -n "$kept" ]; then echo "$kept $until" > "$STATE/port-old"; else rm -f "$STATE/port-old"; fi
+    chmod 644 "$STATE/port" 2>/dev/null || true
+    [ ! -f "$STATE/port-old" ] || chmod 644 "$STATE/port-old"
     # 7.9.55: a phone remembers both the panel's port and its certificate, so say when either changed
     if [ "$regen" = 1 ] && [ "$had_cert" = 1 ]; then
         echo "NOTE: phones paired before now trust the old certificate. In the app: More, Servers, this server, Re-pair, and scan a new code from the panel's Mobile page."
+    elif [ -n "$old" ] && [ "$old" != "$port" ] && [ "$kept" = "$old" ]; then
+        echo "NOTE: port $old keeps working until $(date -d "@$until" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "$until"), so phones (app 0.75.4 or newer) move to port $port by themselves, and a browser on the old address is shown the new one. To stop answering on port $old now: sudo adminpanel-setup tls-close-old"
     elif [ -n "$old" ] && [ "$old" != "$port" ]; then
         echo "NOTE: phones paired before now still use port $old. In the app (0.75.3 or newer): More, Servers, the menu beside this server, Edit, and change the address to the new port; no new code is needed. Older app: Re-pair, and scan a new code from the panel's Mobile page."
     fi
+    [ -z "$dropped" ] || echo "the old port $dropped no longer answers"
     # 7.9.75: a server that joined another server's Quick VPN is linked from that server with its panel port
     if [ -n "$old" ] && [ "$old" != "$port" ]; then
         local vaddr
@@ -291,6 +328,10 @@ step_tls() {
     # 7.9.47: the firewall's rules follow the panel to its new port (everyone, the Quick VPN's network, an address), so
     # who may reach it stays the same; a panel that was only for the VPN stays only for the VPN.
     local fwh=/usr/local/sbin/adminpanel-ufw rc=0
+    # 7.9.76: the rules for an old port that stopped answering go (nginx no longer listens there, so the move removes them)
+    if [ -n "$dropped" ] && [ -x "$fwh" ]; then
+        "$fwh" panel-port-move "$dropped" "$port" >/dev/null 2>&1 || true
+    fi
     if [ -n "$old" ] && [ -x "$fwh" ]; then
         "$fwh" panel-port-move "$old" "$port" || rc=$?
         if [ "$rc" = 0 ]; then return 0; fi
@@ -705,6 +746,10 @@ case "$cmd" in
         finish
         ;;
     tls)        step_tls "$@"; systemctl restart adminpanel.service ;;
+    # 7.9.76: from the panel's Panel users page (through adminpanel-panelport): the same, with the certificate kept, and
+    # without restarting the panel (the page that asked is waiting for the answer)
+    panel-port)     [ $# -eq 1 ] || die "usage: adminpanel-setup panel-port N"; step_tls --port "$1" --keep-cert ;;
+    tls-close-old)  step_tls --keep-cert --close-old ;;
     ssh)        step_ssh ;;
     ssh-local)  step_ssh_local ;;
     ssh-restrict) step_ssh_restrict "$@" ;;

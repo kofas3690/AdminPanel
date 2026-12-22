@@ -686,3 +686,11 @@ Since 7.9.58, updates start a whole-server maintenance window by themselves (sec
   - `screen` is the app's screen for it (`backups`, `updates`, `hangguard`, `uptime`, `vpn`), or null. `web` is the web panel's page for it.
   - The `phone` item is done when asked from a phone.
   - `done` and `total` count the items that are not optional.
+
+## 50. A panel that moved to another port (since 7.9.76, `features.panel_moved`)
+
+An administrator can move the panel to another port on the web (Panel access, The panel's port) or with `sudo adminpanel-setup tls --port N`. The old port then keeps answering for 14 days, so phones follow without pairing again.
+
+- `GET /api/mobile/summary` has `moved`: `{port, until}` when this request came in on the old port (`port` is the new one, `until` Unix seconds when the old one stops answering), else `null`. The panel knows the port a request came in on from nginx.
+- The app then tries the same address with the new port, with the certificate it pinned (the certificate does not change with the port). When the panel answers there, the app uses it from then on. When it cannot reach it (a router forwards only the old port, or a cloud firewall blocks the new one), it says so and goes on using the old port until `until`; the person can type another address under Manage servers, Edit (app 0.75.3).
+- The move itself is not possible from a phone.

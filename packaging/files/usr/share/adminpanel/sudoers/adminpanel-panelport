@@ -1,0 +1,2 @@
+# Installed by the adminpanel package.
+adminpanel ALL=(root) NOPASSWD: /usr/local/sbin/adminpanel-panelport status, /usr/local/sbin/adminpanel-panelport move *, /usr/local/sbin/adminpanel-panelport close-old

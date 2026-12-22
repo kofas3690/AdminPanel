@@ -233,6 +233,8 @@ app.include_router(nettools_router)
 app.include_router(fleet_router)
 app.include_router(health_router)
 app.include_router(updatecheck.router)
+import panelport                      # noqa: E402  7.9.76: the panel's own port, from the web
+app.include_router(panelport.router)
 
 
 @app.on_event("startup")
@@ -251,6 +253,8 @@ def _start_alert_mail():
     updatemaint.start_watcher()       # 7.9.58: a maintenance window while the system updates run
     cbackups.start_watcher()          # 6.94.0: the scheduled container and stack backups, when they are on
     offsite.start_watcher()           # 6.99.0: the daily copy to another server, when it is on
+    import panelport as _panelport
+    _panelport.start_watcher()        # 7.9.76: the old port stops answering once its 14 days are over
     import remote as _remote
     _remote.start_schedule()          # 6.63.0: scheduled updates of the servers behind
 

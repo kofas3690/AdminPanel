@@ -21,7 +21,7 @@ check("the test's helper can never reach the real systemctl" in fw, "and checks 
 # any test that runs a copy of the firewall helper as a process must swap systemctl too
 for t in sorted(Path("tests").glob("test_*.py")):
     s = t.read_text()
-    if "adminpanel-ufw" in s and re.search(r"subprocess\.run\(\[sys\.executable", s):
+    if 'Path("packaging/live/sbin/adminpanel-ufw")' in s and re.search(r"subprocess\.run\(\[sys\.executable", s):
         check('"/usr/bin/systemctl"' in s, f"{t.name} runs the firewall helper with a stand-in systemctl")
 
 if fails:

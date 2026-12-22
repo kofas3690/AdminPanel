@@ -278,4 +278,7 @@ def summary(request: Request, user: str = Depends(current_user)):
     if p and p["ro"] and out["role"]:
         out["role"] = "viewer"
     out["phone"] = {"id": p["id"], "read_only": p["ro"]} if p else None
+    # 7.9.76: this request came in on the panel's old port after a move: the app moves to the new one by itself
+    import panelport
+    out["moved"] = part(lambda: panelport.moved_for(request))
     return out

@@ -83,6 +83,22 @@ Connections from this machine itself (an SSH tunnel, or the console) are always 
 <p class="muted">Locked out anyway? On the server run <code>sudo adminpanel-setup ipallow off</code>.</p>
 </div>
 
+<div id="portbox" hidden>
+<h2>The panel's port</h2>
+<p class="muted">The panel listens on port <b id="portnow">?</b>. To move it, type the new port and press <b>Move the panel</b> (your password and code go in the box at the top).
+The old port keeps working for 14 days, so nobody is locked out if the new one cannot be reached from where you are (a cloud provider's firewall or a router's port forward must allow it too).
+Who may reach the panel stays the same: the firewall's rules are made again for the new port. Browsers on the old address are shown the new one, and phones with AdminPanel Mobile 0.75.4 or newer move by themselves.</p>
+<form class="row" id="portform">
+  <label>New port <input id="portnew" type="number" min="1" max="65535" style="width:110px" placeholder="9443"></label>
+  <button class="primary" id="portmove">Move the panel</button>
+</form>
+<div id="portold" hidden>
+  <p>The old port <b id="oldport"></b> still answers until <b id="olduntil"></b>. Once you have opened the panel on the new port, you can close it now.</p>
+  <p><a id="portlink" href="#"></a> <button type="button" id="portclose">Close the old port now</button> <span id="portonold" class="muted" hidden>You are on the old port: open the new address first, then close it from there.</span></p>
+</div>
+<ul id="portnotes" class="muted"></ul>
+</div>
+
 <div id="phonebox">
 <h2>Phones</h2>
 <p class="muted">Pair the Admin Panel phone app. Type your password and a code in the box at the top, name the phone, press <b>Add phone</b>, then scan the square with the app. The code works once and expires after 10 minutes. If the phone cannot reach the address you are using in this browser (an SSH tunnel, for example), type the address it can reach in <b>Phone address</b>. A phone can look and do the everyday things (restart a service, start a backup, run updates) but can never open the terminal, the file manager, or change people and settings.</p>

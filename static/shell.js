@@ -194,6 +194,21 @@
         window.AP_CLOCK = { skew: skew, admin: !d.panel_role || d.panel_role === "admin", family: d.os_family || "" };
         const t = document.createElement("script"); t.src = "/clockfix.js"; t.defer = true; document.head.appendChild(t);
       }
+      // 7.9.76: this page was opened on the panel's old port after a move: say where it is now
+      fetch("/api/panelport").then((pr) => pr.ok ? pr.json() : null).then((pp) => {
+        const content = document.querySelector("main.content");
+        if (!pp || !pp.moved || !content || document.getElementById("portmoved")) return;
+        const url = location.protocol + "//" + location.hostname.replace(/^([0-9a-f:]*:[0-9a-f:]*)$/i, "[$1]") +
+          (pp.moved.port === 443 ? "" : ":" + pp.moved.port) + location.pathname + location.search;
+        const box = document.createElement("div");
+        box.id = "portmoved"; box.className = "clockfix portmoved"; box.setAttribute("role", "status");
+        const b = document.createElement("b"); b.textContent = "This panel moved to port " + pp.moved.port;
+        const p = document.createElement("p");
+        p.textContent = "This old address keeps working until " + new Date(pp.moved.until * 1000).toLocaleDateString() + ". Update your bookmark.";
+        const a = document.createElement("a"); a.href = url; a.className = "btn primary"; a.textContent = "Open the new address";
+        box.append(b, p, a);
+        content.prepend(box);
+      }).catch(() => {});
       bu.textContent = d.panel_user + "@";
       bh.textContent = d.hostname;
       who.textContent = "Signed in as " + d.panel_user + (d.panel_role && d.panel_role !== "admin" ? " (" + d.panel_role + ")" : "");

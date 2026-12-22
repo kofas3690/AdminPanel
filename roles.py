@@ -72,6 +72,8 @@ def decide(role, method, path, phone=False):
     read = method in ("GET", "HEAD", "WS")
     if path == "/api/panel/admins" and read:
         return None                  # everyone sees their own row; the list itself is filtered for non-administrators
+    if path == "/api/panelport" and read:
+        return None                  # 7.9.76: the panel's port, so every page can show the new address after a move
     if _under(path, ADMIN_ONLY) or path.startswith("/api/panel"):
         return f"Only administrators can do this (you are signed in as {role})."
     if role == "viewer":

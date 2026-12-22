@@ -2,7 +2,7 @@
 set -e
 case "$1" in
 remove|purge)
-    for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-vpnports adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace adminpanel-dockerclean adminpanel-offsite adminpanel-selinux adminpanel-hangguard adminpanel-remote-apt adminpanel-remote-clock; do
+    for n in adminpanel adminpanel-apt adminpanel-ufw adminpanel-users adminpanel-net adminpanel-disk adminpanel-userunits adminpanel-units adminpanel-backup adminpanel-proc adminpanel-smart adminpanel-cron adminpanel-time adminpanel-certs adminpanel-du adminpanel-share adminpanel-docker adminpanel-f2b adminpanel-ports adminpanel-autoupd adminpanel-swap adminpanel-audit adminpanel-sshkeys adminpanel-logclean adminpanel-nginx adminpanel-certbot adminpanel-weblogs adminpanel-hosts adminpanel-compose adminpanel-databases adminpanel-images adminpanel-volumes adminpanel-dnetworks adminpanel-stacks adminpanel-vpnports adminpanel-schedule adminpanel-aging adminpanel-sysctl adminpanel-sshd adminpanel-presets adminpanel-freespace adminpanel-dockerclean adminpanel-offsite adminpanel-selinux adminpanel-hangguard adminpanel-panelport adminpanel-remote-apt adminpanel-remote-clock; do
         rm -f "/etc/sudoers.d/$n"
     done
     rm -f /etc/nginx/sites-enabled/adminpanel.conf
@@ -33,7 +33,7 @@ if [ "$1" = purge ]; then
     rm -rf /opt/adminpanel
     rm -f /etc/nginx/sites-available/adminpanel.conf /etc/nginx/snippets/adminpanel-upload.conf \
           /etc/nginx/snippets/adminpanel-disks.conf /etc/ssl/certs/adminpanel.crt \
-          /etc/ssl/private/adminpanel.key /var/lib/adminpanel/port /var/log/adminpanel-pip.log
+          /etc/ssl/private/adminpanel.key /var/lib/adminpanel/port /var/lib/adminpanel/port-old /var/log/adminpanel-pip.log
     deluser --system adminpanel >/dev/null 2>&1 || true
     delgroup --system adminpanel >/dev/null 2>&1 || true
     echo "adminpanel: purged. Settings the panel made for this machine were left in place on purpose:" >&2

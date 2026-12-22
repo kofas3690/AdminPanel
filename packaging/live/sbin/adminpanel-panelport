@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -I
+"""Root helper (7.9.76): the panel's own port, from the Panel users page.
+
+  status          {"port", "old", "until"}: the port the panel listens on, and the old one that still answers after a
+                  move (with until when, Unix seconds), or null
+  move N          listen on port N: adminpanel-setup panel-port N. The certificate is kept; the old port keeps answering
+                  for 14 days, so nobody is locked out when N cannot be reached (a cloud firewall, a router), browsers on
+                  the old address are shown the new one and phones move by themselves. The firewall's rules for the old
+                  port are made again for N, so who may reach the panel stays the same.
+  close-old       stop answering on the old port now: adminpanel-setup tls-close-old (its firewall rules go too)
+
+Every change goes through adminpanel-setup, the same code as `sudo adminpanel-setup tls --port N` in a terminal, so the
+checks are the same: the port must be free (no other program, no other website in nginx), and nginx must accept the
+new site before it is used; otherwise nothing changes."""
+import json, os, re, subprocess, sys, time
+
+SETUP = "/usr/sbin/adminpanel-setup"
+STATE = "/var/lib/adminpanel"
+ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+KEPT = (22, 80, 8000)
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def die(msg, code=2):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def read_int(path):
+    try:
+        v = open(path).read().split()
+        return int(v[0]) if v and v[0].isdigit() else None
+    except OSError:
+        return None
+
+
+def status():
+    port = read_int(os.path.join(STATE, "port"))
+    old = until = None
+    try:
+        parts = open(os.path.join(STATE, "port-old")).read().split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() and int(parts[1]) > time.time():
+            old, until = int(parts[0]), int(parts[1])
+    except OSError:
+        pass
+    return {"port": port, "old": old, "until": until}
+
+
+def setup(*args):
+    try:
+        r = subprocess.run([SETUP, *args], capture_output=True, text=True, timeout=240, env=ENV, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        die("adminpanel-setup took too long", 1)
+    out = ANSI.sub("", (r.stdout or "") + (r.stderr or ""))
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip() and not ln.startswith("==")]
+    if r.returncode != 0:
+        err = next((ln[7:] for ln in reversed(lines) if ln.startswith("ERROR: ")), None) or (lines[-1] if lines else "adminpanel-setup failed")
+        die(err[:400], 1)
+    return lines[-12:]
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["status"]:
+        print(json.dumps(status()))
+        return
+    if len(a) == 2 and a[0] == "move":
+        if not re.fullmatch(r"[0-9]{1,5}", a[1]) or not 1 <= int(a[1]) <= 65535:
+            die("the port must be a number from 1 to 65535")
+        port = int(a[1])
+        if port in KEPT:
+            die(f"port {port} is kept for SSH, the web server's default site or the panel itself. Choose another.")
+        if port < 1024 and port != 443:
+            die("use 443, or a port from 1024 to 65535")
+        if port == status()["port"]:
+            die(f"the panel already listens on port {port}")
+        lines = setup("panel-port", str(port))
+        print(json.dumps({**status(), "notes": [ln for ln in lines if ln.startswith(("NOTE", "WARNING", "opened", "moved", "port "))][:8]}))
+        return
+    if a == ["close-old"]:
+        if not os.path.exists(os.path.join(STATE, "port-old")):   # an expired one is closed too (the panel's daily look)
+            die("no old port is answering")
+        setup("tls-close-old")
+        print(json.dumps(status()))
+        return
+    die("usage: adminpanel-panelport status | move N | close-old")
+
+
+main()

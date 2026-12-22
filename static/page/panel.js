@@ -63,6 +63,8 @@ async function loadAdmins() {
   $("addbox").hidden = myRole !== "admin";
   $("ipbox").hidden = myRole !== "admin";
   if (myRole === "admin") loadIp();
+  $("portbox").hidden = myRole !== "admin";      // 7.9.76
+  if (myRole === "admin") loadPort();
   $("adminshead").textContent = myRole === "admin" ? "Panel users" : "Your account";
   const tb = $("admins"); tb.replaceChildren();
   for (const a of d.admins) {
@@ -216,3 +218,41 @@ $("padd").onclick = async () => {
 };
 $("pcancel").onclick = stopPair;
 loadPhones();
+
+// ---- 7.9.76: the panel's own port ----
+function newAddress(port) {
+  return location.protocol + "//" + location.hostname.replace(/^([0-9a-f:]*:[0-9a-f:]*)$/i, "[$1]") + (port === 443 ? "" : ":" + port) + "/panel.html";
+}
+async function loadPort() {
+  const r = await api("/api/panelport");
+  if (!r.ok) return;
+  const d = await r.json();
+  $("portnow").textContent = d.port || "unknown";
+  $("portold").hidden = !d.old;
+  if (d.old) {
+    $("oldport").textContent = d.old;
+    $("olduntil").textContent = when(d.until);
+    const url = newAddress(d.port);
+    $("portlink").href = url; $("portlink").textContent = "Open " + url;
+    $("portclose").disabled = d.here === d.old;
+    $("portonold").hidden = d.here !== d.old;
+  }
+}
+$("portmove").onclick = async () => {
+  const p = Number($("portnew").value);
+  if (!Number.isInteger(p) || p < 1 || p > 65535) { $("err").textContent = "The port must be a number from 1 to 65535."; return; }
+  if (!needStep()) return;
+  $("portmove").disabled = true; $("msg").textContent = "Moving the panel to port " + p + " (this takes a few seconds)...";
+  const d = await post("/api/panelport/move", { port: p });
+  $("portmove").disabled = false;
+  if (!d) return;
+  $("portnew").value = "";
+  $("portnotes").replaceChildren(...(d.notes || []).map((n) => el("li", n)));
+  $("msg").textContent = "The panel now listens on port " + d.port + ". Port " + d.old + " keeps working until " + when(d.until) + ". Open the new address to check it works from here.";
+  loadPort();
+};
+$("portclose").onclick = async () => {
+  if (!confirm("Stop answering on the old port now? Anyone still using it (a bookmark, a phone that has not moved yet) can no longer reach the panel there.")) return;
+  const d = await post("/api/panelport/close-old", {});
+  if (d) { $("msg").textContent = "The old port is closed. The panel answers on port " + d.port + " only."; $("portnotes").replaceChildren(); loadPort(); }
+};
