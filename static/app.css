@@ -445,21 +445,21 @@ button.link.small { font-size: 12px; color: var(--muted); padding: 6px 0 0; }
   --d1: #4fe3d0; --d2: #9b6bff; --d3: #c3a2ff; --d4: #ff6a3d; --d5: #ff4d2e;
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .07);
   --light1: rgba(124, 77, 255, .30); --light2: rgba(20, 184, 166, .17); --light3: rgba(240, 90, 42, .24);
-  --btn-bg: rgba(255, 255, 255, .06); --bar-bg: rgba(18, 18, 22, .62);
-  --primary: linear-gradient(90deg, #6d3df2, #a57bff); --primary-glow: 0 4px 18px rgba(155, 107, 255, .40);
+  --btn-bg: rgba(255, 255, 255, .06); --bar-bg: rgba(18, 18, 22, .62); --pop-bg: rgba(26, 26, 31, .94);
+  --primary: linear-gradient(90deg, #5b2be0, #8257f5);   /* white text stays above 4.5:1 along the whole button */ --primary-glow: 0 4px 18px rgba(155, 107, 255, .40);
 }
 :root[data-theme="light"] {
   --bg: #f5f4f8; --page-top: #f5f4f8;
   --panel: rgba(255, 255, 255, .62); --panel2: #f1eef8; --input: #fff; --panel-solid: #fff;
   --line: rgba(24, 24, 27, .10); --line2: rgba(24, 24, 27, .18); --text: #18181b; --muted: #5b5b66;
-  --accent: #6d3df2; --accent-ink: #fff; --accent-hover: #5b2be0; --ok: #0e7f62; --warn: #b45309; --crit: #d9381e;
+  --accent: #6d3df2; --accent-ink: #fff; --accent-hover: #5b2be0; --ok: #0b6f55; --warn: #a14a07; --crit: #c2331a;
   --hover: rgba(109, 61, 242, .07); --row-hover: rgba(109, 61, 242, .035); --seg-hover: rgba(109, 61, 242, .07);
   --sel: rgba(109, 61, 242, .16); --ctx-hover: rgba(109, 61, 242, .08); --list-line: rgba(24, 24, 27, .06);
   --dial-track: rgba(109, 61, 242, .12); --code-bg: #f1eff6; --pill-off-bg: rgba(24, 24, 27, .07);
   --d1: #14b8a6; --d2: #6d3df2; --d3: #a57bff; --d4: #f05a2a; --d5: #d9381e;
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .9), 0 6px 22px rgba(60, 30, 120, .06);
   --light1: rgba(185, 163, 255, .50); --light2: rgba(143, 232, 218, .42); --light3: rgba(255, 177, 153, .45);
-  --btn-bg: rgba(255, 255, 255, .72); --bar-bg: rgba(255, 255, 255, .62);
+  --btn-bg: rgba(255, 255, 255, .72); --bar-bg: rgba(255, 255, 255, .62); --pop-bg: rgba(255, 255, 255, .94);
 }
 body { background: var(--bg); }
 body::before {
@@ -501,3 +501,77 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea
 }
 /* the Dashboard's chosen time range was teal (its own rule): purple like every other chosen thing */
 body .dbar .seg button.on { background: var(--primary); color: #fff; border-color: transparent; }
+
+/* ---------- 7.9.68: the Overview page's meters (static/page/meters.js) ---------- */
+.meters { margin: 16px 0 6px; display: grid; gap: 16px; }
+.meters .card h3 .unit { text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 4px; }
+.mhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.mhead h3 { margin: 0; }
+.mhead .mspace { flex: 1; }
+.mhead #cappct { font-weight: 600; }
+.capmini { width: 44px; height: 6px; border-radius: 3px; background: var(--dial-track); position: relative; overflow: hidden; align-self: center; }
+.capmini::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); background: linear-gradient(90deg, var(--d2), var(--d3)); border-radius: 3px; }
+.capgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px 22px; margin-top: 14px; }
+.capname { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capnum { font-weight: 600; margin: 2px 0 10px; }
+.segbar { display: flex; gap: 3px; height: 30px; }
+.segbar i { flex: 1; border-radius: 2px; background: var(--dial-track); }
+.segbar i.on { background: var(--d2); box-shadow: 0 0 6px color-mix(in srgb, var(--d2) 55%, transparent); }
+.segbar.warn i.on { background: var(--warn); box-shadow: 0 0 6px color-mix(in srgb, var(--warn) 55%, transparent); }
+.segbar.crit i.on { background: var(--crit); box-shadow: 0 0 6px color-mix(in srgb, var(--crit) 55%, transparent); }
+.capmore { margin: 10px 0 0; font-size: 12.5px; }
+.mrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+/* health */
+.hwrap { display: grid; grid-template-columns: auto 22px minmax(0, 1fr); gap: 10px; align-items: stretch; margin-top: 6px; }
+.hscale { display: flex; flex-direction: column; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+.hmeter { display: flex; flex-direction: column-reverse; gap: 3px; height: 150px; position: relative; }
+.hmeter i { flex: 1; border-radius: 2px; background: var(--dial-track); --c: var(--d1); }
+.hmeter i.b-crit { --c: var(--crit); } .hmeter i.b-warn { --c: var(--warn); }
+.hmeter i.on { background: var(--c); box-shadow: 0 0 5px color-mix(in srgb, var(--c) 50%, transparent); }
+.hmeter::after { content: ""; position: absolute; left: -2px; right: -2px; bottom: calc(var(--at, 0%) - 1px); height: 2px; background: var(--text); border-radius: 1px; }
+.htext { align-self: center; }
+.hscore b { font-size: 34px; font-weight: 600; line-height: 1; }
+.hscore span { color: var(--muted); margin-left: 2px; }
+.hword { font-weight: 600; margin-top: 2px; }
+.hword.ok { color: var(--ok); } .hword.warn { color: var(--warn); } .hword.crit { color: var(--crit); }
+.htext p { font-size: 12.5px; margin: 6px 0 0; }
+/* temperature */
+#tempbox { text-align: center; }
+.ruler { width: 100%; max-width: 300px; height: auto; display: block; margin: 8px auto 0; }
+.ruler .tk { stroke: var(--muted); stroke-width: 1; opacity: .45; }
+.ruler .tk.major { opacity: .9; stroke-width: 1.5; }
+.ruler .tl { fill: var(--muted); font-size: 10px; font-family: var(--font); }
+.ruler .tptr { stroke: var(--text); stroke-width: 2.5; stroke-linecap: round; }
+.ruler .tptr2 { fill: var(--text); }
+.tempval b { font-size: 30px; font-weight: 600; }
+.tempval span { color: var(--muted); margin-left: 2px; vertical-align: top; }
+.tempword { font-weight: 600; } .tempword.ok { color: var(--ok); } .tempword.warn { color: var(--warn); } .tempword.crit { color: var(--crit); }
+.tempsrc { font-size: 12px; }
+.ruler.none .tk, .ruler.none .tl { opacity: .3; }
+.tempnone { margin: 8px 0 0; font-size: 12.5px; }
+/* disk speed */
+.speeds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 4px; }
+.speeds > div { max-width: 140px; width: 100%; justify-self: center; }
+.ndial { width: 100%; height: auto; display: block; overflow: visible; }
+.ndial .bezel { fill: none; stroke: var(--line2); stroke-width: 3; }
+.ndial .face { fill: var(--panel); stroke: var(--line); }
+.ndial .nt { stroke: var(--muted); stroke-width: 1.2; opacity: .6; }
+.ndial .nt.major { stroke-width: 2; opacity: 1; }
+.ndial .nd { stroke-width: 3; stroke-linecap: round; transition: all .4s; }
+.ndial.rd .nd, .ndial.rd .hub { stroke: var(--d2); fill: var(--d2); }
+.ndial.wr .nd, .ndial.wr .hub { stroke: var(--d1); fill: var(--d1); }
+:root:not([data-theme="light"]) .ndial.rd .bezel { stroke: color-mix(in srgb, var(--d2) 70%, transparent); filter: drop-shadow(0 0 6px var(--d2)); }
+:root:not([data-theme="light"]) .ndial.wr .bezel { stroke: color-mix(in srgb, var(--d1) 70%, transparent); filter: drop-shadow(0 0 6px var(--d1)); }
+.ndial .nv { fill: var(--text); font-size: 20px; font-weight: 600; font-family: var(--font); }
+.ndial .nl { fill: var(--muted); font-size: 11px; font-family: var(--font); }
+.iostats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin-top: 10px; }
+.iost { display: flex; flex-direction: column; }
+.iost span { font-size: 12px; } .iost b { font-weight: 600; }
+.iostats p { grid-column: 1 / -1; margin: 0; }
+
+/* 7.9.68: light theme checked with axe on all 63 pages: red, amber and green text were just under 4.5:1 on the light
+   panels, so they are a shade darker (above); and the Kernel page's "Different" pill had black text on amber */
+body .pill.different { color: #fff; }
+/* pop-ups (the Session menu, page tours, the sign-in box) are nearly solid: with the bars' see-through glass the page text
+   under the Session menu showed through and ran into its own words (seen in the light theme) */
+.menu-pop, .tour-card, .login-card { background: var(--pop-bg); }

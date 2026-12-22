@@ -40,6 +40,35 @@
   </div>
 </div>
 
+<!-- 7.9.68: meters (static/page/meters.js); the cards above and the graphs below stay -->
+<div class="meters" id="meters" hidden>
+  <div class="card mcap">
+    <div class="mhead"><h3>Capacity</h3><span class="muted" id="capsum"></span><span class="mspace"></span><span id="cappct"></span><span class="capmini" id="capmini"></span></div>
+    <div class="capgrid" id="capgrid"></div>
+    <p class="muted capmore" id="capmore" hidden></p>
+  </div>
+  <div class="mrow">
+    <div class="card mhealth">
+      <h3>Health</h3>
+      <div class="hwrap">
+        <div class="hscale"><span>100%</span><span>0%</span></div>
+        <div class="hmeter" id="hmeter" role="img"></div>
+        <div class="htext">
+          <div class="hscore"><b id="hscore">–</b><span>%</span></div>
+          <div class="hword" id="hword"></div>
+          <p class="muted" id="hwhy"></p>
+        </div>
+      </div>
+    </div>
+    <div class="card mtemp"><h3>Temperature</h3><div id="tempbox"></div></div>
+    <div class="card mspeed">
+      <h3>Disk speed <span class="unit">MB/s</span></h3>
+      <div class="speeds"><div id="rdial"></div><div id="wdial"></div></div>
+      <div class="iostats" id="iostats"></div>
+    </div>
+  </div>
+</div>
+
 <div class="histhead">
   <h2>History</h2>
   <select id="hrange" title="Time range">
@@ -69,5 +98,6 @@
 <pre id="logbox"></pre>
 
 <script src="/page/index.js"></script>
+<script src="/page/meters.js"></script>
 <script src="/page/history.js"></script>
 <script src="/page/selfupdate.js"></script>

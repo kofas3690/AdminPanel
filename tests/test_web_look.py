@@ -30,7 +30,23 @@ check("backdrop-filter" in look and re.search(r"\.topbar, aside\.side, \.menu-po
 check(not re.search(r"\.card[^{]*\{[^}]*backdrop-filter", look), "cards do not blur (keeps scrolling smooth)")
 phone = look[look.index("@media (max-width: 900px)"):]
 check("aside.side { background: var(--panel-solid); }" in phone, "the phone menu that slides over the page is solid")
-check("background: var(--primary)" in look and "--primary: linear-gradient(90deg, #6d3df2, #a57bff)" in dark, "main buttons are purple with a glow")
+check("background: var(--primary)" in look and "--primary: linear-gradient(90deg, #5b2be0, #8257f5)" in dark, "main buttons are purple with a glow")
+# 7.9.68: the light theme, checked with axe on all 63 pages: every text colour reads at 4.5:1 or better
+def lum(h):
+    c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+def ratio(a, b):
+    la, lb = lum(a), lum(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+for v in ("--ok", "--warn", "--crit", "--accent", "--muted"):
+    col = re.search(re.escape(v) + r": (#[0-9a-f]{6})", light).group(1)
+    check(ratio(col, "#f1eff6") >= 4.5, f"light theme {v} {col} reads on the palest panel ({ratio(col, '#f1eff6'):.2f}:1)")
+for end in ("#5b2be0", "#8257f5"):
+    check(ratio("#ffffff", end) >= 4.5, f"white text on the main button's gradient end {end} ({ratio('#ffffff', end):.2f}:1)")
+check(".menu-pop, .tour-card, .login-card { background: var(--pop-bg); }" in look and "--pop-bg: rgba(255, 255, 255, .94)" in light,
+      "pop-ups are nearly solid, so the page under the Session menu does not show through its words")
+check("body .pill.different { color: #fff; }" in look, "the Kernel page's Different pill: white on amber")
 check("body .dbar .seg button.on" in look, "the Dashboard's chosen range is purple too (beats the page's own rule)")
 
 if fails:

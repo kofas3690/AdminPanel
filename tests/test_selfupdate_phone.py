@@ -132,11 +132,13 @@ check(r.status_code == 409 and M.view()["state"] != "running", f"an update job a
 job = Job(hold=10 ** 6); use(job)
 run(pa, HOST)
 t = time.time()
-while time.time() - t < 3 and not (job.kinds == ["update"] and job.active):
+while time.time() - t < 15 and not (job.kinds == ["update"] and job.active):
     time.sleep(0.01)
 job.active = False; job.files["apt-job.rc"] = "0"; job.hold = 10 ** 6    # the refresh ends
+# 7.9.68: wait for the step to be recorded, not only for the install to start; the record comes a moment after the start,
+# and on a slower machine the check could come between the two (it failed so in a release check)
 t = time.time()
-while time.time() - t < 3 and job.kinds != ["update", "upgrade"]:
+while time.time() - t < 15 and not (job.kinds == ["update", "upgrade"] and M.view().get("step") == "upgrade"):
     time.sleep(0.01)
 check(M.view()["state"] == "running" and M.view()["step"] == "upgrade", "installing")
 M._thread[0] = None                                      # as after a restart: no thread here any more
