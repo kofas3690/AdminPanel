@@ -39,6 +39,7 @@ import mobileaptbusy                     # who is holding apt, for the phone (v1
 import mobileselfupdate                  # update this server from the phone (v1 router; must come before include_router)
 import mobilefleetsched                  # scheduled updates of the servers, on the phone (v1 router; must come before include_router)
 import mobileclock                       # the clock, on the phone (v1 router; must come before include_router)
+import mobilesignin                    # 7.9.77: "Not me" for a new sign-in (v1 router; must come before include_router)
 import mobileuptime                      # 7.9.42: uptime monitors, on the phone (v1 router; must come before include_router)
 import mobilejournal                     # 7.9.46: the journal (Logs explorer), on the phone (v1 router; before include_router)
 import mobilehangguard                   # 7.9.57: the Hang guard, on the phone (v1 router; before include_router)

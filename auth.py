@@ -176,7 +176,8 @@ def login(body: LoginBody, request: Request, response: Response):
     audit(body.username, ip, "login_ok", recovery=used_recovery)
     if used_recovery:
         audit(body.username, ip, "recovery_used")
-    signin_hooks.on_login(body.username, ip, used_recovery, request.headers.get("user-agent", ""))
+    signin_hooks.on_login(body.username, ip, used_recovery, request.headers.get("user-agent", ""),
+                          sessions.stored_key(token)[:16])     # 7.9.77: the session's short id, for the phone's "Not me"
     response.set_cookie(
         "session", token,
         httponly=True, samesite="strict",

@@ -694,3 +694,11 @@ An administrator can move the panel to another port on the web (Panel access, Th
 - `GET /api/mobile/summary` has `moved`: `{port, until}` when this request came in on the old port (`port` is the new one, `until` Unix seconds when the old one stops answering), else `null`. The panel knows the port a request came in on from nginx.
 - The app then tries the same address with the new port, with the certificate it pinned (the certificate does not change with the port). When the panel answers there, the app uses it from then on. When it cannot reach it (a router forwards only the old port, or a cloud firewall blocks the new one), it says so and goes on using the old port until `until`; the person can type another address under Manage servers, Edit (app 0.75.3).
 - The move itself is not possible from a phone.
+
+## 51. New sign-in alerts and "Not me" (since 7.9.77, `features.signin_alerts`)
+
+A sign-in to the web panel from an address, or a browser, that the account has not used before is an event `signin_new` (severity `warning`). So is one with a recovery code. An account's very first sign-in, and its first browser, are learned without one. An administrator can switch these events off on the Alerts page (Sign-in notices, "Tell paired phones"); the email and chat notices there are separate.
+
+- `target`: `{kind: "account", name: ACCOUNT}`. `deep_link`: `{screen: "signin", params: {session, user, ip, device}}`. `session` is the session's short id (16 hex characters, as on the web Security page), never the session itself; `device` is the browser's short name, such as `Firefox on Windows`.
+- **Who sees them:** an administrator's phone sees every account's; anyone else's phone sees only its own account's, in the list, the unread count and the push wake-up.
+- `POST /signins/not-me` `{event}` (an `evt_` id; Idempotency-Key): ends that session at once. The account's own phones may (also a look-only one: it only takes access away); an administrator on a full phone may for any account (capability `signin_end_any`). Answers `{ended, account, ip, next}`: `ended` is false when it was already signed out; `next` says to change the password and recovery codes on the web panel. A sign-in this phone may not see is a 404; another account's without `signin_end_any`, 403. Recorded in the audit log as `session_revoked` with `reason: "not me"` and the phone.

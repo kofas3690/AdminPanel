@@ -243,9 +243,10 @@ setInterval(loadMaint, 30000);
 
 // ---- sign-in notices ----
 function fillSignin(c) {
-  $("sen").checked = c.enabled; $("smode").value = c.mode; $("slock").checked = c.lockout;
+  $("sen").checked = c.enabled; $("smode").value = c.mode; $("slock").checked = c.lockout; $("sphone").checked = c.phone !== false;
   $("sinfo").textContent = (c.channels.length ? "Channels that will be used: " + c.channels.join(", ") + "." : "No channel is switched on yet, so no message can be sent.") +
-    " This account has " + c.known_addresses + " known address" + (c.known_addresses === 1 ? "" : "es") + ".";
+    " This account has " + c.known_addresses + " known address" + (c.known_addresses === 1 ? "" : "es") +
+    (c.known_browsers != null ? " and " + c.known_browsers + " known browser" + (c.known_browsers === 1 ? "" : "s") : "") + ".";
 }
 async function signinCall(path, method, body, okText) {
   csay("smsg", method === "POST" && path.endsWith("/test") ? "Sending\u2026" : "");
@@ -256,7 +257,7 @@ async function signinCall(path, method, body, okText) {
   csay("smsg", okText(d));
 }
 async function loadSignin() { const r = await api("/api/signinnotice"); if (r.ok) fillSignin(await r.json()); }
-$("ssave").onclick = () => signinCall("", "PUT", { enabled: $("sen").checked, mode: $("smode").value, lockout: $("slock").checked }, () => "Saved.");
+$("ssave").onclick = () => signinCall("", "PUT", { enabled: $("sen").checked, mode: $("smode").value, lockout: $("slock").checked, phone: $("sphone").checked }, () => "Saved.");
 $("stest").onclick = () => signinCall("/test", "POST", null, (d) => "Test message sent to " + d.sent_to.join(", ") + ".");
-$("sforget").onclick = () => { if (confirm("Forget the addresses this account has signed in from? The next sign-in is learned again without a message.")) signinCall("/forget", "POST", null, () => "Known addresses forgotten."); };
+$("sforget").onclick = () => { if (confirm("Forget the addresses and browsers this account has signed in from? The next sign-in is learned again without a message.")) signinCall("/forget", "POST", null, () => "Known addresses forgotten."); };
 loadSignin();

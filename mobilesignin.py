@@ -1,0 +1,49 @@
+"""7.9.77: "Not me" for a new sign-in, from the phone (contract section 51).
+
+A sign-in from an address or a browser an account has not used before is a `signin_new` event (signin_hooks.py). Its
+deep link carries the session's short id (the first 16 characters of its stored key, as on the web Security page; never
+the session itself). POST /api/mobile/v1/signins/not-me {event} ends that session at once:
+  - the account's own phones may do it for that account (also a look-only phone: it only takes access away);
+  - an administrator on a full phone may do it for any account (capability `signin_end_any`).
+Idempotency-Key required. Recorded in the audit log as `session_revoked` with the phone and why. The password is not
+changed from a phone: the answer says to change it (and the recovery codes) on the web panel."""
+import json
+from fastapi import Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+import auth, roles
+from audit import audit
+from auth import current_user
+from mobileapi import router, idempotent, capabilities_for
+import mobileevents as E
+
+
+class NotMe(BaseModel):
+    event: str = Field(pattern=r"^evt_[0-9]{1,12}$")
+
+
+@router.post("/signins/not-me")
+def not_me(body: NotMe, request: Request, user: str = Depends(current_user)):
+    ph = getattr(request.state, "phone", None) or {}
+    owner = E.who(request, user)
+    vw, va = E.visible(owner)
+    rows = E.q("SELECT e.tname, e.params FROM events e WHERE e.seq=? AND e.type='signin_new' AND " + vw, [E.seq_of(body.event)] + va)  # nosec B608: fixed pieces, values bound
+    if not rows:
+        raise HTTPException(404, "That sign-in is not in the list (it may be older than 30 days).")
+    account, params = rows[0][0] or "", json.loads(rows[0][1] or "{}")
+    sid = params.get("session") or ""
+    role = roles.role_of(auth.load_users().get(user))
+    if ph.get("ro") and role:
+        role = "viewer"
+    if account != user and not capabilities_for(role, bool(ph)).get("signin_end_any"):
+        raise HTTPException(403, "Only that account, or an administrator on a full phone, can end this sign-in.")
+
+    def make():
+        hits = [k for k, v in auth.sessions.items() if sid and k.startswith(sid) and isinstance(v, list) and v and v[0] == account]
+        for k in hits:
+            auth.sessions.delete_raw(k)
+        audit(user, request.client.host, "session_revoked", id=sid or "-", account=account, reason="not me", ended=len(hits),
+              phone=ph.get("id", ""))
+        return 200, {"ended": bool(hits), "account": account, "ip": str(params.get("ip") or "")[:64],
+                     "next": "Change the password and the recovery codes of " + account + " on the web panel (Panel access), "
+                             "and end any other session you do not know on the Security page."}
+    return idempotent(request, user, "signin_not_me", body.model_dump(), make)

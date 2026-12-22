@@ -15,6 +15,7 @@ class Body(BaseModel):
     enabled: bool = False
     mode: Literal["new", "all"] = "new"
     lockout: bool = True
+    phone: bool = True               # 7.9.77: new sign-ins as events for the phone app, with Not me
 
 
 def channels():
@@ -26,7 +27,8 @@ def channels():
 
 
 def view(user):
-    return {**hooks.get(), "channels": channels(), "known_addresses": len(hooks.known.get(user) or [])}
+    return {**hooks.get(), "channels": channels(), "known_addresses": len(hooks.known.get(user) or []),
+            "known_browsers": len(hooks.known_devices.get(user) or [])}
 
 
 @router.get("")
@@ -36,7 +38,7 @@ def get_settings(user: str = Depends(current_user)):
 
 @router.put("")
 def save(body: Body, request: Request, user: str = Depends(current_user)):
-    cfg = {"enabled": body.enabled, "mode": body.mode, "lockout": body.lockout}
+    cfg = {"enabled": body.enabled, "mode": body.mode, "lockout": body.lockout, "phone": body.phone}
     hooks.settings_store["cfg"] = cfg
     audit(user, request.client.host, "signin_notice_settings", **cfg)
     return view(user)
@@ -59,5 +61,6 @@ def test(request: Request, user: str = Depends(current_user)):
 def forget(request: Request, user: str = Depends(current_user)):
     """Forget the known addresses of the signed-in account; the next sign-in is learned again without a notice."""
     hooks.known.pop(user, None)
+    hooks.known_devices.pop(user, None)          # 7.9.77: and its browsers
     audit(user, request.client.host, "signin_known_cleared")
     return view(user)

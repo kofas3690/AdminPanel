@@ -97,6 +97,8 @@ def deliver_once(now=None):
     for owner, endpoint, pushed, min_sev, types in E.q("SELECT owner, endpoint, COALESCE(push_seq, 0), min_severity, types FROM event_dev "
                                                        "WHERE provider=? AND endpoint IS NOT NULL", (PROVIDER,)):
         where, args = E.pref_where(min_sev, types)
+        vw, va = E.visible(owner)               # 7.9.77: never woken for someone else's sign-in
+        where, args = where + [vw], args + va
         top = E.q("SELECT COALESCE(MAX(e.seq), 0) FROM events e WHERE e.seq > ? AND " + " AND ".join(where), [pushed] + args)[0][0]  # nosec B608: fixed pieces, values bound
         if not top:
             continue

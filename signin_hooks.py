@@ -4,7 +4,9 @@ This part has no web routes and imports nothing from auth (auth calls it), so th
 circular imports. The settings page and the test button are in signinnotice.py.
 
 What counts: a sign-in from an address this account has not signed in from before, a sign-in with a recovery code, and
-a lock-out after too many wrong attempts. Addresses are learned on every successful sign-in, also while the notices are
+a lock-out after too many wrong attempts. 7.9.77: also a sign-in from a browser this account has not used before (such as
+"Firefox on Windows", from the browser's own description), and every such sign-in is also an event for the phone app
+(`signin_new`, unless switched off on the Alerts page), with a "Not me" button there that ends that session. Addresses are learned on every successful sign-in, also while the notices are
 off, so switching them on does not make the first ordinary sign-in look new. The very first address an account ever signs
 in from is learned without a notice. Messages go to every channel that is switched on (email, Telegram, WhatsApp) from a
 background thread, so a slow mail server never delays a sign-in, and a failure is audited once and never blocks anyone.
@@ -15,7 +17,8 @@ from store import PersistentDict
 
 settings_store = PersistentDict("signin_notice")
 known = PersistentDict("signin_known")           # user -> [[address, first seen], ...]
-DEFAULTS = {"enabled": False, "mode": "new", "lockout": True}
+known_devices = PersistentDict("signin_devices")  # 7.9.77: user -> [[browser, first seen], ...]
+DEFAULTS = {"enabled": False, "mode": "new", "lockout": True, "phone": True}
 MAX_KNOWN = 50
 LOCKOUT_EVERY = 600                              # at most one lock-out message per account and address in ten minutes
 _lock = threading.Lock()
@@ -33,6 +36,34 @@ def get():
 
 def clean(text, n):
     return CTRL.sub(" ", str(text))[:n]
+
+
+def device_of(agent):
+    """7.9.77: a short, stable name for the browser and system ("Firefox on Windows"), from its User-Agent text; versions
+    are left out, so an update of the browser is not a new device. Empty when it cannot tell."""
+    a = str(agent or "")
+    if not a:
+        return ""
+    sysname = next((n for k, n in (("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Windows", "Windows"),
+                                   ("CrOS", "ChromeOS"), ("Mac OS X", "macOS"), ("Macintosh", "macOS"), ("Linux", "Linux")) if k in a), "")
+    browser = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("FxiOS/", "Firefox"),
+                                   ("CriOS/", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"), ("curl/", "curl")) if k in a), "")
+    if not browser and not sysname:
+        return clean(a.split("/")[0], 30) or ""
+    return (browser or "A browser") + (" on " + sysname if sysname else "")
+
+
+def learn_device(user, device):
+    """Like learn(), for the browser: 'first', 'new', 'known', or '' when it cannot tell."""
+    if not device:
+        return ""
+    with _lock:
+        lst = known_devices.get(user) or []
+        if any(d == device for d, _ in lst):
+            return "known"
+        state = "first" if not lst else "new"
+        known_devices[user] = (lst + [[device, int(time.time())]])[-MAX_KNOWN:]
+        return state
 
 
 def learn(user, ip):
@@ -79,19 +110,38 @@ def _background(subject, text):
     threading.Thread(target=lambda: send_all(subject, text), name="signin-notice", daemon=True).start()
 
 
-def on_login(user, ip, recovery=False, agent=""):
-    """Called after a successful sign-in."""
+def phone_event(user, ip, device, sid, reasons):
+    """7.9.77: the sign-in as an event for the phone app, with what "Not me" needs (the session's short id)."""
+    import mobileevents
+    u, a, dv = clean(user, 64), clean(ip, 64), clean(device, 40)
+    mobileevents.emit("signin_new", "warning", f"New sign-in to {u}", f"From {a}{', ' + dv if dv else ''}: {'; '.join(reasons)}. "
+                      "If this was not you, tap Not me to sign it out, then change the password.",
+                      tkind="account", tname=u, screen="signin",
+                      params={"session": sid if re.fullmatch(r"[0-9a-f]{16}", sid or "") else "", "user": u, "ip": a, "device": dv})
+
+
+def on_login(user, ip, recovery=False, agent="", sid=""):
+    """Called after a successful sign-in. sid: the first 16 characters of the session's stored key (7.9.77)."""
     try:
         state = learn(user, ip)
+        device = device_of(agent)
+        dstate = learn_device(user, device)
         cfg = get()
-        if not cfg["enabled"]:
-            return
         reasons = []
         if recovery:
             reasons.append("a recovery code was used")
         if state == "new":
             reasons.append("from an address this account has not used before")
-        elif cfg["mode"] == "all" and state != "first":
+        if dstate == "new" and state != "first":
+            reasons.append(f"from a browser this account has not used before ({device})")
+        if reasons and cfg.get("phone", True):
+            try:
+                phone_event(user, ip, device, sid, reasons)
+            except Exception as e:
+                audit("system", "-", "signin_notice_failed", error=("phone: " + str(e))[:200])
+        if not cfg["enabled"]:
+            return
+        if not reasons and cfg["mode"] == "all" and state != "first":
             reasons.append("sign-in")
         if not reasons:
             return

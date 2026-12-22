@@ -377,8 +377,38 @@ def view(row, read):
             "created": ts, "actor": None, "result": None, "request_id": None, "read": bool(read), "muted": bool(muted)}
 
 
+def owner_user(owner):
+    """7.9.77: the account behind an owner: a phone's person, or the web person ("web:NAME"); None when unknown."""
+    if owner.startswith("web:"):
+        return owner[4:]
+    try:
+        import mobile
+        p = mobile.load()["phones"].get(owner)
+        return p["user"] if isinstance(p, dict) else None
+    except Exception:
+        return None
+
+
+def visible(owner):
+    """7.9.77: a WHERE part (and its values) for the events this owner may see. A sign-in event names an account and the
+    address it came from, so only administrators see everyone's; anyone else sees their own account's only."""
+    u = owner_user(owner)
+    try:
+        import auth, roles
+        admin = u is not None and roles.role_of(auth.load_users().get(u)) == "admin"
+    except Exception:
+        admin = False
+    if admin:
+        return "1=1", []
+    if u is None:
+        return "e.type != 'signin_new'", []
+    return "(e.type != 'signin_new' OR e.tname = ?)", [u]
+
+
 def counts(owner):
-    unread = q("SELECT COUNT(*), COALESCE(SUM(severity='critical'),0) FROM events e WHERE e.muted=0 AND NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)", (owner,))[0]
+    vw, va = visible(owner)
+    unread = q("SELECT COUNT(*), COALESCE(SUM(severity='critical'),0) FROM events e WHERE e.muted=0 AND " + vw +   # nosec B608: fixed pieces, values bound
+               " AND NOT EXISTS (SELECT 1 FROM event_read r WHERE r.owner=? AND r.seq=e.seq)", va + [owner])[0]
     latest = q("SELECT COALESCE(MAX(seq),0) FROM events")[0][0]
     return {"unread": unread[0], "unread_critical": int(unread[1]), "latest_seq": latest}
 
@@ -422,6 +452,8 @@ def notifications(request: Request, user: str = Depends(current_user), severity:
     sweep()
     owner = who(request, user)
     where, args = [], [owner]
+    vw, va = visible(owner)                  # 7.9.77: others' sign-ins for administrators only
+    where.append(vw); args += va
     sevs = [s for s in severity.split(",") if s]
     if any(s not in SEV for s in sevs):
         raise HTTPException(400, "severity must be a comma list of: " + ", ".join(SEV))
