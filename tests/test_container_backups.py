@@ -24,7 +24,8 @@ root = tempfile.mkdtemp(prefix="cb-")
 dest, state, vols, stacks = (os.path.join(root, x) for x in ("dest", "state", "volumes", "stacks"))
 for x in (dest, state, vols, stacks):
     os.makedirs(x)
-H.update(LOCAL_DEST=dest, STATE=state, CLOCK=state + "/cbackup.lock", CONF=state + "/backup.json", VOL_ROOT=vols, STACKS_DIR=stacks)
+H.update(MIN_FREE=1024 * 1024, RESTORE_MARGIN=1024 * 1024,   # 7.9.80: the test machine's own free space is not what is tested here
+         LOCAL_DEST=dest, STATE=state, CLOCK=state + "/cbackup.lock", CONF=state + "/backup.json", VOL_ROOT=vols, STACKS_DIR=stacks)
 # tar as an ordinary user cannot give files to other owners: the test leaves those two flags out (root keeps them)
 shim = os.path.join(root, "tar"); open(shim, "w").write('#!/bin/sh\nfor a; do shift; case "$a" in --same-owner|--numeric-owner) ;; *) set -- "$@" "$a";; esac; done\nexec /usr/bin/tar "$@"\n')
 os.chmod(shim, 0o755)

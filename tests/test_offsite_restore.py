@@ -20,7 +20,8 @@ H["die"] = lambda msg, code=2: (_ for _ in ()).throw(Refused(msg, code))
 base = os.path.join(d, "offsite")
 for k, v in (("DIR", base), ("KEY", base + "/id_ed25519"), ("KNOWN", base + "/known_hosts"), ("CONF", base + "/config.json"),
              ("LAST", base + "/last.json"), ("HIST", base + "/history.json"), ("LOCK", base + "/run.lock"),
-             ("RKEY", base + "/restore_ed25519"), ("FETCHED", base + "/fetched.json")):
+             ("RKEY", base + "/restore_ed25519"), ("FETCHED", base + "/fetched.json"),
+             ("FETCH_HEADROOM", 1024 * 1024)):      # 7.9.80: the test machine's own free space is not what is tested here
     H[k] = v
 dest = os.path.join(d, "backups"); os.makedirs(dest)
 GOOD = gzip.compress(os.urandom(3000), 1)

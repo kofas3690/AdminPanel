@@ -24,7 +24,9 @@ for f in (fake_tar, fake_ctl): os.chmod(f, 0o755)
 src = open(HELPER).read()
 for a, b in (('STATE = "/var/lib/adminpanel"', f'STATE = "{S}"'), ('LOCAL_DEST = "/var/backups/adminpanel"', f'LOCAL_DEST = "{D}"'),
              ('SYSTEMCTL = "/usr/bin/systemctl"', f'SYSTEMCTL = "{fake_ctl}"'), ('TAR = "/usr/bin/tar"', f'TAR = "{fake_tar}"'),
-             ('SHARES = "/var/lib/adminpanel/shares.json"', f'SHARES = "{S}/shares.json"'), ("#!/usr/bin/python3 -I", "#!/usr/bin/python3")):
+             ('SHARES = "/var/lib/adminpanel/shares.json"', f'SHARES = "{S}/shares.json"'), ("#!/usr/bin/python3 -I", "#!/usr/bin/python3"),
+             # 7.9.80: the test machine's own free space is not what is tested here (a small VM had less than 500 MB in /tmp)
+             ("MIN_FREE = 500 * 1024 * 1024", "MIN_FREE = 1024 * 1024")):
     assert a in src, a; src = src.replace(a, b)
 H = T + "/helper"; open(H, "w").write(src); os.chmod(H, 0o755)
 json.dump({"schedule": "daily", "hour": 3, "keep": 2, "sources": [SRC], "dest": "local"}, open(S + "/backup.json", "w"))

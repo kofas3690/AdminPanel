@@ -49,6 +49,7 @@ FP_RE = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 DEFAULT = {"enabled": False, "host": "", "port": 22, "user": "", "path": "", "hour": 4, "mirror": True, "bwlimit_kb": 0, "rrsync": True}
 MAX_HIST = 30
+FETCH_HEADROOM = 256 * 1024 * 1024          # free space left over after bringing a backup back (7.9.80: named, so tests can lower it)
 
 
 def die(msg, code=2):
@@ -470,7 +471,7 @@ def _fetch_locked(c, name, by):
     size = there[name]["size"]
     entry["size"] = size
     free = shutil.disk_usage(dest).free
-    if size + 256 * 1024 * 1024 > free:
+    if size + FETCH_HEADROOM > free:
         return fail(f"Not enough free space in the backup place: it needs {size} bytes and has {free}.")
     print(f"Bringing back {name} ({size} bytes) from {remote(c)} into {dest}/", flush=True)
     tmp = tempfile.mkdtemp(prefix=".adminpanel-fetch-", dir=dest)
