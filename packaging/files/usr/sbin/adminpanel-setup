@@ -310,7 +310,7 @@ step_tls() {
     [ ! -f "$STATE/port-old" ] || chmod 644 "$STATE/port-old"
     # 7.9.55: a phone remembers both the panel's port and its certificate, so say when either changed
     if [ "$regen" = 1 ] && [ "$had_cert" = 1 ]; then
-        echo "NOTE: phones paired before now trust the old certificate. In the app: More, Servers, this server, Re-pair, and scan a new code from the panel's Mobile page."
+        echo "NOTE: this is a new certificate. Phones with AdminPanel Mobile 0.75.6 or newer keep their pairing: the panel proves to them that the new certificate is its own. An older app: More, Servers, the menu beside this server, Re-pair, and scan a new code from the panel's Panel access page."
     elif [ -n "$old" ] && [ "$old" != "$port" ] && [ "$kept" = "$old" ]; then
         echo "NOTE: port $old keeps working until $(date -d "@$until" '+%Y-%m-%d %H:%M' 2>/dev/null || echo "$until"), so phones (app 0.75.4 or newer) move to port $port by themselves, and a browser on the old address is shown the new one. To stop answering on port $old now: sudo adminpanel-setup tls-close-old"
     elif [ -n "$old" ] && [ "$old" != "$port" ]; then

@@ -143,13 +143,24 @@ once = [("updates.start", "update"), ("updates.start", "upgrade"), ("ping", None
 check(ops_seq == once * (1 if r2.status_code == 409 else 2), f"refresh, then install, then ask the version: {ops_seq}")
 check(ops.get("/api/remote/updates?host=0123abcd").json()["state"] == "done", "an operator may look")
 EV = lambda: E.q("SELECT type, severity, title, detail FROM events WHERE type LIKE 'fleet_update_%' ORDER BY seq")
-ev = EV()
+def wait_event(etype, after=0, limit=10):
+    """7.9.79: the job is marked finished a moment before its alert is recorded (the same thread, one step later), so on
+    a slow machine the alert could still be missing when the test looked; wait for it as wait_done() waits for the job."""
+    t = time.time()
+    while time.time() - t < limit:
+        ev = EV()
+        if len(ev) > after and ev[-1][0] == etype:
+            return ev
+        time.sleep(0.02)
+    return EV()
+ev = wait_event("fleet_update_done")
 check(ev and ev[-1][:3] == ("fleet_update_done", "ok", "debian1 updated to AdminPanel 6.61.0") and "boss" in ev[-1][3], f"6.62.2: an ok alert names the server and version: {ev[-1:]}")
 m = Machine(fail_kind="upgrade"); remote.call = m
+n_before = len(EV())
 boss.post("/api/remote/updates", json={"host": "0123abcd", "confirm": "debian1"})
 st = wait_done()
 check(st["state"] == "failed" and "Installing the updates failed" in st["error"] and "exit status 100" in st["error"] and st["tail"] == ["upgrade line"], f"a failed upgrade: said, with its last lines: {st}")
-ev = EV()
+ev = wait_event("fleet_update_failed", n_before)
 check(ev[-1][:3] == ("fleet_update_failed", "warning", "Updating debian1 failed") and "exit status 100" in ev[-1][3], f"6.62.2: a warning alert with the reason: {ev[-1:]}")
 m = Machine(fail_kind="update"); remote.call = m
 boss.post("/api/remote/updates", json={"host": "0123abcd", "confirm": "debian1"})
@@ -274,14 +285,15 @@ remote.call = many
 remote._batch.clear(); remote._batch.update(state="none")
 for h in ("0123abcd", "4567cdef", "89abcdef"):
     remote._jobs[h] = {"state": "done"}
+n_sched = len(EV())
 remote.run_scheduled("2026-12-13 03:00")
 b = wait_batch()
 last = boss.get(S).json()["last"]
 check(b["state"] == "finished" and b["names"] == ["debian1"] and b.get("scheduled") is True and b["by"] == "schedule", f"only the allowed one is updated: {b}")
 check(last["slot"] == "2026-12-13 03:00" and last["count"] == 1 and "Started: debian1." in last["note"] and "hub (not allowed there" in last["note"] and "member (did not answer" in last["note"], f"the others are named: {last}")
 check(remote.schedule.get("slot") == "2026-12-13 03:00", "the slot is marked run")
-ev = E.q("SELECT type, title, detail FROM events WHERE type LIKE 'fleet_update_%' ORDER BY seq")
-check(ev[-1][0] == "fleet_update_done" and "(on schedule)" in ev[-1][2], f"the result alert says it ran on schedule: {ev[-1:]}")
+ev = wait_event("fleet_update_done", n_sched)             # 7.9.79: the alert comes a moment after the job ends
+check(ev[-1][0] == "fleet_update_done" and "(on schedule)" in ev[-1][3], f"the result alert says it ran on schedule: {ev[-1:]}")
 # a machine older than 6.63.0 (no "allowed" in its answer) is named as such
 machines.update({"0123abcd": M2(allowed=None), "4567cdef": M2(allowed=False), "89abcdef": M2(allowed=False)})
 remote.run_scheduled("2026-12-14 03:00")

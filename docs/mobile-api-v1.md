@@ -702,3 +702,18 @@ A sign-in to the web panel from an address, or a browser, that the account has n
 - `target`: `{kind: "account", name: ACCOUNT}`. `deep_link`: `{screen: "signin", params: {session, user, ip, device}}`. `session` is the session's short id (16 hex characters, as on the web Security page), never the session itself; `device` is the browser's short name, such as `Firefox on Windows`.
 - **Who sees them:** an administrator's phone sees every account's; anyone else's phone sees only its own account's, in the list, the unread count and the push wake-up.
 - `POST /signins/not-me` `{event}` (an `evt_` id; Idempotency-Key): ends that session at once. The account's own phones may (also a look-only one: it only takes access away); an administrator on a full phone may for any account (capability `signin_end_any`). Answers `{ended, account, ip, next}`: `ended` is false when it was already signed out; `next` says to change the password and recovery codes on the web panel. A sign-in this phone may not see is a 404; another account's without `signin_end_any`, 403. Recorded in the audit log as `session_revoked` with `reason: "not me"` and the phone.
+
+## 52. A new certificate keeps the pairing (since 7.9.79, `features.cert_proof`)
+
+A phone pins the panel's certificate when it pairs. When the panel makes a new one (`adminpanel-setup tls` does when the old one is about to expire or lacks one of the server's addresses), the phone sees another fingerprint and refuses the connection, as it should. It can then ask the panel to prove the new certificate is its own:
+
+| Call | Who | Answer |
+|---|---|---|
+| `POST /cert/proof` `{phone_id, nonce}` | anyone (no sign-in: the phone does not trust this connection yet) | `{fingerprint, proof}` |
+
+- `phone_id`: the phone's id from pairing (12 hex characters). `nonce`: 32 to 64 lower-case hex characters, new each time.
+- `fingerprint`: the SHA-256 of the certificate this panel serves, upper-case hex, as in the pairing code.
+- `proof`: HMAC-SHA256 in lower-case hex. Key: the SHA-256 of the phone's token, as lower-case hex text (the panel stores exactly this). Message: `adminpanel-cert-proof-v1|PHONE_ID|NONCE|FINGERPRINT`.
+- The phone sends no token on this connection. It accepts the new certificate only when (1) `fingerprint` is the certificate it saw on this same connection and (2) `proof` is what it computes itself. Then it pins the new fingerprint and goes on as before. Anything else: it keeps refusing, and the person pairs again.
+- Why this is safe: someone in between, with a certificate of their own, cannot make a proof for it without the key, and relaying the panel's own proof does not help (it names the panel's certificate, not theirs). A new nonce each time means an old answer cannot be replayed.
+- A phone the panel does not know (unpaired, revoked, unused for 90 days, temporary access over): 404. Wrong phone ids count as failed attempts from that address (429 after 5 in 5 minutes). Each proof given is recorded in the audit log (`phone_cert_proof`).
