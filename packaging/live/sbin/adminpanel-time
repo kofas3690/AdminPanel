@@ -11,6 +11,7 @@ SYSTEMCTL = "/usr/bin/systemctl"
 HWCLOCK = "/usr/sbin/hwclock"
 CHRONYC = "/usr/bin/chronyc"
 SYSTEMD_RUN = "/usr/bin/systemd-run"
+DATE = "/usr/bin/date"
 TIME_SERVICES = ("chrony", "systemd-timesyncd", "ntpsec", "ntp", "openntpd")
 HOSTS = "/etc/hosts"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
@@ -282,6 +283,57 @@ def cmd_from_rtc():
     print(json.dumps({"ok": True, "hardware_clock": out.strip()[:60]}))
 
 
+# ---- 7.9.70: fix a clock that is far off. The panel compares the administrator's browser clock with this machine's on
+# every page; when they differ by more than 2 minutes it offers this. It sets the clock to the time the browser sent,
+# turns network time on (when a time service is installed) and saves the time to the hardware clock, so a reboot keeps it.
+INSTALLED = (("chrony", ("/usr/sbin/chronyd",)),
+             ("systemd-timesyncd", ("/usr/lib/systemd/systemd-timesyncd", "/lib/systemd/systemd-timesyncd")),
+             ("ntpsec", ("/usr/sbin/ntpd",)), ("openntpd", ("/usr/sbin/openntpd",)))
+
+
+def installed_time_service():
+    """The time service installed here (running or not), or ''."""
+    for name, paths in INSTALLED:
+        if any(os.path.exists(p) for p in paths):
+            return name
+    return ""
+
+
+def _job(args, name, desc):
+    """Runs one clock-changing step as a short systemd job of its own: the panel's service runs with ProtectClock=yes,
+    which takes the right to change the clock from it and from everything it starts (see cmd_from_rtc). True if it worked."""
+    if os.path.exists(SYSTEMD_RUN) and os.path.isdir("/run/systemd/system"):
+        args = [SYSTEMD_RUN, "--wait", "--pipe", "--quiet", "--collect", f"--unit=adminpanel-{name}-{os.getpid()}", f"--description=AdminPanel: {desc}", *args]
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=30, env=ENV, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "did not answer"
+    return r.returncode == 0, (r.stderr or r.stdout).strip()[:200]
+
+
+def cmd_fix(value):
+    import time
+    if not re.fullmatch(r"\d{10}", value or ""):
+        die("usage: fix SECONDS (the time to set, in seconds since 1970)")
+    t = int(value)
+    if not 2024 <= time.gmtime(t).tm_year <= 2100:
+        die("That is not a plausible time; the clock was not changed.")
+    ok, err = _job([DATE, "-u", "-s", f"@{t}"], "settime", "set the clock to the administrator's time")
+    if not ok:
+        die("The clock could not be set: " + (err or "date failed"), 1)
+    svc = installed_time_service()
+    ntp = "missing"
+    if svc:
+        r = subprocess.run([TIMEDATECTL, "set-ntp", "true"], capture_output=True, text=True, timeout=30, env=ENV, stdin=subprocess.DEVNULL)
+        ntp = "on" if r.returncode == 0 else "failed"
+        if svc == "chrony" and os.path.exists(CHRONYC):
+            subprocess.run([CHRONYC, "makestep"], capture_output=True, text=True, timeout=10, env=ENV, stdin=subprocess.DEVNULL)
+    rtc = False
+    if os.path.exists(HWCLOCK):
+        rtc, _ = _job([HWCLOCK, "--systohc"], "systohc", "save the clock to the hardware clock")
+    print(json.dumps({"ok": True, "set": t, "ntp": ntp, "service": svc, "rtc": rtc}))
+
+
 def main():
     a = sys.argv[1:]
     if len(a) == 2 and a[0] == "timezone":
@@ -301,9 +353,11 @@ def main():
             return cmd_servers(a[2:])
         if a[1:] == ["show"]:
             return print(json.dumps(servers_now()))
+    if len(a) == 2 and a[0] == "fix":                # 7.9.70
+        return cmd_fix(a[1])
     if a == ["check"]:
         return print(json.dumps({"ok": True, "timedatectl": os.path.exists(TIMEDATECTL)}))
-    die("usage: timezone ZONE | ntp on|off | hostname NAME | resync | from-rtc | servers set NAME... | servers clear | servers show | check")
+    die("usage: timezone ZONE | ntp on|off | hostname NAME | resync | from-rtc | servers set NAME... | servers clear | servers show | fix SECONDS | check")
 
 
 main()

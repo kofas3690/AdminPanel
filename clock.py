@@ -3,6 +3,7 @@
 Reading uses timedatectl as the panel's own account, which needs no privileges. Changing goes through a root
 helper that re-checks every value. The time itself is never set by hand: with network time on, the machine
 keeps it right, and a hand-set time is a common cause of certificate and login trouble.
+(7.9.70: one exception, POST /fix, when the clock is far off and network time could not correct it: see fix().)
 """
 import json, re, socket, subprocess, time
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -139,3 +140,39 @@ def set_servers(body: Servers, request: Request, user: str = Depends(current_use
 def from_rtc(request: Request, user: str = Depends(current_user)):
     """6.65.0: set the clock from the hardware clock; the helper refuses while network time has synchronized it."""
     return call(request, user, "clock_from_rtc", "-", "from-rtc")
+
+
+# ---- 7.9.70: fix a clock that is far off ----
+FIX_MIN = 60          # seconds: closer than this, nothing is changed (a page shows the offer only past 2 minutes)
+
+
+class Fix(BaseModel):
+    now: int = Field(ge=1704067200000, le=4102444800000)   # the browser's clock, milliseconds since 1970 (2024 to 2100)
+
+
+@router.post("/fix")
+def fix(body: Fix, request: Request, user: str = Depends(current_user)):
+    """Set this machine's clock to the administrator's browser clock, turn network time on, and save the time to the
+    hardware clock. Every page compares the two clocks and offers this when they differ by more than 2 minutes
+    (static/clockfix.js), because a clock hours off breaks package updates ("Release file is not valid yet"), sign-in
+    codes and certificates, and network time alone may not fix it (no time service, or the hardware clock is wrong too).
+    Administrators only (roles.ADMIN_WRITE). The helper checks the time again and sets it through a systemd job."""
+    target = body.now / 1000
+    off = target - time.time()
+    if abs(off) < FIX_MIN:
+        raise HTTPException(409, "This machine's clock is already within a minute of your computer's; nothing was changed.")
+    try:
+        r = subprocess.run([SUDO, "-n", HELPER, "fix", str(int(round(target)))], capture_output=True, text=True, timeout=60,
+                           env=ENV, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "The helper took too long to answer")
+    ok = r.returncode == 0
+    audit(user, request.client.host, "clock_fix", target=f"{'+' if off > 0 else '-'}{abs(int(off))} s", ok=ok,
+          **({} if ok else {"error": (r.stderr or r.stdout).strip()[:200]}))
+    if not ok:
+        raise HTTPException(400, ((r.stderr or r.stdout).strip() or "The helper failed")[:300])
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = {}
+    return {"ok": True, "offset": int(round(off)), "ntp": out.get("ntp", ""), "service": out.get("service", ""), "rtc": bool(out.get("rtc"))}

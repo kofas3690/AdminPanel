@@ -606,3 +606,12 @@ button, a.btn { box-shadow: var(--rim); }
 @media (max-width: 900px) {
   aside.side { background: var(--panel-solid); }   /* the phone menu slides over the page: solid, as before */
 }
+
+/* ---------- 7.9.70: the clock is far off (static/clockfix.js) ---------- */
+.clockfix { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 14px; padding: 14px 16px; margin: 0 0 18px;
+  background: color-mix(in srgb, var(--warn) 9%, var(--panel-solid)); box-shadow: var(--glass-edge); }
+.clockfix b { color: var(--warn); font-size: 15px; }
+.clockfix.done { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--panel-solid)); } .clockfix.done b { color: var(--ok); }
+.clockfix p { margin: 6px 0; }
+.clockfix .cfrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.clockfix .cfmsg { font-size: 12.5px; margin-bottom: 0; }

@@ -181,10 +181,19 @@
     { const t = document.createElement("script"); t.src = "/tour.js"; t.defer = true; document.head.appendChild(t); }   // 7.9.65: tours
     window.dispatchEvent(new Event("resize"));   // lets the terminal re-measure its new width
 
+    const sent = Date.now();
     fetch("/api/system").then(async (r) => {
       if (r.status === 401) { location.href = "/login.html"; return; }
       if (!r.ok) return;
+      const got = Date.now();
       const d = await r.json();
+      // 7.9.70: this computer's clock against the server's (the middle of the request, so the trip does not count).
+      // Past 2 minutes, /clockfix.js says so on every page and offers to fix it; it is loaded only then.
+      const skew = (sent + got) / 2000 - d.time;
+      if (typeof d.time === "number" && Math.abs(skew) > 120 && got - sent < 10000) {
+        window.AP_CLOCK = { skew: skew, admin: !d.panel_role || d.panel_role === "admin", family: d.os_family || "" };
+        const t = document.createElement("script"); t.src = "/clockfix.js"; t.defer = true; document.head.appendChild(t);
+      }
       bu.textContent = d.panel_user + "@";
       bh.textContent = d.hostname;
       who.textContent = "Signed in as " + d.panel_user + (d.panel_role && d.panel_role !== "admin" ? " (" + d.panel_role + ")" : "");

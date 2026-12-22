@@ -263,7 +263,8 @@ def summary(request: Request, user: str = Depends(current_user)):
     if sc:
         act = sc[1]
         out["alerts"] = {"critical": sum(a["severity"] == "critical" for a in act), "warning": sum(a["severity"] == "warning" for a in act),
-                         "top": [{"severity": a["severity"], "title": a["title"], "detail": a.get("detail", "")[:200]} for a in act[:5]]}
+                         "top": [{"severity": a["severity"], "title": a["title"], "detail": a.get("detail", "")[:200],
+                                  "link": str(a.get("link") or "")[:200]} for a in act[:5]]}   # 7.9.70: the app opens the screen for it
     else:
         out["alerts"] = None
     b = part(backupcheck.brief)
