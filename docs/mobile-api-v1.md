@@ -295,6 +295,16 @@ Capabilities: `features.freespace` is true. Any phone that may view can read it.
 
 The answer is kept for 30 seconds on the server because the root helper asks apt. A helper that fails answers 400, 500 or 504 with a reason in the usual error envelope.
 
+**Since 7.9.81 (`features.freespace_clean`):** three more ideas, `kits` (AdminPanel's own unpacked update kits), `crash` (crash reports in /var/crash) and `old_snaps` (old snap versions); each is listed only when there is something (so a server with none of them still sends the four ideas from before). Every idea has `cleanable`: true when this phone may clean it here. That is the safe ones, `apt_cache`, `kits` and `crash`, when there is something to clean, for administrators on a full phone (capability `freespace_clean`; admin-only on the web too).
+
+| Call | Who | Answer |
+|---|---|---|
+| `POST /freespace/clean` `{what}` | `freespace_clean`; Idempotency-Key | `{result, freed_bytes, free}` |
+
+`what` is `apt_cache`, `kits` or `crash`. Packages, snaps and the volume stay on the web panel. One cleanup at a time on a server (409 while another runs, also one started on the web). Recorded in the audit log as `freespace_apt_clean`, `freespace_kits_clean` or `freespace_crash_clean`, with the phone. The next `GET /freespace` reads the disk again.
+
+The disk warnings the phone gets (`disk_high` events) gained two in 7.9.81: on disks of 8 GB or more, less than 1 GB free is a warning and less than 500 MB critical, whatever the percentage; and `/ is filling up: full in about N`, when the main disk grew by at least 2 points over the last day and would be full within 3 days at that rate (critical within 12 hours). Its target name is `/`.
+
 ## 22. Browsing and restoring backups from the phone (since 6.31.0)
 Capabilities: `capabilities.restore` and `features.restore`. Restoring reads what is inside the backups, so it is **off by default**. An administrator turns it on in the web panel (Backups, "Let administrators browse and restore copies from the phone app"). Only an administrator on a full phone gets it, and an unreadable switch means off. Nothing here can put a file back over a live file: a restore copies files into a protected restored folder that only root can open, and the phone cannot download them. Putting a file back is done on the server's console (see the Backups page).
 

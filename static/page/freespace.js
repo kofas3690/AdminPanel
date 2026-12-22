@@ -27,6 +27,16 @@
       card("Package cache", bytes(d.apt_cache_bytes)),
       card("System journal", bytes(d.journal_bytes)),
       card("Removable packages", rem.length ? rem.length + " (" + bytes(remBytes) + ")" : "none"));
+    // 7.9.81: unpacked update kits, crash reports and old snap versions
+    const kits = d.kits_bytes || 0, crash = d.crash_bytes || 0, snaps = d.old_snaps || [];
+    const snapBytes = snaps.reduce((a, s) => a + (s.bytes || 0), 0);
+    $("do_kits").disabled = busy || kits < 1024 * 1024;
+    $("do_kits").textContent = "Empty the kit folders (" + bytes(kits) + ")";
+    $("crashtext").textContent = "Reports the system keeps in /var/crash after a program crashed: " + (d.crash_count || 0) + " (" + bytes(crash) + "). Once read or sent, they are not needed.";
+    $("do_crash").disabled = busy || !d.crash_count;
+    $("b_snaps").hidden = !snaps.length;
+    $("snaptext").textContent = "snapd keeps the previous version of each snap: " + snaps.map((s) => s.name + " " + s.rev).join(", ") + " (" + bytes(snapBytes) + "). The versions in use stay.";
+    $("do_snaps").disabled = busy || !snaps.length;
     $("do_cache").disabled = busy || d.apt_cache_bytes < 1024 * 1024;
     $("do_cache").textContent = "Clean the package cache (" + bytes(d.apt_cache_bytes) + ")";
 
@@ -80,6 +90,9 @@
 
   $("do_cache").onclick = () => act("apt-clean", "Delete the downloaded package files? They are only a cache.", $("do_cache"));
   $("do_pkgs").onclick = () => act("autoremove", "Remove " + ((data && data.removable) ? data.removable.length : 0) + " unused package(s) for good (purge, including their settings)?", $("do_pkgs"));
+  $("do_kits").onclick = () => act("kits-clean", "Empty the folders of unpacked update kits? They are unpacked again when needed.", $("do_kits"));
+  $("do_crash").onclick = () => act("crash-clean", "Delete the crash reports in /var/crash?", $("do_crash"));
+  $("do_snaps").onclick = () => act("snap-old", "Remove the old, unused versions of your snaps? The versions in use stay.", $("do_snaps"));
   $("do_grow").onclick = () => act("grow-root", "Grow the root volume into the unused space? This is safe while the system runs, but cannot be undone.", $("do_grow"));
   load();
 })();

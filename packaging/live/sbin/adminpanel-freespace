@@ -9,6 +9,14 @@ Reports what can safely be reclaimed and does three fixed things, nothing else:
   grow-root     lvextend -r -l +100%FREE on the logical volume that holds / when its volume group has unused space
 The caller never sends a package name, a path or a command line.
 
+7.9.81, three more, each with fixed places only:
+  kits-clean    empties AdminPanel's own unpacked update kits (~/.cache/adminpanel-kits of each person, and root's):
+                tools/apply-kit.sh unpacks each kit there and unpacks it again whenever it is needed
+  crash-clean   deletes crash reports in /var/crash (Ubuntu's apport keeps them until they are sent or deleted)
+  snap-old      removes the old, disabled versions snapd keeps of each snap (`snap remove NAME --revision=N`, only for
+                revisions `snap list --all` marks disabled: the one in use is never touched)
+Symbolic links are never followed: a link where a folder should be is left alone (and not counted).
+
 7.3.1, Fedora and the RHEL family: the same three, with dnf. apt-clean runs `dnf clean packages` (the downloaded .rpm
 files; the package lists stay), and autoremove runs `dnf -y autoremove` after its dry run (--assumeno), with Fedora's
 names added to the protected set. dnf itself never removes the running kernel. The action names stay the same."""
@@ -28,6 +36,14 @@ JOURNAL_DIRS = ("/var/log/journal", "/run/log/journal")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 MIN_GROW = 100 * 1024 * 1024        # do not bother for less than 100 MB
+HOMES = "/home"                      # 7.9.81: the people's folders, for ~/.cache/adminpanel-kits
+ROOT_HOME = "/root"
+KITS = (".cache", "adminpanel-kits")
+CRASH_DIR = "/var/crash"
+CRASH_ENDS = (".crash", ".upload", ".uploaded")
+SNAP = "/usr/bin/snap"
+SNAPS_DIR = "/var/lib/snapd/snaps"
+SNAP_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 PROTECTED_NAMES = {"sudo", "apt", "dpkg", "bash", "coreutils", "util-linux", "login", "passwd", "base-files", "libc6", "openssl",
                    "ca-certificates", "lvm2", "e2fsprogs", "xfsprogs", "cryptsetup", "mdadm", "ufw", "iptables", "nftables", "netplan.io",
                    "network-manager", "ifupdown", "python3", "python3-minimal", "docker.io"}
@@ -184,6 +200,48 @@ def root_lv():
     return None
 
 
+def kit_dirs():
+    """7.9.81: the existing kit folders: <home>/.cache/adminpanel-kits for each real folder in /home, and root's. Nothing
+    on the way may be a symbolic link."""
+    homes = [ROOT_HOME]
+    try:
+        homes += [e.path for e in os.scandir(HOMES) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        pass
+    out = []
+    for h in homes:
+        a = os.path.join(h, KITS[0])
+        b = os.path.join(a, KITS[1])
+        if os.path.isdir(h) and not os.path.islink(h) and os.path.isdir(a) and not os.path.islink(a) and os.path.isdir(b) and not os.path.islink(b):
+            out.append(b)
+    return out
+
+
+def crash_files():
+    try:
+        return [e.path for e in os.scandir(CRASH_DIR) if e.is_file(follow_symlinks=False) and e.name.endswith(CRASH_ENDS)]
+    except OSError:
+        return []
+
+
+def old_snaps():
+    """[{name, rev, bytes}] for the revisions `snap list --all` marks disabled; [] without snapd."""
+    if not os.path.exists(SNAP):
+        return []
+    r = run([SNAP, "list", "--all"], 60)
+    out = []
+    for line in (r.stdout or "").splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 6 and "disabled" in f[-1].split(",") and SNAP_NAME.fullmatch(f[0]) and f[2].isdigit():
+            p = os.path.join(SNAPS_DIR, f"{f[0]}_{f[2]}.snap")
+            try:
+                size = os.lstat(p).st_blocks * 512 if not os.path.islink(p) else 0
+            except OSError:
+                size = 0
+            out.append({"name": f[0], "rev": f[2], "bytes": size})
+    return out
+
+
 def cmd_status():
     du = shutil.disk_usage("/")
     cache = folder_bytes(ARCHIVES) if os.path.isdir(ARCHIVES) else 0
@@ -192,8 +250,16 @@ def cmd_status():
                     for d in os.listdir(c) if os.path.isdir(os.path.join(c, d, "packages")))
     journal = sum(folder_bytes(d) for d in JOURNAL_DIRS if os.path.isdir(d))
     pk, why = removable()
+    crash = 0
+    for p in crash_files():
+        try:
+            crash += os.lstat(p).st_blocks * 512
+        except OSError:
+            pass
     print(json.dumps({"tool": "dnf" if fedora() else "apt", "total": du.total, "free": du.free, "apt_cache_bytes": cache, "journal_bytes": journal,
-                      "removable": pk, "removable_error": why, "running_kernel": running_kernel(), "lvm": root_lv()}))
+                      "removable": pk, "removable_error": why, "running_kernel": running_kernel(), "lvm": root_lv(),
+                      "kits_bytes": sum(folder_bytes(d) for d in kit_dirs()), "crash_bytes": crash, "crash_count": len(crash_files()),
+                      "old_snaps": old_snaps()}))
 
 
 def free_now():
@@ -251,6 +317,47 @@ def cmd_autoremove():
     done("Removed %d unused package%s." % (len(pk), "" if len(pk) == 1 else "s"), before, {"removed": [p["name"] for p in pk][:50]})
 
 
+def cmd_kits_clean():
+    """7.9.81: empty each kit folder (the folder itself stays). A link inside is removed as a link, never followed."""
+    before, n = free_now(), 0
+    for d in kit_dirs():
+        for e in os.scandir(d):
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    shutil.rmtree(e.path)
+                else:
+                    os.unlink(e.path)
+                n += 1
+            except OSError:
+                pass
+    done("Removed %d unpacked update kit%s." % (n, "" if n == 1 else "s") if n else "No unpacked update kits.", before)
+
+
+def cmd_crash_clean():
+    before, n = free_now(), 0
+    for p in crash_files():
+        try:
+            os.unlink(p)
+            n += 1
+        except OSError:
+            pass
+    done("Deleted %d crash report%s." % (n, "" if n == 1 else "s") if n else "No crash reports.", before)
+
+
+def cmd_snap_old():
+    old = old_snaps()
+    if not old:
+        return print(json.dumps({"result": "No old snap versions.", "freed_bytes": 0, "free": free_now(), "removed": []}))
+    before, gone, failed = free_now(), [], []
+    for s in old:
+        r = run([SNAP, "remove", s["name"], "--revision=" + s["rev"]], 300)
+        (gone if r.returncode == 0 else failed).append(f"{s['name']} {s['rev']}")
+    if failed and not gone:
+        die("snap could not remove the old versions: " + ", ".join(failed[:6]), 1)
+    done("Removed %d old snap version%s." % (len(gone), "" if len(gone) == 1 else "s") + (" Could not remove: " + ", ".join(failed[:6]) + "." if failed else ""),
+         before, {"removed": gone[:50]})
+
+
 def cmd_grow_root():
     lv = root_lv()
     if lv is None:
@@ -278,7 +385,13 @@ def main():
         return cmd_autoremove()
     if a == ["grow-root"]:
         return cmd_grow_root()
-    die("usage: status | apt-clean | autoremove | grow-root | check")
+    if a == ["kits-clean"]:
+        return cmd_kits_clean()
+    if a == ["crash-clean"]:
+        return cmd_crash_clean()
+    if a == ["snap-old"]:
+        return cmd_snap_old()
+    die("usage: status | apt-clean | autoremove | grow-root | kits-clean | crash-clean | snap-old | check")
 
 
 if __name__ == "__main__":

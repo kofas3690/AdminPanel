@@ -58,12 +58,66 @@ def disk_alerts(cfg):
                             "detail": f"Only {u['inodes_free']:,} more files can be created on {m['device']}, even though space may remain. Look for a folder with millions of small files (sessions, mail queue, caches).",
                             "link": "/usage.html"})
         sev = "critical" if u["percent"] >= cfg["disk_crit"] else "warning" if u["percent"] >= cfg["disk_warn"] else None
-        if sev:
-            out.append({"id": "disk:" + m["mount"], "severity": sev, "kind": "disk",
-                        "title": f"{m['mount']} is {u['percent']:.0f}% full",
-                        "detail": f"{u['free'] / 1e9:.1f} GB free of {u['total'] / 1e9:.1f} GB on {m['device']}.",
-                        "link": "/storage.html"})
+        low = None
+        if u["total"] >= LOW_FREE_MIN_DISK:      # 7.9.81: too little room left, whatever the percentage says
+            low = "critical" if u["free"] < LOW_FREE_CRIT else "warning" if u["free"] < LOW_FREE_WARN else None
+        worst = "critical" if "critical" in (sev, low) else "warning" if "warning" in (sev, low) else None
+        if worst:
+            free = f"{u['free'] / 1e9:.1f} GB" if u["free"] >= 1e9 else f"{u['free'] / 1e6:.0f} MB"
+            out.append({"id": "disk:" + m["mount"], "severity": worst, "kind": "disk",
+                        "title": f"{m['mount']} is {u['percent']:.0f}% full" if sev else f"{m['mount']} has only {free} free",
+                        "detail": f"{free} free of {u['total'] / 1e9:.1f} GB on {m['device']}."
+                                  + (" Backups and updates stop below 500 MB." if u["free"] < LOW_FREE_CRIT else "")
+                                  + (" See what can go on Free up space." if m["mount"] == "/" else ""),
+                        "link": "/freespace.html" if m["mount"] == "/" else "/storage.html"})
     return out
+
+
+def fill_rate(points):
+    """7.9.81: (percent now, percentage points per second) from the main disk's samples [(t, percent)], by a straight
+    line through them; None when there are too few, they span under 12 hours, or it is not growing by 2 points."""
+    pts = [(t, d) for t, d in points if d is not None]
+    if len(pts) < 6 or pts[-1][0] - pts[0][0] < FILL_MIN_SPAN:
+        return None
+    n = len(pts)
+    mt, md = sum(t for t, _ in pts) / n, sum(d for _, d in pts) / n
+    var = sum((t - mt) ** 2 for t, _ in pts)
+    if var <= 0:
+        return None
+    slope = sum((t - mt) * (d - md) for t, d in pts) / var
+    rise = slope * (pts[-1][0] - pts[0][0])
+    if slope <= 0 or rise < FILL_MIN_RISE:
+        return None
+    return pts[-1][1], slope
+
+
+def words_for(seconds):
+    h = seconds / 3600
+    return f"{max(1, round(h))} hour{'s' if round(h) != 1 else ''}" if h < 36 else f"{round(h / 24)} days"
+
+
+def fill_alerts(cfg, now=None):
+    """7.9.81: the main disk is filling up fast enough to be full within 3 days."""
+    import metrics
+    now = int(now or time.time())
+    try:
+        _step, pts = metrics.series_between(now - 86400, now)
+        total = psutil.disk_usage("/").total
+    except Exception:
+        return []
+    fr = fill_rate([(p["t"], p["disk"]) for p in pts])
+    if not fr:
+        return []
+    pct, slope = fr
+    eta = (100 - pct) / slope
+    if eta > FILL_DAYS * 86400:
+        return []
+    per_day = slope * 86400 / 100 * total
+    return [{"id": "diskfill:/", "severity": "critical" if eta < FILL_CRIT_H * 3600 else "warning", "kind": "disk",
+             "title": f"/ is filling up: full in about {words_for(eta)}",
+             "detail": f"It is {pct:.0f}% full and growing by about {per_day / 1e9:.1f} GB a day. Look at what is growing on Disk usage, "
+                       "or free space on Free up space.",
+             "link": "/usage.html"}]
 
 
 def memory_alerts(cfg):
@@ -143,6 +197,12 @@ def backup_alerts(cfg):
 
 
 INODE_WARN, INODE_CRIT = 90, 97
+# 7.9.81: a disk can be short of room while its percentage still looks fine (a small disk at 84%). On disks of 8 GB or more,
+# less than 1 GB free is a warning, and less than 500 MB critical: backups and updates stop below that.
+LOW_FREE_WARN, LOW_FREE_CRIT, LOW_FREE_MIN_DISK = 10 ** 9, 500 * 1024 ** 2, 8 * 10 ** 9    # critical: the backup helper's own limit
+# 7.9.81: the main disk filling up: from the last day's samples (metrics.py), when it grew by at least 2 points and would
+# be full within 3 days at that rate (critical within 12 hours). It needs 12 hours of samples first.
+FILL_DAYS, FILL_CRIT_H, FILL_MIN_RISE, FILL_MIN_SPAN = 3, 12, 2.0, 12 * 3600
 
 
 def reboot_alerts(cfg):
@@ -262,7 +322,7 @@ def uptime_alerts(cfg):
 
 def scan():
     cfg = settings()
-    found = disk_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg) + container_backup_alerts(cfg) + offsite_alerts(cfg) + approval_alerts(cfg) + uptime_alerts(cfg) + hang_alerts(cfg)
+    found = disk_alerts(cfg) + fill_alerts(cfg) + memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg) + container_backup_alerts(cfg) + offsite_alerts(cfg) + approval_alerts(cfg) + uptime_alerts(cfg) + hang_alerts(cfg)
     active = [a for a in found if not a.get("muted")]
     active.sort(key=lambda a: (ORDER[a["severity"]], a["title"]))
     return cfg, active, [a for a in found if a.get("muted")]

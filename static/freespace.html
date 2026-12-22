@@ -37,6 +37,24 @@
   <p><button id="do_pkgs">Remove these packages</button></p>
 </div>
 
+<div class="box" id="b_kits">
+  <h3>Unpacked update kits</h3>
+  <p class="muted">AdminPanel's own update kits, unpacked in each person's <code>~/.cache/adminpanel-kits</code> when they were applied. They are unpacked again whenever they are needed, so emptying the folder is safe.</p>
+  <button id="do_kits">Empty the kit folders</button>
+</div>
+
+<div class="box" id="b_crash">
+  <h3>Crash reports</h3>
+  <p class="muted" id="crashtext">Reports the system keeps in <code>/var/crash</code> after a program crashed.</p>
+  <button id="do_crash">Delete the crash reports</button>
+</div>
+
+<div class="box" id="b_snaps" hidden>
+  <h3>Old snap versions</h3>
+  <p class="muted" id="snaptext"></p>
+  <button id="do_snaps">Remove the old versions</button>
+</div>
+
 <div class="box" id="b_journal">
   <h3>System journal</h3>
   <p class="muted" id="jtext"></p>

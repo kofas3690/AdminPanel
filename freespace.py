@@ -59,6 +59,21 @@ def autoremove(request: Request, user: str = Depends(current_user)):
     return action("autoremove", "freespace_autoremove", request, user, 960)
 
 
+@router.post("/kits-clean")                     # 7.9.81
+def kits_clean(request: Request, user: str = Depends(current_user)):
+    return action("kits-clean", "freespace_kits_clean", request, user, 180)
+
+
+@router.post("/crash-clean")                    # 7.9.81
+def crash_clean(request: Request, user: str = Depends(current_user)):
+    return action("crash-clean", "freespace_crash_clean", request, user, 120)
+
+
+@router.post("/snap-old")                       # 7.9.81
+def snap_old(request: Request, user: str = Depends(current_user)):
+    return action("snap-old", "freespace_snap_old", request, user, 960)
+
+
 @router.post("/grow-root")
 def grow_root(request: Request, user: str = Depends(current_user)):
     return action("grow-root", "freespace_grow_root", request, user, 660)
