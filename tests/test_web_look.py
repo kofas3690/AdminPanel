@@ -49,6 +49,17 @@ check(".menu-pop, .tour-card, .login-card { background: var(--pop-bg); }" in loo
 check("body .pill.different { color: #fff; }" in look, "the Kernel page's Different pill: white on amber")
 check("body .dbar .seg button.on" in look, "the Dashboard's chosen range is purple too (beats the page's own rule)")
 
+# 7.9.69: liquid glass, as the phone app 0.74.1
+j = css.index("7.9.69: liquid glass")
+liq = css[j:]
+check(j > i, "the liquid glass comes after the new look, so it wins")
+check("blur(6px) saturate(180%)" in liq and "--liquid: rgba(255, 255, 255, .055)" in liq and "--liquid: rgba(255, 255, 255, .40)" in liq,
+      "the bars are clear: a light blur with stronger colour, a thin fill")
+check(liq.count("--rim:") == 2 and "inset 1px 1px 0" in liq and "inset -1px -1px 0" in liq, "a bright rim at the top left and bottom right, in both themes")
+check("text-shadow: var(--halo)" in liq, "words on the bars have a halo")
+check("aside.side { background: var(--panel-solid); }" in liq.split("@media (max-width: 900px)")[1], "the phone menu stays solid")
+check(".menu-pop" not in liq and ".tour-card" not in liq, "pop-ups keep their nearly solid background")
+
 if fails:
     raise SystemExit(f"{len(fails)} failed")
 print("ALL OK")

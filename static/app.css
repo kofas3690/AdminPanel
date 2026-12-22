@@ -575,3 +575,34 @@ body .pill.different { color: #fff; }
 /* pop-ups (the Session menu, page tours, the sign-in box) are nearly solid: with the bars' see-through glass the page text
    under the Session menu showed through and ran into its own words (seen in the light theme) */
 .menu-pop, .tour-card, .login-card { background: var(--pop-bg); }
+
+/* ---------- 7.9.69: liquid glass, as the phone app 0.74.1 ----------
+   Clear instead of frosted: the bars only blur a little (with stronger colour, the "vibrancy"), and a bright rim
+   catches the light on the top left and the bottom right edges. Words on the bars get a soft halo so they stay
+   readable over what scrolls under them. Pop-ups stay nearly solid (7.9.68): clear ones let the page's words through. */
+:root {
+  --liquid: rgba(255, 255, 255, .055);
+  --rim: inset 1px 1px 0 rgba(255, 255, 255, .30), inset -1px -1px 0 rgba(255, 255, 255, .10);
+  --glass-edge: inset 1px 1px 0 rgba(255, 255, 255, .13), inset -1px -1px 0 rgba(255, 255, 255, .05);
+  --panel: rgba(255, 255, 255, .04);
+  --halo: 0 0 6px rgba(0, 0, 0, .55);
+}
+:root[data-theme="light"] {
+  --liquid: rgba(255, 255, 255, .40);
+  --rim: inset 1px 1px 0 rgba(255, 255, 255, .95), inset -1px -1px 0 rgba(255, 255, 255, .55);
+  --glass-edge: inset 1px 1px 0 rgba(255, 255, 255, .95), inset -1px -1px 0 rgba(255, 255, 255, .5), 0 6px 22px rgba(60, 30, 120, .06);
+  --panel: rgba(255, 255, 255, .55);
+  --halo: 0 0 6px rgba(255, 255, 255, .9);
+}
+.topbar, aside.side {
+  background: var(--liquid); box-shadow: var(--rim);
+  -webkit-backdrop-filter: blur(6px) saturate(180%); backdrop-filter: blur(6px) saturate(180%);
+}
+.topbar { border-bottom-color: transparent; }
+aside.side { border-right-color: transparent; }
+.topbar .brand, .nav h4 { text-shadow: var(--halo); }
+button, a.btn { box-shadow: var(--rim); }
+.nav a.on { box-shadow: inset 3px 0 0 var(--accent), var(--rim); }
+@media (max-width: 900px) {
+  aside.side { background: var(--panel-solid); }   /* the phone menu slides over the page: solid, as before */
+}
