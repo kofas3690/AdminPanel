@@ -76,6 +76,38 @@ def _learn(store, user, value):
         return state
 
 
+history = PersistentDict("signin_history")       # 7.9.95: user -> [{t, ip, browser, new_address, new_browser, recovery, sid}]
+HISTORY_DAYS, HISTORY_MAX = 90, 200
+
+
+def remember(user, ip, browser, state, dstate, recovery, sid, now=None):
+    """7.9.95: one line of the account's sign-in history (kept 90 days, at most 200 lines)."""
+    now = int(now or time.time())
+    row = {"t": now, "ip": clean(ip, 64), "browser": clean(browser, 60), "new_address": state == "new", "new_browser": dstate == "new" and state != "first",
+           "first": state == "first", "recovery": bool(recovery), "sid": (sid or "")[:16]}
+    with _lock:
+        lst = [r for r in (history.get(user) or []) if isinstance(r, dict) and r.get("t", 0) >= now - HISTORY_DAYS * 86400]
+        history[user] = (lst + [row])[-HISTORY_MAX:]
+
+
+def recent(user, limit=50, current_sid=""):
+    """7.9.95: the account's sign-ins, newest first: [{t, ip, browser, new_address, new_browser, first, recovery, session}],
+    session 'this' (the asking browser's), 'active' (still signed in) or 'ended'."""
+    import auth
+    live = {k[:16] for k, _ in auth.sessions.items()}
+    now = time.time()
+    out = []
+    for r in reversed(history.get(user) or []):
+        if not isinstance(r, dict) or r.get("t", 0) < now - HISTORY_DAYS * 86400:
+            continue
+        sid = r.get("sid") or ""
+        out.append({k: r.get(k) for k in ("t", "ip", "browser", "new_address", "new_browser", "first", "recovery")} |
+                   {"session": "this" if sid and sid == current_sid else "active" if sid in live else "ended"})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def known_list(user):
     """7.9.89: {addresses, browsers}: [{value, first, last}], most recently seen first."""
     def rows(store):
@@ -152,6 +184,10 @@ def on_login(user, ip, recovery=False, agent="", sid=""):
         state = learn(user, ip)
         device = device_of(agent)
         dstate = learn_device(user, device)
+        try:
+            remember(user, ip, device, state, dstate, recovery, sid)
+        except Exception:
+            pass
         cfg = get()
         reasons = []
         if recovery:

@@ -762,6 +762,7 @@ The addresses and browsers the phone's own account has signed in to the web pane
 | `POST /signins/known/forget {kind, value}` | any paired phone, also a look-only one; Idempotency-Key | the same, after forgetting |
 
 - `addresses` and `browsers`: `[{value, first, last}]`, most recently seen first. `first` and `last` are Unix seconds. A browser is named like "Firefox on Windows". At most 50 of each.
+- Since 7.9.95 (`features.signin_history`), the answer also carries `recent`: the account's last 30 sign-ins of the last 90 days, newest first. Each is `{t, ip, browser, new_address, new_browser, first, recovery, session}`, where `session` is `active` (still signed in) or `ended`.
 - Since 7.9.92, an administrator on a full phone (capability `signin_known_any`) can look at any account's lists. They pass `?account=NAME` to `GET /signins/known`, and `account` in the body of `forget`. Their answers also carry `accounts`, the names of every account. Others get 403 for another account, and an account that does not exist is 404. The audit row names the account.
 - `kind` is `address` or `browser`. 404 when it is not in the list. Forgetting only makes the notices more watchful, so a look-only phone may do it too. It is recorded in the audit log as `signin_known_forgotten`, with the phone.
 

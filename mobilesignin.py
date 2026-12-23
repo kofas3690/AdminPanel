@@ -78,7 +78,7 @@ def whose_known(request, user, account):
 def known_view(request, user, account=None):
     import signin_hooks
     acct = account or user
-    out = {"user": acct, **signin_hooks.known_list(acct)}
+    out = {"user": acct, **signin_hooks.known_list(acct), "recent": signin_hooks.recent(acct, limit=30)}   # 7.9.95: newest sign-ins
     if may_any(request, user):
         out["accounts"] = sorted(auth.load_users())
     return out
