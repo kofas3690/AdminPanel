@@ -119,17 +119,59 @@ else wn "visudo is not installed, so the sudoers files were not checked"; fi
 
 section "Tests"
 echo "      (tests run with: $PY)"
+# 7.9.82: several tests at a time: as many as the machine has cores (at least 2, since much of a test's time is waiting),
+# as long as the free memory allows about 200 MB each (a test peaks near 155 MB), at most 4; RELEASE_JOBS=N sets it. The ones that build packages or run the release tools, or use the repo's own data folder, run
+# alone after the others. A test that fails while others ran beside it is run once more on its own: if it passes then,
+# it counts as passed, with a WARN naming it (it may depend on timing). The results are listed in name order, as before.
+SERIAL=" test_apply_kit.py test_apt_publish.py test_build_noprompt.py test_ci_release.py test_dnf_repo.py test_osfamily.py test_release.py test_screenshots_tool.py test_rhel.py "
+jobs_for() {
+    local cores mem j
+    cores=$(nproc 2>/dev/null || echo 1)
+    mem=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || echo 200)
+    j=$cores; [ "$j" -lt 2 ] && j=2; [ $((mem / 200)) -lt "$j" ] && j=$((mem / 200)); [ "$j" -gt 4 ] && j=4; [ "$j" -lt 1 ] && j=1
+    echo "$j"
+}
+JOBS="${RELEASE_JOBS:-$(jobs_for)}"
+case "$JOBS" in ''|*[!0-9]*|0) JOBS=1 ;; esac
+TD="$TMPD/tests"; mkdir -p "$TD"
+run_one() {     # $1: the test file. Writes its output and exit code beside each other in $TD.
+    local t="$1" b; b="$(basename "$1")"
+    # 7.9.73: stdin from /dev/null, so nothing a test runs can ever stop at a password prompt (polkit and sudo ask only on a terminal)
+    PYTHONPATH=. timeout "$TLIMIT" "$PY" "$t" > "$TD/$b.out" 2>&1 </dev/null
+    echo $? > "$TD/$b.rc"
+}
 if ls tests/test_*.py >/dev/null 2>&1; then
-    for t in tests/test_*.py; do
-        # 7.9.73: stdin from /dev/null, so nothing a test runs can ever stop at a password prompt (polkit and sudo ask only on a terminal)
-        out="$(PYTHONPATH=. timeout 180 "$PY" "$t" 2>&1 </dev/null)"; rc=$?
-        if [ $rc -eq 0 ]; then ok "$(basename "$t")"
-        elif [ $rc -eq 77 ]; then wn "$(basename "$t") $(echo "$out" | tail -1)"
+    all=(tests/test_*.py); par=(); ser=()
+    for t in "${all[@]}"; do case "$SERIAL" in *" $(basename "$t") "*) ser+=("$t") ;; *) par+=("$t") ;; esac; done
+    total=${#all[@]}
+    echo "      ($total tests, $JOBS at a time; ${#ser[@]} of them alone at the end. RELEASE_JOBS=1 runs them one at a time)"
+    export -f run_one; export PY TD
+    TLIMIT=$([ "$JOBS" -gt 1 ] && echo 240 || echo 180); export TLIMIT
+    started=$(date +%s)
+    # progress, every 20 seconds while they run
+    ( while sleep 20; do n=$(ls "$TD"/*.rc 2>/dev/null | wc -l); [ "$n" -ge "$total" ] && break
+        printf '      ... %d of %d tests done (%d s)\n' "$n" "$total" $(( $(date +%s) - started )); done ) &
+    prog=$!
+    printf '%s\0' "${par[@]}" | xargs -0 -n 1 -P "$JOBS" bash -c 'run_one "$1"' _
+    for t in "${ser[@]}"; do run_one "$t"; done
+    kill "$prog" 2>/dev/null; wait "$prog" 2>/dev/null
+    printf '      (all %d run in %d s)\n' "$total" $(( $(date +%s) - started ))
+    for t in "${all[@]}"; do
+        b="$(basename "$t")"
+        rc="$(cat "$TD/$b.rc" 2>/dev/null || echo 1)"; out="$(cat "$TD/$b.out" 2>/dev/null)"
+        again=""
+        if [ "$rc" != 0 ] && [ "$rc" != 77 ] && [ "$JOBS" -gt 1 ] && [ -n "${SERIAL##*" $b "*}" ] && ! echo "$out" | grep -q "ModuleNotFoundError"; then
+            run_one "$t"; again="$(cat "$TD/$b.rc")"
+            [ "$again" = 0 ] && { rc=0; } || out="$(cat "$TD/$b.out")"
+        fi
+        if [ "$rc" = 0 ]; then
+            if [ "$again" = 0 ]; then wn "$b failed while other tests ran beside it, and passed on its own (it may depend on timing)"; else ok "$b"; fi
+        elif [ "$rc" = 77 ]; then wn "$b $(echo "$out" | tail -1)"
         elif echo "$out" | grep -q "ModuleNotFoundError"; then
             m="$(echo "$out" | grep -o "No module named '[^']*'" | tail -1)"
-            wn "$(basename "$t") skipped: $m (install it into the panel virtualenv: ./.venv/bin/pip install <name>)"
+            wn "$b skipped: $m (install it into the panel virtualenv: ./.venv/bin/pip install <name>)"
         else
-            bad "$(basename "$t")"
+            bad "$b"
             # 7.9.78: the lines that failed first (a test prints them as it goes), then its last line; the last lines alone
             # were often checks that passed
             { echo "$out" | grep -E '^(FAIL|Traceback|AssertionError|[A-Za-z]*Error)' | head -6; echo "$out" | tail -1; } | cut -c1-300 | sed 's/^/        /'
