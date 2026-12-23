@@ -764,3 +764,16 @@ The addresses and browsers the phone's own account has signed in to the web pane
 - `addresses` and `browsers`: `[{value, first, last}]`, most recently seen first. `first` and `last` are Unix seconds. A browser is named like "Firefox on Windows". At most 50 of each.
 - Since 7.9.92, an administrator on a full phone (capability `signin_known_any`) can look at any account's lists. They pass `?account=NAME` to `GET /signins/known`, and `account` in the body of `forget`. Their answers also carry `accounts`, the names of every account. Others get 403 for another account, and an account that does not exist is 404. The audit row names the account.
 - `kind` is `address` or `browser`. 404 when it is not in the list. Forgetting only makes the notices more watchful, so a look-only phone may do it too. It is recorded in the audit log as `signin_known_forgotten`, with the phone.
+
+## 55. The weekly report (since 7.9.94, `features.weekly_report`)
+
+The weekly report of 7.9.93: one message a week on the alert channels, with the disk forecast, services by memory, open alerts, the last backup and a waiting restart.
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /weeklyreport` | any phone that may view | `{enabled, day, hour, days, channels, last, subject, text}` |
+| `PUT /weeklyreport {enabled, day, hour}` | `weekly_report_manage` (administrators on a full phone); Idempotency-Key | the same |
+| `POST /weeklyreport/send` | `weekly_report_manage`; Idempotency-Key | `{sent_to, last}` |
+
+- `day` is 0 to 6, Monday first. `days` names them. `hour` is 0 to 23, server time. `last` is when it was last sent (Unix seconds), or null. `channels` lists the alert channels that are switched on. `subject` and `text` are what it would say now.
+- Send now with no channel switched on is a 400 that says so. Both changes are recorded in the audit log as on the web, with the phone. It is never sent twice within 6 days by itself; Send now always sends.

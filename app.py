@@ -40,6 +40,7 @@ import mobileselfupdate                  # update this server from the phone (v1
 import mobilefleetsched                  # scheduled updates of the servers, on the phone (v1 router; must come before include_router)
 import mobileclock                       # the clock, on the phone (v1 router; must come before include_router)
 import mobilepanelport                 # 7.9.83: the panel's port on the phone (v1 router; before include_router)
+import mobileweekly                    # 7.9.94: the weekly report on the phone (v1 router; before include_router)
 import mobilecert                      # 7.9.79: a phone keeps its pairing through a new certificate (v1 router; before include_router)
 import mobilesignin                    # 7.9.77: "Not me" for a new sign-in (v1 router; must come before include_router)
 import mobileuptime                      # 7.9.42: uptime monitors, on the phone (v1 router; must come before include_router)
