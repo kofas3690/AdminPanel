@@ -727,3 +727,16 @@ A phone pins the panel's certificate when it pairs. When the panel makes a new o
 - The phone sends no token on this connection. It accepts the new certificate only when (1) `fingerprint` is the certificate it saw on this same connection and (2) `proof` is what it computes itself. Then it pins the new fingerprint and goes on as before. Anything else: it keeps refusing, and the person pairs again.
 - Why this is safe: someone in between, with a certificate of their own, cannot make a proof for it without the key, and relaying the panel's own proof does not help (it names the panel's certificate, not theirs). A new nonce each time means an old answer cannot be replayed.
 - A phone the panel does not know (unpaired, revoked, unused for 90 days, temporary access over): 404. Wrong phone ids count as failed attempts from that address (429 after 5 in 5 minutes). Each proof given is recorded in the audit log (`phone_cert_proof`).
+
+## 53. The panel's port on the phone (since 7.9.83, `features.panel_port`)
+
+What the web's Panel access page shows about the panel's port (7.9.76), and its Close the old port button.
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /panelport` | any paired phone | `{port, old, until, here, moved}` |
+| `POST /panelport/close-old` | `panelport_close` (administrators on a full phone); Idempotency-Key | the same, after closing |
+
+- `port`: the port the panel listens on (null when the panel cannot tell, such as a panel run by hand). `old` and `until`: the port that still answers after a move, and until when (Unix seconds), or null. `here`: the port this request came in on. `moved`: as in the summary (section 50).
+- Closing: 409 when no old port answers, and 409 while this phone itself still uses the old port, since it would cut itself off. The app moves to the new port by itself first, when Home loads. Recorded in the audit log as `panel_port_close_old`, with the phone. The panel closes the old port itself once its 14 days are over.
+- Moving the panel to another port stays on the web panel (it needs the password and code, and a check from the new address).
