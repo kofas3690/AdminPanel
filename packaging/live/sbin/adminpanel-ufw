@@ -579,6 +579,7 @@ def fw_read(*args):
 
 def fw_change(*args, now=True):
     """Change the saved setup, and the running one too while firewalld runs (unless now=False: then a reload follows)."""
+    _fw.pop("rules", None)          # 7.9.85: read again after a change
     r = fw_read(*args)
     if r.returncode == 0 and now and fw_running():
         run(FIREWALL_CMD, *args)
@@ -601,7 +602,15 @@ def fw_words(spec):
 
 
 def fw_rules():
-    """[(ufw line, how to undo it)] for the default zone, blocks first (they win, as ufw's prepended denies do)."""
+    """[(ufw line, how to undo it)] for the default zone, blocks first (they win, as ufw's prepended denies do).
+    7.9.85: read once per run of this helper (a status reads them up to four times), since every firewall-cmd is several
+    questions to firewalld, and firewalld asks polkit about each one; polkitd grows a little with every question."""
+    if "rules" not in _fw:
+        _fw["rules"] = _fw_rules()
+    return list(_fw["rules"])
+
+
+def _fw_rules():
     z = fw_zone()
     out = []
     for v, name in BLOCK_SETS.items():

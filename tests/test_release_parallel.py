@@ -38,6 +38,13 @@ test("test_rhel.py", f"""
     import os, sys
     sys.exit(3 if os.path.exists({str(mark)!r}) else 0)
     """)
+# 7.9.85: each test has a temporary folder of its own, removed when it ends (tests leave theirs behind, and filled /tmp)
+left = R / "left.txt"
+test("test_f_tmp.py", f"""
+    import os, tempfile, pathlib
+    d = tempfile.mkdtemp(); pathlib.Path(d, "big").write_text("x" * 1000)
+    pathlib.Path({str(left)!r}).write_text(d)
+    """)
 script = textwrap.dedent('''\
     set -u
     pass=0; warns=0; fails=0
@@ -49,22 +56,37 @@ script = textwrap.dedent('''\
     PY=''' + sys.executable + '''
     ''') + part + 'echo "COUNTS $pass $warns $fails"\n'
 (R / "check.sh").write_text(script)
-r = subprocess.run(["bash", "check.sh"], cwd=R, capture_output=True, text=True, timeout=120, env={**os.environ, "RELEASE_JOBS": "3"})
+TB = R / "tmpbase"; TB.mkdir()         # a /tmp of its own: the real one may hold many folders from earlier runs (a WARN)
+r = subprocess.run(["bash", "check.sh"], cwd=R, capture_output=True, text=True, timeout=120, env={**os.environ, "RELEASE_JOBS": "3", "TMPDIR": str(TB)})
 out = r.stdout + r.stderr
 print(out)
 lines = [l for l in out.splitlines() if re.match(r"^(PASS|WARN|FAIL)  ", l)]
 names = [re.sub(r"^(PASS|WARN|FAIL)  (\S+).*", r"\2", l) for l in lines]
-check(names == ["test_a_pass.py", "test_b_fail.py", "test_c_flaky.py", "test_d_skip.py", "test_e_slow.py", "test_rhel.py"], f"in name order: {names}")
+check(names == ["test_a_pass.py", "test_b_fail.py", "test_c_flaky.py", "test_d_skip.py", "test_e_slow.py", "test_f_tmp.py", "test_rhel.py"], f"in name order: {names}")
 st = {n: l[:4] for n, l in zip(names, lines)}
 check(st["test_a_pass.py"] == "PASS" and st["test_e_slow.py"] == "PASS", "passing tests pass")
 check(st["test_b_fail.py"] == "FAIL" and "        FAIL two went wrong" in out, "a failing test fails, with its FAIL line shown")
 check(st["test_c_flaky.py"] == "WARN" and "passed on its own" in out, f"a test that failed beside another and passes alone: a WARN, not a FAIL: {st}")
 check(st["test_d_skip.py"] == "WARN" and "needs root" in out, "exit 77: skipped, with its reason")
 check(st["test_rhel.py"] == "PASS", "a must-run-alone test ran with nothing beside it")
-check("6 tests, 3 at a time; 1 of them alone at the end" in out and re.search(r"\(all 6 run in \d+ s\)", out), "says how it runs them, and how long it took")
-check("COUNTS 3 2 1" in out, f"the counts: {out.strip().splitlines()[-1]}")
-r1 = subprocess.run(["bash", "check.sh"], cwd=R, capture_output=True, text=True, timeout=120, env={**os.environ, "RELEASE_JOBS": "1"})
-check("6 tests, 1 at a time" in r1.stdout and "COUNTS 4 1 1" in r1.stdout, f"RELEASE_JOBS=1: one at a time, so the timing test passes outright: {r1.stdout.strip().splitlines()[-1]}")
+check("7 tests, 3 at a time; 1 of them alone at the end" in out and re.search(r"\(all 7 run in \d+ s\)", out), "says how it runs them, and how long it took")
+check("COUNTS 4 2 1" in out, f"the counts: {out.strip().splitlines()[-1]}")
+tdir = left.read_text()
+check("/run." in tdir and not os.path.exists(tdir) and not tempfile.gettempdir() in os.path.dirname(tdir).rstrip("/") + "x",
+      f"a test's temporary files go in a folder of its own, removed after it: {tdir}")
+r1 = subprocess.run(["bash", "check.sh"], cwd=R, capture_output=True, text=True, timeout=120, env={**os.environ, "RELEASE_JOBS": "1", "TMPDIR": str(TB)})
+check("7 tests, 1 at a time" in r1.stdout and "COUNTS 5 1 1" in r1.stdout, f"RELEASE_JOBS=1: one at a time, so the timing test passes outright: {r1.stdout.strip().splitlines()[-1]}")
+
+# 7.9.85: no room for temporary files (a full /tmp, or the user's limit on it): one clear FAIL, no tests run
+shim = R / "bin"; shim.mkdir()
+(shim / "dd").write_text("#!/bin/sh\necho 'dd: error writing: Disk quota exceeded' >&2\nexit 1\n"); (shim / "dd").chmod(0o755)
+old = Path(tempfile.mkdtemp(prefix="tmp", dir=R)); os.utime(old, (1, 1))
+r2 = subprocess.run(["bash", "check.sh"], cwd=R, capture_output=True, text=True, timeout=120,
+                    env={**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "TMPDIR": str(R)})
+check("FAIL  no room for the tests' temporary files" in r2.stdout and "COUNTS 0 0 1" in r2.stdout and "test_a_pass.py" not in r2.stdout,
+      f"no room: one FAIL that says why, and the tests are not run: {r2.stdout.strip()[-400:]}")
+check("1 temporary folder(s) of yours from earlier runs" in r2.stdout and "-mmin +60 -exec rm -rf {} +" in r2.stdout, "and it says how to clear what earlier runs left")
+check("no tests found" not in r2.stdout, "without claiming there are no tests")
 
 if fails:
     print(f"{len(fails)} failed"); sys.exit(1)

@@ -135,12 +135,35 @@ JOBS="${RELEASE_JOBS:-$(jobs_for)}"
 case "$JOBS" in ''|*[!0-9]*|0) JOBS=1 ;; esac
 TD="$TMPD/tests"; mkdir -p "$TD"
 run_one() {     # $1: the test file. Writes its output and exit code beside each other in $TD.
-    local t="$1" b; b="$(basename "$1")"
+    local t="$1" b tt; b="$(basename "$1")"
+    # 7.9.85: each test gets a temporary folder of its own (TMPDIR), removed when it ends. Tests leave their temporary
+    # files behind, and over many release checks they filled /tmp ("Disk quota exceeded": /tmp is often a tmpfs with a
+    # limit for each user) until every test failed.
+    tt="$(mktemp -d "$TMPD/run.XXXXXX")"
     # 7.9.73: stdin from /dev/null, so nothing a test runs can ever stop at a password prompt (polkit and sudo ask only on a terminal)
-    PYTHONPATH=. timeout "$TLIMIT" "$PY" "$t" > "$TD/$b.out" 2>&1 </dev/null
+    TMPDIR="$tt" PYTHONPATH=. timeout "$TLIMIT" "$PY" "$t" > "$TD/$b.out" 2>&1 </dev/null
     echo $? > "$TD/$b.rc"
+    rm -rf "$tt"
 }
-if ls tests/test_*.py >/dev/null 2>&1; then
+# 7.9.85: room for the tests' temporary files, first. A full /tmp (or a user's limit on it) fails nearly every test with
+# messages that do not say why; this says why once, and how to clear what earlier runs left.
+tmp_room() {
+    local base="${TMPDIR:-/tmp}" free old n sz
+    free=$(df -Pk "$TMPD" 2>/dev/null | awk 'NR==2 {print int($4 / 1024)}')
+    old=$(find "$base" -maxdepth 1 -user "$(id -u)" -name 'tmp*' -mmin +60 2>/dev/null)
+    n=$(printf '%s' "$old" | grep -c . || true)
+    sz=$( [ "$n" -gt 0 ] && printf '%s\n' "$old" | xargs -d '\n' du -sm 2>/dev/null | awk '{s += $1} END {print s + 0}' || echo 0)
+    if ! dd if=/dev/zero of="$TMPD/room" bs=1M count=300 status=none 2>/dev/null; then
+        rm -f "$TMPD/room"
+        bad "no room for the tests' temporary files in $base (a 300 MB file could not be written: ${free:-?} MB free, or your own limit there is reached)"
+        [ "$n" -gt 0 ] && echo "      $n temporary folder(s) of yours from earlier runs take ${sz} MB. Remove them: find $base -maxdepth 1 -user \$USER -name 'tmp*' -mmin +60 -exec rm -rf {} +"
+        return 1
+    fi
+    rm -f "$TMPD/room"
+    [ "$n" -gt 20 ] && wn "$n temporary folders of yours from earlier runs are in $base (${sz} MB). To clear them: find $base -maxdepth 1 -user \$USER -name 'tmp*' -mmin +60 -exec rm -rf {} +"
+    return 0
+}
+if ls tests/test_*.py >/dev/null 2>&1 && tmp_room; then
     all=(tests/test_*.py); par=(); ser=()
     for t in "${all[@]}"; do case "$SERIAL" in *" $(basename "$t") "*) ser+=("$t") ;; *) par+=("$t") ;; esac; done
     total=${#all[@]}
@@ -177,7 +200,7 @@ if ls tests/test_*.py >/dev/null 2>&1; then
             { echo "$out" | grep -E '^(FAIL|Traceback|AssertionError|[A-Za-z]*Error)' | head -6; echo "$out" | tail -1; } | cut -c1-300 | sed 's/^/        /'
         fi
     done
-else wn "no tests found in tests/"; fi
+elif ! ls tests/test_*.py >/dev/null 2>&1; then wn "no tests found in tests/"; fi
 
 section "Security scan"
 BANDIT=""

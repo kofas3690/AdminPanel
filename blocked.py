@@ -30,6 +30,15 @@ class Target(BaseModel):
 
 
 def run(*args, timeout=60, helper=HELPER):
+    if helper == UFW_HELPER:            # 7.9.85: through firewall.run, which reuses recent readings and forgets them on a change
+        import firewall
+        try:
+            r = firewall.run(*args)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "The helper took too long to answer")
+        if r.returncode != 0:
+            raise HTTPException(400, ((r.stderr or r.stdout).strip() or "The helper failed")[:300])
+        return r
     try:
         r = subprocess.run([SUDO, "-n", helper, *args], capture_output=True, text=True, errors="replace", timeout=timeout,
                            env=ENV, stdin=subprocess.DEVNULL)

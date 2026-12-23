@@ -215,6 +215,8 @@ def forget_users():
 
 
 def helper(*args, timeout=260):
+    import firewall
+    firewall.forget()                   # 7.9.85: a move or close changes the firewall's rules
     try:
         r = subprocess.run([SUDO, "-n", HELPER, *args], capture_output=True, text=True, timeout=timeout, env=ENV, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:

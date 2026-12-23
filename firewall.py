@@ -1,4 +1,4 @@
-import ipaddress, re, subprocess
+import ipaddress, re, subprocess, threading, time
 from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -30,9 +30,42 @@ class Rule(BaseModel):
             raise ValueError("source must be an IP address or a CIDR network")
 
 
-def run(*args):
+# 7.9.85: what the helper reads is reused for a while. On firewalld every reading is many firewall-cmd runs, each asking
+# polkit for permission, and polkitd grows with every question (6 GB after 11 days on one server). The VPN page (every
+# 10 s while open), the VPN alerts and the Blocked page all read the firewall; a change made here forgets the readings.
+READS = {"status", "added", "blocks", "vpnonly-status"}
+READ_FOR = 120                  # seconds a reading is reused
+_reads = {}
+_read_lock = threading.Lock()
+
+
+def _call(args):
     return subprocess.run(["/usr/bin/sudo", "-n", HELPER, *args],
-                          capture_output=True, text=True, timeout=60, env=ENV)
+                          capture_output=True, text=True, errors="replace", timeout=60, env=ENV, stdin=subprocess.DEVNULL)
+
+
+def forget():
+    with _read_lock:
+        _reads.clear()
+
+
+def run(*args):
+    """The helper. A reading (READS) comes from the last 120 s; any other command forgets the readings."""
+    if not args or args[0] not in READS:
+        try:
+            return _call(args)
+        finally:
+            forget()
+    with _read_lock:                # one reading at a time: callers at the same moment share it
+        hit = _reads.get(args)
+        if hit and time.monotonic() - hit[0] < READ_FOR:
+            return hit[1]
+        r = _call(args)
+        if r.returncode == 0:
+            _reads[args] = (time.monotonic(), r)
+        else:
+            _reads.pop(args, None)
+        return r
 
 
 def must(r):
@@ -46,7 +79,12 @@ def rule_cmd(rule):
 
 
 @router.get("")
-def overview(user: str = Depends(current_user)):
+def overview(user: str = Depends(current_user), fresh: bool = True):
+    """The Firewall page reads afresh when it opens; the VPN page's view (network.firewall_view) reuses a recent reading."""
+    if fresh:
+        with _read_lock:
+            _reads.pop(("status",), None)
+            _reads.pop(("added",), None)
     status = must(run("status")).stdout
     m = re.search(r"^Status:\s*(\w+)", status, re.M)
     active = bool(m) and m[1] == "active"

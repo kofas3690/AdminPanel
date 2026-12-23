@@ -18,6 +18,9 @@ ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
 
 
 def run(*args, timeout=60):
+    if args and args[0] != "list":     # 7.9.85: add and remove change the firewall: read it afresh after
+        import firewall
+        firewall.forget()
     try:
         r = subprocess.run([SUDO, "-n", HELPER, *args], capture_output=True, text=True, errors="replace", timeout=timeout, env=ENV,
                            stdin=subprocess.DEVNULL)

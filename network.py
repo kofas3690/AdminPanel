@@ -19,6 +19,9 @@ PROXY_RE = re.compile(r"(?P<scheme>https?|socks5h?)://(?P<host>[A-Za-z0-9](?:[A-
 
 def run(cmd, stdin=None, timeout=60):
     kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    if cmd in ("apply", "confirm", "revert"):   # 7.9.85: these can open or close ports: read the firewall afresh after
+        import firewall
+        firewall.forget()
     try:
         return subprocess.run(["/usr/bin/sudo", "-n", HELPER, cmd], capture_output=True,
                               text=True, timeout=timeout, env=ENV, **kw)
@@ -412,7 +415,7 @@ def fw_delete(port, proto, source=None):
 
 def firewall_view(port, subnet, panel_port):
     try:
-        ov = fw.overview("panel")
+        ov = fw.overview("panel", fresh=False)
         rules = ov["rules"]
         return {"active": ov["active"],
                 "udp_open": bool(port) and any(r["port"] == port and r["proto"] == "udp" and not r["source"] for r in rules),

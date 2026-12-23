@@ -219,5 +219,16 @@ sc = Path("packaging/files/usr/sbin/adminpanel-selfcheck").read_text()
 check("the Firewall page comes to Fedora in 7.4.0" not in sc and "firewall helper answers (firewalld)" in sc, "the self-check asks the firewall helper on Fedora")
 firewall.run = real_run
 
+# 7.9.85: one run of the helper reads the rules once, however often it needs them (each firewall-cmd is several questions
+# to firewalld, and each of those a question to polkit, whose memory grows with them)
+reset()
+rc, out, err = helper("vpnonly-status", "10.77.0.0/24")
+n = calls.read_text().splitlines()
+check(rc == 0 and sum("--list-ports" in l for l in n) == 1 and sum("--get-ports" in l for l in n) == 3,
+      f"vpnonly-status reads the rules once ({len(n)} firewall-cmd runs): {[l for l in n if 'list-ports' in l]}")
+reset()
+rc, out, err = helper("delete", "9090", "tcp")
+check(rc == 0 and "cockpit" not in st()["perm"]["zones"]["FedoraServer"]["services"], "a change in the same run still works (a service's port)")
+
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)
