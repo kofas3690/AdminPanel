@@ -95,6 +95,10 @@ Who may reach the panel stays the same: the firewall's rules are made again for 
 <div id="portold" hidden>
   <p>The old port <b id="oldport"></b> still answers until <b id="olduntil"></b>. Once you have opened the panel on the new port, you can close it now.</p>
   <p><a id="portlink" href="#"></a> <button type="button" id="portclose">Close the old port now</button> <span id="portonold" class="muted" hidden>You are on the old port: open the new address first, then close it from there.</span></p>
+  <h3>Still using the old port</h3>
+  <p class="muted" id="portusersnone">Nothing has reached the panel on the old port since the move.</p>
+  <table id="portusers" hidden><thead><tr><th>What</th><th>Who</th><th>From</th><th>Last</th><th>Times</th></tr></thead><tbody></tbody></table>
+  <p class="muted">Phones move by themselves when they open Home. A browser here is a bookmark or an open tab on the old address; another server is a Fleet entry or a Quick VPN link that still has the old port (change it there).</p>
 </div>
 <ul id="portnotes" class="muted"></ul>
 </div>

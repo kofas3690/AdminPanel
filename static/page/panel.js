@@ -223,6 +223,7 @@ loadPhones();
 function newAddress(port) {
   return location.protocol + "//" + location.hostname.replace(/^([0-9a-f:]*:[0-9a-f:]*)$/i, "[$1]") + (port === 443 ? "" : ":" + port) + "/panel.html";
 }
+let portUsers = [];
 async function loadPort() {
   const r = await api("/api/panelport");
   if (!r.ok) return;
@@ -236,6 +237,16 @@ async function loadPort() {
     $("portlink").href = url; $("portlink").textContent = "Open " + url;
     $("portclose").disabled = d.here === d.old;
     $("portonold").hidden = d.here !== d.old;
+    portUsers = d.old_users || [];
+    const kinds = { phone: "Phone", browser: "Browser", server: "Server" };
+    $("portusers").hidden = !portUsers.length;
+    $("portusersnone").hidden = portUsers.length > 0;
+    $("portusers").tBodies[0].replaceChildren(...portUsers.map((u) => {
+      const tr = el("tr");
+      tr.append(el("td", (kinds[u.kind] || "") + ": " + u.name), el("td", u.user || "not signed in"),
+        el("td", u.ip + (u.vpn ? " (VPN)" : "")), el("td", when(u.last)), el("td", String(u.count)));
+      return tr;
+    }));
   }
 }
 $("portmove").onclick = async () => {
@@ -252,7 +263,9 @@ $("portmove").onclick = async () => {
   loadPort();
 };
 $("portclose").onclick = async () => {
-  if (!confirm("Stop answering on the old port now? Anyone still using it (a bookmark, a phone that has not moved yet) can no longer reach the panel there.")) return;
+  const recent = portUsers.filter((u) => Date.now() / 1000 - u.last < 86400).length;
+  if (!confirm("Stop answering on the old port now? Anyone still using it (a bookmark, a phone that has not moved yet) can no longer reach the panel there."
+    + (recent ? "\n\n" + recent + (recent === 1 ? " thing" : " things") + " used the old port in the last 24 hours (see Still using the old port)." : ""))) return;
   const d = await post("/api/panelport/close-old", {});
   if (d) { $("msg").textContent = "The old port is closed. The panel answers on port " + d.port + " only."; $("portnotes").replaceChildren(); loadPort(); }
 };

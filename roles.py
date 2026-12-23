@@ -131,8 +131,10 @@ class RolesMiddleware:
             import mobile
             phone = mobile.lookup(mobile.bearer(scope.get("headers", [])), (scope.get("client") or ("",))[0])
             if not phone:
+                _note(scope, "", None)
                 return await self.app(scope, receive, send)   # not signed in: the normal 401 follows
             who = phone["user"]
+        _note(scope, who, phone)
         role = role_of(self.users().get(who))
         if phone and phone["ro"] and role is not None:
             role = "viewer"
@@ -153,6 +155,12 @@ class RolesMiddleware:
         await send({"type": "http.response.start", "status": 403,
                     "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
+
+
+def _note(scope, who, phone):
+    """7.9.84: who still uses the panel's old port after a move (panelport.note; cheap when not on it)."""
+    import panelport
+    panelport.note(scope, who, phone)
 
 
 async def send_json(send, status, body, rid):

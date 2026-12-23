@@ -1,6 +1,6 @@
 """7.9.83: the panel's own port on the phone (contract section 53), as on the web's Panel access page (7.9.76).
 
-  GET  /api/mobile/v1/panelport            {port, old, until, here, moved}   any paired phone
+  GET  /api/mobile/v1/panelport            {port, old, until, here, moved, old_users (admins, 7.9.84)}   any paired phone
   POST /api/mobile/v1/panelport/close-old  {port}                            capability panelport_close; Idempotency-Key
 
 port: the port the panel listens on. old/until: the port that still answers after a move, and until when (Unix seconds),
@@ -23,9 +23,16 @@ def view(request):
             "here": panelport.request_port(request), "moved": panelport.moved_for(request)}
 
 
+def view_for(request, user):
+    out = view(request)
+    if panelport.is_admin(user):        # 7.9.84: who still uses the old port, for administrators only
+        out["old_users"] = panelport.old_users()
+    return out
+
+
 @router.get("/panelport")
 def get_port(request: Request, user: str = Depends(current_user)):
-    return reply(request, view(request))
+    return reply(request, view_for(request, user))
 
 
 @router.post("/panelport/close-old")
@@ -40,6 +47,7 @@ def close_old(request: Request, user: str = Depends(current_user)):
         if o is not None and panelport.request_port(request) == o[0]:
             raise HTTPException(409, f"This phone still uses the old port {o[0]}. Open Home once so it moves to port {panelport.current()}, then close the old one.")
         panelport.helper("close-old")
+        panelport.forget_users()
         audit(user, request.client.host, "panel_port_close_old", target=str(o[0] if o else "-"), ok=True, phone=ph.get("id", ""))
-        return 200, view(request)
+        return 200, view_for(request, user)
     return idempotent(request, user, "panelport_close", {}, make)
