@@ -117,20 +117,29 @@ async function loadSessions() {
 }
 
 // 7.9.89: the addresses and browsers this account has signed in from, each with Forget
+let knownFor = "";                 // 7.9.92: the account shown ("" = my own); administrators can pick another
 async function loadKnown() {
-  const r = await api("/api/signinnotice/known");
-  if (!r.ok) return;
+  const r = await api("/api/signinnotice/known" + (knownFor ? "?account=" + encodeURIComponent(knownFor) : ""));
+  if (!r.ok) { $("err").textContent = await errText(r); return; }
   const d = await r.json(), tb = $("known");
+  if (d.accounts) {
+    const sel = $("knownacct");
+    if (sel.options.length !== d.accounts.length) sel.replaceChildren(...d.accounts.map((n) => { const o = el("option", n); o.value = n; return o; }));
+    sel.value = d.user;
+    sel.onchange = () => { knownFor = sel.value; loadKnown(); };
+    $("knownpick").hidden = false;
+  }
+  const here = d.here || {};
   const rows = [...d.addresses.map((x) => ["address", x]), ...d.browsers.map((x) => ["browser", x])];
   tb.replaceChildren(...rows.map(([kind, x]) => {
     const tr = el("tr"), td = el("td");
-    const here = (kind === "address" && x.value === d.here.address) || (kind === "browser" && x.value === d.here.browser);
+    const isHere = (kind === "address" && x.value === here.address) || (kind === "browser" && x.value === here.browser);
     tr.append(el("td", (kind === "address" ? "Address " : "Browser ") + x.value), el("td", when(x.first)), el("td", when(x.last)));
-    if (here) td.append(el("span", "you, now", "muted"));
+    if (isHere) td.append(el("span", "you, now", "muted"));
     const b = el("button", "Forget");
     b.onclick = async () => {
-      if (!confirm("Forget " + x.value + "? The next sign-in from it gets a notice, as from a new " + kind + ".")) return;
-      const res = await post("/api/signinnotice/known/forget", { kind, value: x.value }, false);
+      if (!confirm("Forget " + x.value + (d.here ? "" : " for " + d.user) + "? The next sign-in from it gets a notice, as from a new " + kind + ".")) return;
+      const res = await post("/api/signinnotice/known/forget", { kind, value: x.value, account: d.user }, false);
       if (res) { $("msg").textContent = "Forgotten: " + x.value; loadKnown(); }
     };
     td.append(" ", b);

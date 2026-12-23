@@ -53,18 +53,43 @@ def not_me(body: NotMe, request: Request, user: str = Depends(current_user)):
 class ForgetKnown(BaseModel):
     kind: str = Field(pattern=r"^(address|browser)$")
     value: str = Field(min_length=1, max_length=200)
+    account: str | None = Field(default=None, max_length=64)    # 7.9.92: another account (administrators on a full phone)
 
 
-def known_view(request, user):
+def may_any(request, user):
+    """7.9.92: an administrator on a full phone may open and forget for any account (capability signin_known_any)."""
+    ph = getattr(request.state, "phone", None) or {}
+    role = roles.role_of(auth.load_users().get(user))
+    if ph.get("ro") and role:
+        role = "viewer"
+    return bool(capabilities_for(role, bool(ph)).get("signin_known_any"))
+
+
+def whose_known(request, user, account):
+    if not account or account == user:
+        return user
+    if not may_any(request, user):
+        raise HTTPException(403, "Only an administrator on a full phone can look at another account's sign-ins.")
+    if account not in auth.load_users():
+        raise HTTPException(404, "There is no such account.")
+    return account
+
+
+def known_view(request, user, account=None):
     import signin_hooks
-    return {"user": user, **signin_hooks.known_list(user)}
+    acct = account or user
+    out = {"user": acct, **signin_hooks.known_list(acct)}
+    if may_any(request, user):
+        out["accounts"] = sorted(auth.load_users())
+    return out
 
 
 @router.get("/signins/known")
-def known(request: Request, user: str = Depends(current_user)):
-    """The addresses and browsers the phone's account has signed in to the web panel from, with first and last seen."""
+def known(request: Request, account: str | None = None, user: str = Depends(current_user)):
+    """The addresses and browsers the phone's account has signed in to the web panel from, with first and last seen.
+    7.9.92: ?account= another account's, for an administrator on a full phone (who also gets `accounts`)."""
     from mobileapi import reply
-    return reply(request, known_view(request, user))
+    return reply(request, known_view(request, user, whose_known(request, user, account)))
 
 
 @router.post("/signins/known/forget")
@@ -73,10 +98,12 @@ def forget_known(body: ForgetKnown, request: Request, user: str = Depends(curren
     also a look-only one: it only makes the notices more watchful."""
     import signin_hooks
     ph = getattr(request.state, "phone", None) or {}
+    acct = whose_known(request, user, body.account)
 
     def make():
-        if not signin_hooks.forget_one(user, body.kind, body.value):
+        if not signin_hooks.forget_one(acct, body.kind, body.value):
             raise HTTPException(404, f"That {body.kind} is not in this account's list.")
-        audit(user, request.client.host, "signin_known_forgotten", kind=body.kind, value=signin_hooks.clean(body.value, 64), phone=ph.get("id", ""))
-        return 200, known_view(request, user)
+        audit(user, request.client.host, "signin_known_forgotten", kind=body.kind, value=signin_hooks.clean(body.value, 64), phone=ph.get("id", ""),
+              account=acct)
+        return 200, known_view(request, user, acct)
     return idempotent(request, user, "signin_known_forget", body.model_dump(), make)

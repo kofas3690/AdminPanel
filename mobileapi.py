@@ -162,6 +162,7 @@ def capabilities_for(role, phone):
     out["panelport_close"] = role == "admin"                      # 7.9.83: close the panel's old port (admin-only on the web too)
     out["freespace_clean"] = role == "admin"                      # 7.9.81: the safe clean-ups on Free space (admin-only on the web too)
     out["signin_end_any"] = role == "admin"                       # 7.9.77: "Not me" for another account's sign-in (own account: always)
+    out["signin_known_any"] = role == "admin"                     # 7.9.92: another account's known sign-ins (own account: always)
     out["clock_set"] = role == "admin"                            # 7.9.74: set the clock from the phone's own clock (admin-only on the web too)
     out["uptime_manage"] = role == "admin"                        # 7.9.42: pause, resume and check an uptime monitor now, admin on a full phone
     out["hangguard_manage"] = role == "admin"                     # 7.9.57: the Hang guard's switches, admin on a full phone (admin-only on the web)
