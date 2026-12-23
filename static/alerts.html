@@ -151,4 +151,16 @@ still wrong is sent. A window lasts 5 minutes to a day, can be planned up to 30 
 <p><button id="ssave" class="primary">Save</button> <button id="stest">Send test message</button> <button id="sforget">Forget my known addresses</button></p>
 <div id="smsg" class="muted"></div>
 
+<h2>Weekly report</h2>
+<p class="muted">One message a week on the channels above, with what moves too slowly for an alert: when the disk would be full, the services holding the most memory and any that keep growing, the alerts open now, the last backup and whether a restart is waiting.</p>
+<label class="chk"><input type="checkbox" id="wren"> Send the weekly report</label>
+<div class="setgrid mailgrid">
+  <label for="wrday">On</label><select id="wrday"></select>
+  <label for="wrhour">At (server time)</label><select id="wrhour"></select>
+</div>
+<p class="muted" id="wrinfo"></p>
+<p><button id="wrsave" class="primary">Save</button> <button id="wrsend">Send now</button> <button id="wrprev">Show what it would say</button></p>
+<div id="wrmsg" class="muted"></div>
+<pre id="wrtext" hidden></pre>
+
 <script src="/page/alerts.js"></script>

@@ -53,6 +53,7 @@ from journal import router as journal_router
 from fs import router as fs_router
 from system import router as system_router
 from units import router as units_router
+from weeklyreport import router as weeklyreport_router
 from services import router as services_router
 from remote import router as remote_router
 from logs import router as logs_router
@@ -155,6 +156,7 @@ app.include_router(journal_router)
 app.include_router(fs_router)
 app.include_router(system_router)
 app.include_router(units_router)
+app.include_router(weeklyreport_router)
 app.include_router(services_router)
 app.include_router(remote_router)
 app.include_router(logs_router)
@@ -256,6 +258,8 @@ def _start_alert_mail():
     updatemaint.start_watcher()       # 7.9.58: a maintenance window while the system updates run
     cbackups.start_watcher()          # 6.94.0: the scheduled container and stack backups, when they are on
     offsite.start_watcher()           # 6.99.0: the daily copy to another server, when it is on
+    import weeklyreport as _weeklyreport
+    _weeklyreport.start()             # 7.9.93: the weekly report, when switched on
     import servicemem as _servicemem
     _servicemem.start()               # 7.9.87: each service's memory, every 10 minutes, for its alerts
     import panelport as _panelport

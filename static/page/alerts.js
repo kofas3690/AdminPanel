@@ -261,3 +261,34 @@ $("ssave").onclick = () => signinCall("", "PUT", { enabled: $("sen").checked, mo
 $("stest").onclick = () => signinCall("/test", "POST", null, (d) => "Test message sent to " + d.sent_to.join(", ") + ".");
 $("sforget").onclick = () => { if (confirm("Forget the addresses and browsers this account has signed in from? The next sign-in is learned again without a message.")) signinCall("/forget", "POST", null, () => "Known addresses forgotten."); };
 loadSignin();
+
+// ---- 7.9.93: the weekly report ----
+function fillWeekly(c) {
+  const d = $("wrday"), h = $("wrhour");
+  if (!d.options.length) {
+    d.replaceChildren(...c.days.map((n, i) => { const o = document.createElement("option"); o.value = i; o.textContent = n; return o; }));
+    h.replaceChildren(...Array.from({ length: 24 }, (_, i) => { const o = document.createElement("option"); o.value = i; o.textContent = String(i).padStart(2, "0") + ":00"; return o; }));
+  }
+  $("wren").checked = c.enabled; d.value = String(c.day); h.value = String(c.hour);
+  $("wrinfo").textContent = (c.channels.length ? "Channels: " + c.channels.join(", ") + "." : "No channel is switched on yet, so nothing can be sent.") +
+    (c.last ? " Last sent " + new Date(c.last * 1000).toLocaleString() + "." : " Not sent yet.");
+}
+async function weeklyCall(path, method, body, okText) {
+  csay("wrmsg", method === "POST" ? "Sending\u2026" : "");
+  const r = await api("/api/weeklyreport" + path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) { csay("wrmsg", await errText(r), true); return; }
+  const d = await r.json();
+  if (d.channels) fillWeekly(d); else loadWeekly();
+  csay("wrmsg", okText(d));
+}
+async function loadWeekly() { const r = await api("/api/weeklyreport"); if (r.ok) fillWeekly(await r.json()); }
+$("wrsave").onclick = () => weeklyCall("", "PUT", { enabled: $("wren").checked, day: Number($("wrday").value), hour: Number($("wrhour").value) }, () => "Saved.");
+$("wrsend").onclick = () => weeklyCall("/send", "POST", null, (d) => "Sent to " + d.sent_to.join(", ") + ".");
+$("wrprev").onclick = async () => {
+  csay("wrmsg", "Putting it together\u2026");
+  const r = await api("/api/weeklyreport/preview");
+  if (!r.ok) { csay("wrmsg", await errText(r), true); return; }
+  const d = await r.json();
+  $("wrtext").textContent = d.subject + "\n\n" + d.text; $("wrtext").hidden = false; csay("wrmsg", "");
+};
+loadWeekly();

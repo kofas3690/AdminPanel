@@ -25,7 +25,7 @@ ADMIN_ONLY = ("/api/terminal", "/api/fs", "/api/auditlog", "/api/ipallow", "/api
               "/api/backup/offsite")                               # 6.99.0: it holds a key that logs in to another server
 # Administrators only may change these; operators and viewers can still look.
 ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/api/sshd", "/api/sudo", "/api/firewall",
-               "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/chatalerts", "/api/alerts",
+               "/api/blocked", "/api/network", "/api/sysctl", "/api/signinnotice", "/api/weeklyreport", "/api/chatalerts", "/api/alerts",
                "/api/fleet", "/api/remote", "/api/hosts", "/api/freespace", "/api/selfupdate", "/api/selinux",
                "/api/containers/pull", "/api/containers/run", "/api/containers/remove", "/api/containers/recreate", "/api/containers/make-service", "/api/containers/schedule", "/api/containers/joblimits", "/api/clock/servers", "/api/clock/fix", "/api/uptime", "/api/hangguard", "/api/maintenance",
                "/api/images/prune-unused", "/api/containers/logos", "/api/containers/updates/settings",
