@@ -13,7 +13,10 @@ from store import PersistentDict
 
 router = APIRouter(prefix="/api/weeklyreport")
 store = PersistentDict("weekly_report")
-DEFAULTS = {"enabled": False, "day": 0, "hour": 8}          # Monday, 08:00 server time
+# 7.9.96: which parts it has, chosen on the Alerts page (and the phone); all of them to start with
+PARTS = {"disk": "Disk", "services": "Services by memory", "alerts": "Alerts", "backups": "Backups", "restart": "Restart",
+         "updates": "Updates", "signins": "Sign-ins"}
+DEFAULTS = {"enabled": False, "day": 0, "hour": 8, "parts": list(PARTS)}   # Monday, 08:00 server time
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 GAP = 6 * 86400                                              # never twice in 6 days
 CHECK_EVERY = 600
@@ -22,6 +25,8 @@ CHECK_EVERY = 600
 def get():
     s = dict(DEFAULTS)
     s.update(store.get("cfg") or {})
+    p = s.get("parts")
+    s["parts"] = [x for x in PARTS if x in p] if isinstance(p, list) else list(PARTS)    # older settings: every part
     return s
 
 
@@ -92,20 +97,52 @@ def _restart():
     return ["A restart is waiting" + (f" (for {pk})" if pk else "") + "."]
 
 
-def compose(now=None):
-    """(subject, text) of the report."""
+def _updates():
+    """7.9.96: pending updates, and how many fix security problems."""
+    import updates
+    pk, age, err = updates.upgradable()
+    if err and not pk:
+        return ["Could not be read: " + err[:120]]
+    if not pk:
+        return ["Everything is up to date."]
+    sec = [p["name"] for p in pk if p.get("security")]
+    out = [f"{len(pk)} waiting" + (f", {len(sec)} of them security fixes" if sec else "") + "."]
+    if sec:
+        out.append("Security: " + ", ".join(sorted(sec)[:8]) + (" and more" if len(sec) > 8 else "") + ".")
+    if age is not None and age > 3 * 86400:
+        out.append(f"The package list was last refreshed {age // 86400} days ago.")
+    return out
+
+
+def _signins(now=None):
+    """7.9.96: the last 7 days' sign-ins to the web panel, per account, and the unusual ones (new address or browser,
+    recovery code). Account names and counts only, no addresses: the report may go to a chat."""
+    import auth, signin_hooks
+    now = now or time.time()
+    rows = []
+    for user in sorted(auth.load_users()):
+        week = [r for r in signin_hooks.recent(user, limit=200) if r["t"] >= now - 7 * 86400]
+        if week:
+            odd = [r for r in week if not r["first"] and (r["new_address"] or r["new_browser"] or r["recovery"])]
+            rows.append(f"{user}: {len(week)}" + (f", {len(odd)} from a new address or browser, or with a recovery code" if odd else ""))
+    return rows or ["No sign-ins this week."]
+
+
+SECTIONS = {"disk": _disk, "services": _services, "alerts": _alerts, "backups": _backup, "restart": _restart,
+            "updates": _updates, "signins": _signins}
+
+
+def compose(now=None, parts=None):
+    """(subject, text) of the report, with the chosen parts (7.9.96: the settings' parts when none are given)."""
     host = socket.gethostname()
     day = time.strftime("%d %b %Y", time.localtime(now or time.time()))
-    parts = [
-        f"Weekly report for {host}, {day}.",
-        _part("Disk", _disk),
-        _part("Services by memory", _services),
-        _part("Alerts", _alerts),
-        _part("Backups", _backup),
-        _part("Restart", _restart),
-        "Sent by the AdminPanel once a week. Switch it off on the Alerts page, Weekly report.",
-    ]
-    return f"[{host}] AdminPanel weekly report", "\n\n".join(parts)
+    chosen = get()["parts"] if parts is None else [p for p in PARTS if p in parts]
+    body = [f"Weekly report for {host}, {day}."]
+    body += [_part(PARTS[p], SECTIONS[p]) for p in chosen]
+    if not chosen:
+        body.append("No parts are chosen. Choose them on the Alerts page, Weekly report.")
+    body.append("Sent by the AdminPanel once a week. Switch it off on the Alerts page, Weekly report.")
+    return f"[{host}] AdminPanel weekly report", "\n\n".join(body)
 
 
 def send(who="system", ip="-"):
@@ -147,13 +184,26 @@ def channels():
 
 
 def view():
-    return {**get(), "channels": channels(), "last": store.get("last"), "days": DAYS}
+    return {**get(), "channels": channels(), "last": store.get("last"), "days": DAYS, "part_names": PARTS}
 
 
 class Body(BaseModel):
     enabled: bool = False
     day: int = Field(0, ge=0, le=6)
     hour: int = Field(8, ge=0, le=23)
+    parts: list[str] | None = Field(None, max_length=len(PARTS))   # 7.9.96: None keeps the chosen parts
+
+
+def settle(body):
+    """The settings to keep: an unknown part is refused; parts left out keep what was chosen."""
+    d = body.model_dump()
+    if d["parts"] is None:
+        d["parts"] = get()["parts"]
+    bad = [p for p in d["parts"] if p not in PARTS]
+    if bad:
+        raise HTTPException(422, "Unknown part: " + ", ".join(bad[:3]) + ". The parts are: " + ", ".join(PARTS) + ".")
+    d["parts"] = [p for p in PARTS if p in d["parts"]]
+    return d
 
 
 @router.get("")
@@ -162,15 +212,17 @@ def settings(user: str = Depends(current_user)):
 
 
 @router.get("/preview")
-def preview(user: str = Depends(current_user)):
-    subject, text = compose()
+def preview(parts: str | None = None, user: str = Depends(current_user)):
+    """What it would say; ?parts=disk,alerts shows a choice before it is saved (7.9.96)."""
+    subject, text = compose(parts=None if parts is None else [p for p in parts.split(",") if p])
     return {"subject": subject, "text": text}
 
 
 @router.put("")
 def save(body: Body, request: Request, user: str = Depends(current_user)):
-    store["cfg"] = body.model_dump()
-    audit(user, request.client.host, "weekly_report_settings", **body.model_dump())
+    d = settle(body)
+    store["cfg"] = d
+    audit(user, request.client.host, "weekly_report_settings", enabled=d["enabled"], day=d["day"], hour=d["hour"], parts=",".join(d["parts"]))
     return view()
 
 

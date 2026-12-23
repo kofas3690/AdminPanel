@@ -30,6 +30,7 @@ class Settings(BaseModel):
     enabled: bool
     day: int = Field(ge=0, le=6)
     hour: int = Field(ge=0, le=23)
+    parts: list[str] | None = Field(None, max_length=len(W.PARTS))    # 7.9.96: None keeps the chosen parts
 
 
 @router.put("/weeklyreport")
@@ -37,9 +38,12 @@ def put_report(body: Settings, request: Request, user: str = Depends(current_use
     require(request, user, "weekly_report_manage")
     ph = getattr(request.state, "phone", None) or {}
 
+    d = W.settle(body)
+
     def make():
-        W.store["cfg"] = body.model_dump()
-        audit(user, request.client.host, "weekly_report_settings", phone=ph.get("id", ""), **body.model_dump())
+        W.store["cfg"] = d
+        audit(user, request.client.host, "weekly_report_settings", phone=ph.get("id", ""), enabled=d["enabled"], day=d["day"], hour=d["hour"],
+              parts=",".join(d["parts"]))
         return 200, view()
     return idempotent(request, user, "weekly_report_settings", body.model_dump(), make)
 

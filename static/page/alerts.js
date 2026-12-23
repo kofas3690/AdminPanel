@@ -270,6 +270,12 @@ function fillWeekly(c) {
     h.replaceChildren(...Array.from({ length: 24 }, (_, i) => { const o = document.createElement("option"); o.value = i; o.textContent = String(i).padStart(2, "0") + ":00"; return o; }));
   }
   $("wren").checked = c.enabled; d.value = String(c.day); h.value = String(c.hour);
+  // 7.9.96: which parts it has
+  $("wrparts").replaceChildren(...Object.entries(c.part_names || {}).map(([k, n]) => {
+    const l = document.createElement("label"); l.className = "chk"; l.style.display = "inline-flex"; l.style.marginRight = "14px";
+    const b = document.createElement("input"); b.type = "checkbox"; b.value = k; b.checked = (c.parts || []).includes(k);
+    l.append(b, " " + n); return l;
+  }));
   $("wrinfo").textContent = (c.channels.length ? "Channels: " + c.channels.join(", ") + "." : "No channel is switched on yet, so nothing can be sent.") +
     (c.last ? " Last sent " + new Date(c.last * 1000).toLocaleString() + "." : " Not sent yet.");
 }
@@ -282,11 +288,12 @@ async function weeklyCall(path, method, body, okText) {
   csay("wrmsg", okText(d));
 }
 async function loadWeekly() { const r = await api("/api/weeklyreport"); if (r.ok) fillWeekly(await r.json()); }
-$("wrsave").onclick = () => weeklyCall("", "PUT", { enabled: $("wren").checked, day: Number($("wrday").value), hour: Number($("wrhour").value) }, () => "Saved.");
+const wrChosen = () => [...$("wrparts").querySelectorAll("input:checked")].map((b) => b.value);
+$("wrsave").onclick = () => weeklyCall("", "PUT", { enabled: $("wren").checked, day: Number($("wrday").value), hour: Number($("wrhour").value), parts: wrChosen() }, () => "Saved.");
 $("wrsend").onclick = () => weeklyCall("/send", "POST", null, (d) => "Sent to " + d.sent_to.join(", ") + ".");
 $("wrprev").onclick = async () => {
   csay("wrmsg", "Putting it together\u2026");
-  const r = await api("/api/weeklyreport/preview");
+  const r = await api("/api/weeklyreport/preview?parts=" + encodeURIComponent(wrChosen().join(",")));   // as ticked, saved or not
   if (!r.ok) { csay("wrmsg", await errText(r), true); return; }
   const d = await r.json();
   $("wrtext").textContent = d.subject + "\n\n" + d.text; $("wrtext").hidden = false; csay("wrmsg", "");

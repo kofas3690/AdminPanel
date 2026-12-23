@@ -777,4 +777,5 @@ The weekly report of 7.9.93: one message a week on the alert channels, with the 
 | `POST /weeklyreport/send` | `weekly_report_manage`; Idempotency-Key | `{sent_to, last}` |
 
 - `day` is 0 to 6, Monday first. `days` names them. `hour` is 0 to 23, server time. `last` is when it was last sent (Unix seconds), or null. `channels` lists the alert channels that are switched on. `subject` and `text` are what it would say now.
+- Since 7.9.96 (`features.weekly_report_parts`): the answer also has `parts`, the chosen parts in order, and `part_names`, `{key: name}` for every part (`disk`, `services`, `alerts`, `backups`, `restart`, `updates`, `signins`). The `PUT` takes an optional `parts`. Leaving it out keeps the choice, and an unknown part is a 422. Settings from before 7.9.96 have every part.
 - Send now with no channel switched on is a 400 that says so. Both changes are recorded in the audit log as on the web, with the phone. It is never sent twice within 6 days by itself; Send now always sends.
