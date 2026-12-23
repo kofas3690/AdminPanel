@@ -311,6 +311,8 @@ The disk warnings the phone gets (`disk_high` events) gained two in 7.9.81: on d
   - `shrinking`.
   - `early`: fewer than 12 hours of readings.
 
+  The summary (`GET /summary`) also carries `disk_forecast: {state, days_left, full_at}` since 7.9.91, worked out at most every 10 minutes, or null when it cannot be told. The app shows it on its Home disk gauge and home-screen widget within 30 days.
+
   `per_day` is bytes a day, negative when emptying. `points` is `[[t, percent]]` for the week, about 300 of them. `text` says it in one sentence.
 
 ## 22. Browsing and restoring backups from the phone (since 6.31.0)

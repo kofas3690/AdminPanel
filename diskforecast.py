@@ -68,3 +68,16 @@ def forecast(now=None, series=None, total=None):
 def size(b):
     b = abs(b)
     return f"{b / 1024 ** 3:.1f} GB" if b >= 0.95 * 1024 ** 3 else f"{b / 1024 ** 2:.0f} MB"
+
+
+_brief = {"t": 0, "v": None}
+
+
+def brief(now=None):
+    """7.9.91: {state, days_left, full_at} for the phone's summary (its Home disk gauge and home-screen widget), worked
+    out at most every 10 minutes, since the summary is asked for every few seconds."""
+    now = int(now or time.time())
+    if _brief["v"] is None or now - _brief["t"] >= 600:
+        f = forecast(now)
+        _brief.update(t=now, v={"state": f["state"], "days_left": f["days_left"], "full_at": f["full_at"]})
+    return dict(_brief["v"])

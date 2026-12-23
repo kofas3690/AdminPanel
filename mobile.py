@@ -281,4 +281,7 @@ def summary(request: Request, user: str = Depends(current_user)):
     # 7.9.76: this request came in on the panel's old port after a move: the app moves to the new one by itself
     import panelport
     out["moved"] = part(lambda: panelport.moved_for(request))
+    # 7.9.91: when the main disk would be full at last week's rate (diskforecast.py), for Home and the home-screen widget
+    import diskforecast
+    out["disk_forecast"] = part(diskforecast.brief)
     return out

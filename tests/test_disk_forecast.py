@@ -77,6 +77,24 @@ if FIX:
     fixturesave.save(FIX, "freespace_forecast_steady_790", r)
 check(TestClient(app, base_url="https://testserver").get("/api/freespace/forecast").status_code == 401, "not without signing in")
 check(pv.get("/api/mobile/v1/capabilities").json()["data"]["features"].get("freespace_forecast") is True, "the phone is told")
+# 7.9.91: in the summary, for Home and the home-screen widget, worked out at most every 10 minutes
+SERIES["f"] = lambda i: 50 + i * 7 / 300
+F._brief.update(t=0, v=None)
+r = pv.get("/api/mobile/summary")
+df = r.json().get("disk_forecast")
+check(r.status_code == 200 and df and df["state"] == "filling" and 42 <= df["days_left"] <= 44 and df["full_at"] > now, f"the summary carries it: {df}")
+if FIX:
+    fixturesave.save(FIX, "summary_forecast_791", r)
+SERIES["f"] = lambda i: 40
+check(pv.get("/api/mobile/summary").json()["disk_forecast"]["state"] == "filling", "kept for 10 minutes, not worked out on every summary")
+F._brief["t"] -= 601
+check(pv.get("/api/mobile/summary").json()["disk_forecast"]["state"] == "steady", "then worked out again")
+orig = F.forecast
+F.forecast = lambda now=None: 1 / 0
+F._brief["t"] -= 601
+r = pv.get("/api/mobile/summary")
+check(r.status_code == 200 and r.json()["disk_forecast"] is None and r.json().get("hostname"), "a failure leaves it out, never the summary")
+F.forecast = orig
 js = Path("static/page/freespace.js").read_text()
 check("/api/freespace/forecast" in js and 'id="trendchart"' in Path("static/freespace.html").read_text(), "the web page shows it")
 check("diskforecast" in Path("packaging/build.sh").read_text().split("MODULES=(")[1].split(")")[0], "the module is in the package")
