@@ -85,6 +85,8 @@ def classify(a):
     kind, aid = a.get("kind"), a.get("id", "")
     if kind == "unit":
         return "service_failed", "service", a.get("unit"), "service", {"name": a.get("unit")}
+    if kind == "service-memory":              # 7.9.87: a service holds much of the memory, or keeps growing; opens that service
+        return "service_memory_high", "service", a.get("unit"), "service", {"name": a.get("unit")}
     if kind == "backup":
         return ("backup_overdue" if aid in ("backup-stale", "backup-never") else "backup_grew" if aid == "backup-grew" else "backup_missing" if aid == "backup-copies-missing" else "backup_damaged" if aid == "backup-copy-damaged" else "backup_failed"), "backup", None, "backups", None
     if kind == "disk":
@@ -223,6 +225,13 @@ def _sweep_alerts():
                     "vpn_panel_open": "The panel is reachable only through the VPN again"}.get(old["type"])
             title = (f"Server {old.get('label') or old.get('name')} {back}" if old["type"] == "vpn_server_lost" else back or "VPN problem cleared")
             emit("vpn_recovered", "ok", title, "Cleared: " + old["title"], "host", None, "vpn", None)
+            continue
+        if k not in cur and old.get("type") == "service_memory_high":     # 7.9.87: restarted, or back to its usual size
+            if any(k2.split("|")[0] == k.split("|")[0] for k2 in cur):
+                continue
+            if not any(classify(a)[0] == "service_memory_high" and classify(a)[2] == old.get("name") for a in cur.values()):
+                emit("service_memory_normal", "ok", f"{old.get('name')} is back to a normal size", "Cleared: " + old["title"],
+                     "service", old.get("name"), "service", {"name": old.get("name")})
             continue
         if k not in cur and old.get("type") in ("service_failed", "backup_failed"):
             still = any(k2.split("|")[0] == k.split("|")[0] for k2 in cur)      # same alert, other severity: not recovered

@@ -33,7 +33,7 @@ function card(a) {
   mid.append(ti, de);
   const ac = document.createElement("div"); ac.className = "ac";
   const go = document.createElement("a"); go.href = a.link; go.textContent = "Open"; ac.appendChild(go);
-  if (a.kind === "unit") {
+  if (a.kind === "unit" || a.kind === "service-memory") {     // 7.9.87: muting a service mutes its memory alerts too
     const mu = document.createElement("button"); mu.textContent = "Mute";
     mu.onclick = () => { if (!CFG.muted.includes(a.unit)) CFG.muted.push(a.unit); persist("Muted " + a.unit + "."); };
     ac.appendChild(mu);

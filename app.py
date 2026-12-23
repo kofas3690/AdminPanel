@@ -256,6 +256,8 @@ def _start_alert_mail():
     updatemaint.start_watcher()       # 7.9.58: a maintenance window while the system updates run
     cbackups.start_watcher()          # 6.94.0: the scheduled container and stack backups, when they are on
     offsite.start_watcher()           # 6.99.0: the daily copy to another server, when it is on
+    import servicemem as _servicemem
+    _servicemem.start()               # 7.9.87: each service's memory, every 10 minutes, for its alerts
     import panelport as _panelport
     _panelport.start_watcher()        # 7.9.76: the old port stops answering once its 14 days are over
     import remote as _remote
