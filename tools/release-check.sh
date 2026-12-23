@@ -139,11 +139,13 @@ run_one() {     # $1: the test file. Writes its output and exit code beside each
     # 7.9.85: each test gets a temporary folder of its own (TMPDIR), removed when it ends. Tests leave their temporary
     # files behind, and over many release checks they filled /tmp ("Disk quota exceeded": /tmp is often a tmpfs with a
     # limit for each user) until every test failed.
-    tt="$(mktemp -d "$TMPD/run.XXXXXX")"
+    # 7.9.86: in $TD, which the side-by-side runs are given (7.9.85 used $TMPD, which they were not, so it asked for /run.*)
+    tt="$(mktemp -d "$TD/run.XXXXXX" 2>/dev/null)" || tt=""
     # 7.9.73: stdin from /dev/null, so nothing a test runs can ever stop at a password prompt (polkit and sudo ask only on a terminal)
-    TMPDIR="$tt" PYTHONPATH=. timeout "$TLIMIT" "$PY" "$t" > "$TD/$b.out" 2>&1 </dev/null
+    TMPDIR="${tt:-${TMPDIR:-/tmp}}" PYTHONPATH=. timeout "$TLIMIT" "$PY" "$t" > "$TD/$b.out" 2>&1 </dev/null
     echo $? > "$TD/$b.rc"
-    rm -rf "$tt"
+    [ -n "$tt" ] && rm -rf "$tt"
+    return 0
 }
 # 7.9.85: room for the tests' temporary files, first. A full /tmp (or a user's limit on it) fails nearly every test with
 # messages that do not say why; this says why once, and how to clear what earlier runs left.

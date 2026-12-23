@@ -72,8 +72,10 @@ check(st["test_rhel.py"] == "PASS", "a must-run-alone test ran with nothing besi
 check("7 tests, 3 at a time; 1 of them alone at the end" in out and re.search(r"\(all 7 run in \d+ s\)", out), "says how it runs them, and how long it took")
 check("COUNTS 4 2 1" in out, f"the counts: {out.strip().splitlines()[-1]}")
 tdir = left.read_text()
-check("/run." in tdir and not os.path.exists(tdir) and not tempfile.gettempdir() in os.path.dirname(tdir).rstrip("/") + "x",
-      f"a test's temporary files go in a folder of its own, removed after it: {tdir}")
+check(tdir.startswith(str(TB) + "/") and "/run." in tdir and not os.path.exists(tdir),
+      f"a test's temporary files go in a folder of its own inside the check's own, removed after it: {tdir}")
+check("mktemp" not in out and "Permission denied" not in out, "no complaints from mktemp (7.9.85 asked for /run.* when run as a normal user)")
+check(re.search(r'tt="\$\(mktemp -d "\$TD/run', part) and "export PY TD" in part, "the folder is made in $TD, which the side-by-side runs are given")
 r1 = subprocess.run(["bash", "check.sh"], cwd=R, capture_output=True, text=True, timeout=120, env={**os.environ, "RELEASE_JOBS": "1", "TMPDIR": str(TB)})
 check("7 tests, 1 at a time" in r1.stdout and "COUNTS 5 1 1" in r1.stdout, f"RELEASE_JOBS=1: one at a time, so the timing test passes outright: {r1.stdout.strip().splitlines()[-1]}")
 
