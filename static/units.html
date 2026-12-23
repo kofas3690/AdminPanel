@@ -70,6 +70,13 @@
   <p id="dreason" class="warn"></p>
   <p><span id="dmsg" class="muted"></span><span id="derr" class="crit"></span></p>
 
+  <div id="dmem" hidden>
+    <h2>Memory, last 24 hours</h2>
+    <p id="dmemnow"></p>
+    <svg id="dmemchart" viewBox="0 0 600 120" preserveAspectRatio="none" style="width:100%;max-width:640px;height:120px" role="img" aria-label="Memory over the last 24 hours"></svg>
+    <p class="muted" id="dmemnote">Its own memory (not the files the system caches for it), read every 10 minutes. Restarting it frees memory it holds by mistake.</p>
+  </div>
+
   <h2>Details</h2>
   <table class="props"><tbody id="dprops"></tbody></table>
 

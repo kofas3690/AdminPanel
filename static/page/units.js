@@ -16,6 +16,7 @@ const qs = (o) => new URLSearchParams(o).toString();
 let all = [], extras = { timers: {}, sockets: {} };
 let tab = "service", view = "list", current = "", busy = false;
 let scope = "system", acct = "", USERS = [];
+let MEM = {}, memSort = false;              // 7.9.88: each service's own memory (system services of 32 MB and up)
 try { if (sessionStorage.getItem("unitsScope") === "user") scope = "user"; } catch (e) {}
 
 /* ---------------- system or user scope ---------------- */
@@ -155,12 +156,26 @@ function visible() {
   });
 }
 
+const memCol = () => tab === "service" && scope === "system";
+function memText(m) {
+  return m ? fmtBytes(m.bytes) + " (" + Math.round(m.share * 100) + "%)" + (m.growing ? ", growing" : "") : "";
+}
+
 function renderList() {
   const head = document.createElement("tr");
-  for (const c of COLS[tab]) { const th = document.createElement("th"); th.textContent = c; head.appendChild(th); }
+  const cols = memCol() ? [...COLS[tab].slice(0, 2), "Memory", ...COLS[tab].slice(2)] : COLS[tab];
+  for (const c of cols) {
+    const th = document.createElement("th"); th.textContent = c;
+    if (c === "Memory") {           // click: biggest first, click again: by name
+      th.textContent = "Memory" + (memSort ? " \u25BE" : ""); th.style.cursor = "pointer"; th.title = "Sort by memory";
+      th.onclick = () => { memSort = !memSort; renderList(); };
+    }
+    head.appendChild(th);
+  }
   $("thead").replaceChildren(head);
 
   const rows = visible();
+  if (memCol() && memSort) rows.sort((a, b) => ((MEM[b.name] || {}).bytes || 0) - ((MEM[a.name] || {}).bytes || 0));
   $("count").textContent = rows.length + " shown";
   const frag = document.createDocumentFragment();
   for (const u of rows) {
@@ -172,6 +187,10 @@ function renderList() {
     nameTd.appendChild(a);
     tr.appendChild(nameTd);
     cell(tr, u.description);
+    if (memCol()) {
+      const m = MEM[u.name];
+      cell(tr, memText(m), m && (m.growing || m.share >= 0.25) ? "warn" : "");
+    }
     if (tab === "socket") cell(tr, ((extras.sockets[u.name] || {}).listen || []).join("\n"), "addr");
     if (tab === "timer") {
       const t = extras.timers[u.name] || {};
@@ -202,8 +221,10 @@ async function loadList() {
     if (!d.running) $("count").textContent = "The service manager isn't running";
     return;
   }
-  const r = await api("/api/units");
+  const [r, mr] = await Promise.all([api("/api/units"), api("/api/units/memory").catch(() => null)]);
   if (mine !== scope + "|" + acct) return;
+  MEM = {};
+  if (mr && mr.ok) for (const m of (await mr.json()).services || []) MEM[m.unit] = m;
   if (!r.ok) { $("count").textContent = "Error: " + await errText(r); return; }
   all = await r.json();
   if (tab === "socket" || tab === "timer") {
@@ -290,7 +311,7 @@ function renderDetail(d) {
   add("Drop-ins", (p.DropInPaths || []).join("\n"));
   add(on ? "Active since" : "Inactive since", on ? p.ActiveEnterTimestamp : p.InactiveEnterTimestamp);
   add("Main PID", p.MainPID);
-  add("Memory", p.MemoryCurrent ? fmtBytes(Number(p.MemoryCurrent)) : null);
+  add("Memory, with file cache", p.MemoryCurrent ? fmtBytes(Number(p.MemoryCurrent)) : null);
   add("CPU time", p.CPUUsageNSec ? (Number(p.CPUUsageNSec) / 1e9).toFixed(2) + " s" : null);
   add("Tasks", p.TasksCurrent);
   add("Restarts", p.NRestarts);
@@ -329,6 +350,42 @@ async function loadDetail() {
   if (!r.ok) { $("derr").textContent = await errText(r); return; }
   $("derr").textContent = "";
   renderDetail(await r.json());
+  loadMemory();
+}
+
+// 7.9.88: the service's memory over the last 24 hours, as a small line (system services the panel has readings for)
+async function loadMemory() {
+  const box = $("dmem");
+  box.hidden = true;
+  if (scope !== "system" || !current.endsWith(".service")) return;
+  const name = current;
+  const r = await api("/api/units/memory/history?" + qs({ name })).catch(() => null);
+  if (!r || !r.ok || name !== current) return;
+  const d = await r.json(), pts = d.points || [];
+  if (!pts.length) return;
+  const last = pts[pts.length - 1][1];
+  $("dmemnow").textContent = "Now " + fmtBytes(last) + " (" + Math.round(last / d.total * 100) + "% of the memory)"
+    + (d.growing ? ". Growing: " + fmtBytes(d.first) + " to " + fmtBytes(d.last) + " in the last day, as with a leak." : ".");
+  $("dmemnow").className = d.growing || last / d.total >= 0.25 ? "warn" : "";
+  const svg = $("dmemchart"), W = 600, H = 120, ns = "http://www.w3.org/2000/svg";
+  const t1 = pts[pts.length - 1][0], t0 = Math.min(pts[0][0], t1 - 86400 + 1);
+  const max = Math.max(...pts.map((p) => p[1])) * 1.1 || 1;
+  const x = (t) => ((t - t0) / (t1 - t0)) * (W - 4) + 2, y = (b) => H - 4 - (b / max) * (H - 8);
+  let dpath = "", prev = null;
+  for (const [t, b] of pts) {        // a gap (the panel or the service was stopped) breaks the line
+    dpath += (prev === null || t - prev > 3 * d.every ? "M" : "L") + x(t).toFixed(1) + " " + y(b).toFixed(1) + " ";
+    prev = t;
+  }
+  const line = document.createElementNS(ns, "path");
+  line.setAttribute("d", dpath.trim());
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", d.growing ? "var(--warn, #c77700)" : "var(--accent, #2f6fdf)");
+  line.setAttribute("stroke-width", "2");
+  line.setAttribute("vector-effect", "non-scaling-stroke");
+  const base = document.createElementNS(ns, "line");
+  for (const [k, v] of [["x1", 0], ["x2", W], ["y1", H - 4], ["y2", H - 4], ["stroke", "currentColor"], ["stroke-opacity", "0.2"]]) base.setAttribute(k, v);
+  svg.replaceChildren(base, line);
+  box.hidden = false;
 }
 
 async function loadLogs() {

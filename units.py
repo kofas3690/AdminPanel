@@ -94,6 +94,24 @@ def extras(user: str = Depends(current_user)):
     return {"timers": timers, "sockets": sockets}
 
 
+@router.get("/memory")
+def memory(user: str = Depends(current_user)):
+    """7.9.88: each service's own memory, from the readings servicemem.py takes every 10 minutes (services of 32 MB and up;
+    smaller ones are not listed). {total, every, services: [{unit, bytes, share, growing}]}, biggest first."""
+    import psutil, servicemem
+    return {"total": psutil.virtual_memory().total, "every": servicemem.EVERY, "services": servicemem.current()}
+
+
+@router.get("/memory/history")
+def memory_history(name: str, user: str = Depends(current_user)):
+    """7.9.88: one service's readings over the last 24 hours, for a small chart. {unit, total, every, points: [[t, bytes]],
+    growing, first, last}; points is empty when it was never 32 MB or more (or the panel just started)."""
+    import psutil, servicemem
+    if not servicemem.UNIT_RE.fullmatch(name):
+        raise HTTPException(400, "Not a service name")
+    return {"unit": name, "total": psutil.virtual_memory().total, "every": servicemem.EVERY, **servicemem.history(name)}
+
+
 @router.get("/detail")
 def detail(name: str, user: str = Depends(current_user)):
     check(name)

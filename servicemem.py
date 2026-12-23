@@ -195,6 +195,17 @@ def current(now=None):
     return sorted(out, key=lambda x: -x["bytes"])
 
 
+def history(unit, now=None):
+    """{points, growing, first, last} for one service over the last 24 hours (7.9.88, the Services pages)."""
+    now = int(now or time.time())
+    with _lock:
+        _load()
+        pts = [list(p) for p in _hist["units"].get(unit, [])]
+    day = [p for p in pts if p[0] >= now - GROW_WINDOW]
+    g = growth(pts, now)
+    return {"points": day, "growing": g is not None, "first": g[0] if g else None, "last": g[1] if g else None}
+
+
 def _loop():
     time.sleep(60)
     while True:
