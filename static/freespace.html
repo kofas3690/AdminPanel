@@ -23,6 +23,13 @@
 <p id="msg" role="status"></p>
 <div class="cards" id="cards"></div>
 
+<div class="box" id="b_trend" hidden>
+  <h3>Where it is heading</h3>
+  <p id="trendtext"></p>
+  <svg id="trendchart" viewBox="0 0 600 120" preserveAspectRatio="none" style="width:100%;max-width:640px;height:120px" role="img" aria-label="Disk use over the last week"></svg>
+  <p class="muted">How full the main disk was over the last week, and when it would be full at that rate. An alert follows when it would be full within 3 days.</p>
+</div>
+
 <div class="box" id="b_cache">
   <h3>Package cache</h3>
   <p class="muted">Downloaded <code>.deb</code> files that the system keeps after installing. Safe to remove; they are downloaded again only if needed.</p>

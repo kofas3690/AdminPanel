@@ -80,6 +80,14 @@ def overview(request: Request, user: str = Depends(current_user)):
     return reply(request, data)
 
 
+@router.get("/freespace/forecast")
+def forecast(request: Request, user: str = Depends(current_user)):
+    """7.9.90: when the main disk would be full at last week's rate (contract section 21)."""
+    require(request, user, "view")
+    import diskforecast
+    return reply(request, diskforecast.forecast())
+
+
 class Clean(BaseModel):
     what: Literal["apt_cache", "kits", "crash"]
 

@@ -305,6 +305,14 @@ The answer is kept for 30 seconds on the server because the root helper asks apt
 
 The disk warnings the phone gets (`disk_high` events) gained two in 7.9.81: on disks of 8 GB or more, less than 1 GB free is a warning and less than 500 MB critical, whatever the percentage; and `/ is filling up: full in about N`, when the main disk grew by at least 2 points over the last day and would be full within 3 days at that rate (critical within 12 hours). Its target name is `/`.
 
+- Since 7.9.90 (`features.freespace_forecast`): `GET /freespace/forecast`, for any phone that may view, returns `{percent, total, per_day, days_left, full_at, state, text, span, points}`. It says when the main disk would be full at the rate of the last 7 days. `state` is one of:
+  - `filling`: `days_left` and `full_at` (Unix seconds) are set, within a year.
+  - `steady`: not filling up, or slower than that.
+  - `shrinking`.
+  - `early`: fewer than 12 hours of readings.
+
+  `per_day` is bytes a day, negative when emptying. `points` is `[[t, percent]]` for the week, about 300 of them. `text` says it in one sentence.
+
 ## 22. Browsing and restoring backups from the phone (since 6.31.0)
 Capabilities: `capabilities.restore` and `features.restore`. Restoring reads what is inside the backups, so it is **off by default**. An administrator turns it on in the web panel (Backups, "Let administrators browse and restore copies from the phone app"). Only an administrator on a full phone gets it, and an unreadable switch means off. Nothing here can put a file back over a live file: a restore copies files into a protected restored folder that only root can open, and the phone cannot download them. Putting a file back is done on the server's console (see the Backups page).
 

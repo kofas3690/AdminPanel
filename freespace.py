@@ -49,6 +49,13 @@ def action(name, event, request, user, timeout):
     return res
 
 
+@router.get("/forecast")
+def forecast(user: str = Depends(current_user)):
+    """7.9.90: when the main disk would be full at last week's rate (diskforecast.py)."""
+    import diskforecast
+    return diskforecast.forecast()
+
+
 @router.post("/apt-clean")
 def apt_clean(request: Request, user: str = Depends(current_user)):
     return action("apt-clean", "freespace_apt_clean", request, user, 180)

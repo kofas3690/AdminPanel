@@ -69,11 +69,32 @@
   }
 
   async function load() {
+    loadTrend();                    // 7.9.90: on its own, so it shows even when the status cannot be read
     try {
       const r = await api("/api/freespace");
       if (!r.ok) { say(await detail(r, "Could not read the disk information."), "bad"); return; }
       draw(await r.json());
     } catch (e) { say("Could not reach the panel.", "bad"); }
+  }
+
+  // 7.9.90: when the disk would be full at last week's rate, with a small chart of the week
+  async function loadTrend() {
+    let f;
+    try { const r = await api("/api/freespace/forecast"); if (!r.ok) return; f = await r.json(); } catch (e) { return; }
+    $("trendtext").textContent = f.text;
+    $("trendtext").className = f.state === "filling" && f.days_left < 14 ? "warn" : "";
+    const pts = f.points || [], svg = $("trendchart"), W = 600, H = 120, ns = "http://www.w3.org/2000/svg";
+    if (pts.length < 2) { svg.replaceChildren(); $("b_trend").hidden = false; return; }
+    const t1 = pts[pts.length - 1][0], t0 = Math.min(pts[0][0], t1 - 7 * 86400 + 1);
+    const x = (t) => ((t - t0) / (t1 - t0)) * (W - 4) + 2, y = (p) => H - 4 - (p / 100) * (H - 8);
+    let d = "", prev = null;
+    for (const [t, p] of pts) { d += (prev === null || t - prev > 3 * 3600 ? "M" : "L") + x(t).toFixed(1) + " " + y(p).toFixed(1) + " "; prev = t; }
+    const mk = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+    const full = mk("line", { x1: 0, x2: W, y1: y(100), y2: y(100), stroke: "var(--crit, #d33)", "stroke-dasharray": "6 5", "stroke-opacity": "0.6", "vector-effect": "non-scaling-stroke" });
+    const base = mk("line", { x1: 0, x2: W, y1: H - 4, y2: H - 4, stroke: "currentColor", "stroke-opacity": "0.2", "vector-effect": "non-scaling-stroke" });
+    const line = mk("path", { d: d.trim(), fill: "none", stroke: f.state === "filling" ? "var(--warn, #c77700)" : "var(--accent, #2f6fdf)", "stroke-width": 2, "vector-effect": "non-scaling-stroke" });
+    svg.replaceChildren(base, full, line);
+    $("b_trend").hidden = false;
   }
 
   async function act(path, ask, button) {
