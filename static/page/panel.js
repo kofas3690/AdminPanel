@@ -116,6 +116,30 @@ async function loadSessions() {
   }
 }
 
+// 7.9.89: the addresses and browsers this account has signed in from, each with Forget
+async function loadKnown() {
+  const r = await api("/api/signinnotice/known");
+  if (!r.ok) return;
+  const d = await r.json(), tb = $("known");
+  const rows = [...d.addresses.map((x) => ["address", x]), ...d.browsers.map((x) => ["browser", x])];
+  tb.replaceChildren(...rows.map(([kind, x]) => {
+    const tr = el("tr"), td = el("td");
+    const here = (kind === "address" && x.value === d.here.address) || (kind === "browser" && x.value === d.here.browser);
+    tr.append(el("td", (kind === "address" ? "Address " : "Browser ") + x.value), el("td", when(x.first)), el("td", when(x.last)));
+    if (here) td.append(el("span", "you, now", "muted"));
+    const b = el("button", "Forget");
+    b.onclick = async () => {
+      if (!confirm("Forget " + x.value + "? The next sign-in from it gets a notice, as from a new " + kind + ".")) return;
+      const res = await post("/api/signinnotice/known/forget", { kind, value: x.value }, false);
+      if (res) { $("msg").textContent = "Forgotten: " + x.value; loadKnown(); }
+    };
+    td.append(" ", b);
+    tr.append(td);
+    return tr;
+  }));
+  $("knownnone").hidden = rows.length > 0;
+}
+
 $("enrolform").onsubmit = async (e) => {
   e.preventDefault();
   const d = await post("/api/panel/2fa/confirm", { name: enrolFor, code: $("ecode").value.trim() }, false);
@@ -148,7 +172,7 @@ $("newcodes").onclick = async () => {
 $("others").onclick = async () => { const d = await post("/api/security/sessions/revoke-others", {}, false); if (d) $("msg").textContent = d.count + " other session(s) signed out."; loadSessions(); loadAdmins(); };
 $("copycodes").onclick = () => navigator.clipboard && navigator.clipboard.writeText([...$("codes").children].map((x) => x.textContent).join("\n"));
 $("hidecodes").onclick = () => { $("codesbox").hidden = true; $("codes").replaceChildren(); };
-loadAdmins(); loadSessions();
+loadAdmins(); loadSessions(); loadKnown();
 
 async function loadIp() {
   const r = await api("/api/ipallow");

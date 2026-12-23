@@ -33,7 +33,8 @@ ADMIN_WRITE = ("/api/users", "/api/authkeys", "/api/sshkeys", "/api/aging", "/ap
                "/api/containers/autoupdate", "/api/containers/limits")                                     # 6.88.0: settings, run now, try again       # 6.70.0 (6.75.0 prune-unused): Docker access is the same as root
 # Every role may do these (sign out, change their own password and two-step, manage their own sessions).
 ANY_ROLE = ("/api/logout", "/api/login", "/api/me", "/api/panel/password", "/api/panel/2fa/",
-            "/api/security/", "/api/mobile/", "/api/firstrun")   # 7.9.65: each user's own tours
+            "/api/security/", "/api/mobile/", "/api/firstrun",
+            "/api/signinnotice/known")   # 7.9.89: each account's own known sign-in places and browsers   # 7.9.65: each user's own tours
 # A phone token is narrower than the person's own sign-in: never these, whatever the person's role...
 PHONE_DENY = ADMIN_ONLY + ("/api/panel", "/api/security", "/api/mobile/pair/start")
 # ...and besides reading, only these actions.

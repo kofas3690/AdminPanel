@@ -741,3 +741,15 @@ What the web's Panel access page shows about the panel's port (7.9.76), and its 
 - Closing: 409 when no old port answers, and 409 while this phone itself still uses the old port, since it would cut itself off. The app moves to the new port by itself first, when Home loads. Recorded in the audit log as `panel_port_close_old`, with the phone. The panel closes the old port itself once its 14 days are over.
 - Moving the panel to another port stays on the web panel (it needs the password and code, and a check from the new address).
 - `old_users` (since 7.9.84, for administrators only, absent for others): what reached the panel on the old port since the move, most recent first, at most 50: `[{kind, name, user, ip, vpn, first, last, count}]`. `kind` is `phone` (`name` is the phone's name), `browser` (`name` like "Firefox on Windows"; `user` empty when not signed in, such as a bookmark on the sign-in page) or `server` (another AdminPanel server's Fleet or Quick VPN check). `vpn` is true for an address in the Quick VPN's networks. `first` and `last` are Unix seconds. Empty when no old port answers; forgotten when the old port closes or the panel moves again.
+
+## 54. Known sign-in places and browsers (since 7.9.89, `features.signin_known`)
+
+The addresses and browsers the phone's own account has signed in to the web panel from. A sign-in from one that is not known is a `signin_new` event (section 51).
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET /signins/known` | any paired phone, its own account | `{user, addresses, browsers}` |
+| `POST /signins/known/forget {kind, value}` | any paired phone, also a look-only one; Idempotency-Key | the same, after forgetting |
+
+- `addresses` and `browsers`: `[{value, first, last}]`, most recently seen first. `first` and `last` are Unix seconds. A browser is named like "Firefox on Windows". At most 50 of each.
+- `kind` is `address` or `browser`. 404 when it is not in the list. Forgetting only makes the notices more watchful, so a look-only phone may do it too. It is recorded in the audit log as `signin_known_forgotten`, with the phone.

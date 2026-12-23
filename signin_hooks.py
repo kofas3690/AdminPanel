@@ -16,8 +16,8 @@ from audit import audit
 from store import PersistentDict
 
 settings_store = PersistentDict("signin_notice")
-known = PersistentDict("signin_known")           # user -> [[address, first seen], ...]
-known_devices = PersistentDict("signin_devices")  # 7.9.77: user -> [[browser, first seen], ...]
+known = PersistentDict("signin_known")           # user -> [[address, first seen, last seen (7.9.89)], ...]
+known_devices = PersistentDict("signin_devices")  # 7.9.77: user -> [[browser, first seen, last seen (7.9.89)], ...]
 DEFAULTS = {"enabled": False, "mode": "new", "lockout": True, "phone": True}
 MAX_KNOWN = 50
 LOCKOUT_EVERY = 600                              # at most one lock-out message per account and address in ten minutes
@@ -57,25 +57,51 @@ def learn_device(user, device):
     """Like learn(), for the browser: 'first', 'new', 'known', or '' when it cannot tell."""
     if not device:
         return ""
+    return _learn(known_devices, user, device)
+
+
+def _learn(store, user, value):
+    """7.9.89: also notes when it was last seen (a third item; older lists have two)."""
+    now = int(time.time())
     with _lock:
-        lst = known_devices.get(user) or []
-        if any(d == device for d, _ in lst):
-            return "known"
+        lst = [list(x) for x in (store.get(user) or [])]
+        for x in lst:
+            if x[0] == value:
+                if len(x) < 3 or now - x[2] >= 60:
+                    x[2:] = [now]
+                    store[user] = lst
+                return "known"
         state = "first" if not lst else "new"
-        known_devices[user] = (lst + [[device, int(time.time())]])[-MAX_KNOWN:]
+        store[user] = (lst + [[value, now, now]])[-MAX_KNOWN:]
         return state
+
+
+def known_list(user):
+    """7.9.89: {addresses, browsers}: [{value, first, last}], most recently seen first."""
+    def rows(store):
+        out = [{"value": x[0], "first": x[1], "last": x[2] if len(x) > 2 else x[1]} for x in (store.get(user) or []) if x]
+        return sorted(out, key=lambda r: (-(r["last"] or 0), -(r["first"] or 0)))
+    return {"addresses": rows(known), "browsers": rows(known_devices)}
+
+
+def forget_one(user, kind, value):
+    """7.9.89: forget one address or browser of the account; the next sign-in from it counts as new again. True when found."""
+    store = known if kind == "address" else known_devices
+    with _lock:
+        lst = store.get(user) or []
+        keep = [x for x in lst if x[0] != value]
+        if len(keep) == len(lst):
+            return False
+        if keep:
+            store[user] = keep
+        else:
+            store.pop(user, None)
+        return True
 
 
 def learn(user, ip):
     """Remember the address. Returns 'first' (account's first ever address), 'new' or 'known'."""
-    with _lock:
-        lst = known.get(user) or []
-        if any(a == ip for a, _ in lst):
-            return "known"
-        state = "first" if not lst else "new"
-        lst = (lst + [[ip, int(time.time())]])[-MAX_KNOWN:]
-        known[user] = lst
-        return state
+    return _learn(known, user, ip)
 
 
 def clock():

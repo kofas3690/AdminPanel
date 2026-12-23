@@ -2,7 +2,7 @@
 import socket
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from auth import current_user
 from audit import audit
 import chatalerts, mailer
@@ -55,6 +55,29 @@ def test(request: Request, user: str = Depends(current_user)):
     if not done:
         raise HTTPException(400, "Sending failed on every channel. See the audit log for the reason.")
     return {"ok": True, "sent_to": done}
+
+
+class ForgetOne(BaseModel):
+    kind: Literal["address", "browser"]
+    value: str = Field(min_length=1, max_length=200)
+
+
+@router.get("/known")
+def known(request: Request, user: str = Depends(current_user)):
+    """7.9.89: the addresses and browsers this account has signed in from, each with when first and last seen, and which
+    one this is (the address and browser of this request)."""
+    return {"user": user, **hooks.known_list(user),
+            "here": {"address": request.client.host, "browser": hooks.device_of(request.headers.get("user-agent", ""))}}
+
+
+@router.post("/known/forget")
+def forget_one(body: ForgetOne, request: Request, user: str = Depends(current_user)):
+    """7.9.89: forget one address or browser (a lost laptop, an old office). The next sign-in from it counts as new again,
+    with a notice. It only makes the notices more watchful, so it needs no password."""
+    if not hooks.forget_one(user, body.kind, body.value):
+        raise HTTPException(404, f"That {body.kind} is not in this account's list.")
+    audit(user, request.client.host, "signin_known_forgotten", kind=body.kind, value=hooks.clean(body.value, 64))
+    return known(request, user)
 
 
 @router.post("/forget")

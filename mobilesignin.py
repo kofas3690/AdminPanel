@@ -47,3 +47,36 @@ def not_me(body: NotMe, request: Request, user: str = Depends(current_user)):
                      "next": "Change the password and the recovery codes of " + account + " on the web panel (Panel access), "
                              "and end any other session you do not know on the Security page."}
     return idempotent(request, user, "signin_not_me", body.model_dump(), make)
+
+
+# ---- 7.9.89: known sign-in places and browsers (contract section 54) ----
+class ForgetKnown(BaseModel):
+    kind: str = Field(pattern=r"^(address|browser)$")
+    value: str = Field(min_length=1, max_length=200)
+
+
+def known_view(request, user):
+    import signin_hooks
+    return {"user": user, **signin_hooks.known_list(user)}
+
+
+@router.get("/signins/known")
+def known(request: Request, user: str = Depends(current_user)):
+    """The addresses and browsers the phone's account has signed in to the web panel from, with first and last seen."""
+    from mobileapi import reply
+    return reply(request, known_view(request, user))
+
+
+@router.post("/signins/known/forget")
+def forget_known(body: ForgetKnown, request: Request, user: str = Depends(current_user)):
+    """Forget one of them: the next sign-in from it counts as new again (a notice, and Not me). Any phone of the account,
+    also a look-only one: it only makes the notices more watchful."""
+    import signin_hooks
+    ph = getattr(request.state, "phone", None) or {}
+
+    def make():
+        if not signin_hooks.forget_one(user, body.kind, body.value):
+            raise HTTPException(404, f"That {body.kind} is not in this account's list.")
+        audit(user, request.client.host, "signin_known_forgotten", kind=body.kind, value=signin_hooks.clean(body.value, 64), phone=ph.get("id", ""))
+        return 200, known_view(request, user)
+    return idempotent(request, user, "signin_known_forget", body.model_dump(), make)
