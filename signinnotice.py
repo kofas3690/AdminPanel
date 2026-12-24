@@ -77,7 +77,8 @@ def whose(user, account):
 def known_view(request, user, account):
     import auth
     mine = (auth.sessions.stored_key(request.cookies.get("session")) or "")[:16] if request.cookies.get("session") else ""
-    out = {"user": account, **hooks.known_list(account), "here": None, "recent": hooks.recent(account, current_sid=mine)}   # 7.9.95
+    out = {"user": account, **hooks.known_list(account), "here": None, "recent": hooks.recent(account, current_sid=mine),   # 7.9.95
+           "failed": hooks.failed(account)}                                                                                  # 7.9.99
     if account == user:
         out["here"] = {"address": request.client.host, "browser": hooks.device_of(request.headers.get("user-agent", ""))}
     import auth, roles

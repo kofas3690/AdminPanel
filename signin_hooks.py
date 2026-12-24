@@ -111,6 +111,40 @@ def recent(user, limit=50, current_sid=""):
     return out
 
 
+failed_store = PersistentDict("signin_failed")   # 7.9.99: user -> [{t, ip, browser, kind, lock}]
+FAILED_MAX, MERGE_GAP = 300, 3600
+
+
+def remember_failure(user, ip, agent, kind, lock="", now=None):
+    """7.9.99: a failed sign-in to an existing account. kind: 'password' (wrong password) or 'code' (the password was
+    right, the code was wrong: someone has the password). lock: 'address' or 'account' when it started a lock-out.
+    Kept 90 days, at most 300 per account."""
+    now = int(now or time.time())
+    row = {"t": now, "ip": clean(ip, 64), "browser": clean(device_of(agent or ""), 60), "kind": kind, "lock": lock}
+    with _lock:
+        lst = [r for r in (failed_store.get(user) or []) if isinstance(r, dict) and r.get("t", 0) >= now - HISTORY_DAYS * 86400]
+        failed_store[user] = (lst + [row])[-FAILED_MAX:]
+
+
+def failed(user, limit=30, now=None):
+    """7.9.99: the account's failed sign-ins, newest first. Attempts from the same address and browser, of the same kind,
+    less than an hour apart, are one row: [{first, last, ip, browser, kind, count, locked}]."""
+    now = now or time.time()
+    rows = []
+    for r in (failed_store.get(user) or []):
+        if not isinstance(r, dict) or r.get("t", 0) < now - HISTORY_DAYS * 86400:
+            continue
+        last = rows[-1] if rows else None
+        same = last and (last["ip"], last["browser"], last["kind"]) == (r.get("ip"), r.get("browser"), r.get("kind")) and r["t"] - last["last"] < MERGE_GAP
+        if same:
+            last["last"], last["count"] = r["t"], last["count"] + 1
+            last["locked"] = last["locked"] or bool(r.get("lock"))
+        else:
+            rows.append({"first": r["t"], "last": r["t"], "ip": r.get("ip", ""), "browser": r.get("browser", ""), "kind": r.get("kind", "password"),
+                         "count": 1, "locked": bool(r.get("lock"))})
+    return list(reversed(rows))[:limit]
+
+
 def end_session(account, sid):
     """7.9.97: end one session of the account, named by its id in the history (16 hex characters). True when ended.
     Only a session that belongs to that account and is in its history: an id from elsewhere ends nothing."""

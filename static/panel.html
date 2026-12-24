@@ -160,4 +160,11 @@ Who may reach the panel stays the same: the firewall's rules are made again for 
   <tbody id="recent"></tbody>
 </table></div>
 <p class="muted" id="recentnone" hidden>No sign-ins recorded yet (they are kept from this version on).</p>
+<h3>Failed attempts</h3>
+<p class="muted">Wrong passwords and wrong codes of the last 90 days, newest first; tries from the same address and browser within an hour are one row. <b>Right password, wrong code</b> means someone has the password: change it.</p>
+<div class="tbl-wrap"><table>
+  <thead><tr><th>When</th><th>Address</th><th>Browser</th><th>What was wrong</th><th>Tries</th></tr></thead>
+  <tbody id="failed"></tbody>
+</table></div>
+<p class="muted" id="failednone" hidden>No failed attempts.</p>
 <script src="/page/panel.js"></script>

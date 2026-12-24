@@ -141,6 +141,7 @@ def login(body: LoginBody, request: Request, response: Response):
         ok = rec is not None
     except VerifyMismatchError:
         ok = False
+    password_right = ok                 # 7.9.99: a wrong code after a right password says someone has the password
 
     if ok and not rec.get("totp") and REQUIRE_2FA:
         # The password was right, so this is not a failed guess; say what to do instead.
@@ -162,10 +163,15 @@ def login(body: LoginBody, request: Request, response: Response):
         record_failure(key)
         record_failure(akey)
         audit(body.username[:64], ip, "login_failed")
+        lock = ""
         if failures.get(key, (0,))[0] == MAX_FAILS:                 # this failure started a lock-out
             signin_hooks.on_lockout(body.username, ip, "address")
+            lock = "address"
         elif failures.get(akey, (0,))[0] == ACCOUNT_MAX_FAILS:
             signin_hooks.on_lockout(body.username, ip, "account")
+            lock = "account"
+        if rec is not None:                 # 7.9.99: the account's failed attempts, for its sign-in history (not for unknown names)
+            signin_hooks.remember_failure(body.username, ip, request.headers.get("user-agent", ""), "code" if password_right else "password", lock)
         raise HTTPException(401, "Invalid username, password or code")
 
     failures.pop(key, None)       # the account-wide count is left to expire on its own

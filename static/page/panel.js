@@ -167,6 +167,17 @@ async function loadKnown() {
     return tr;
   }));
   $("recentnone").hidden = rec.length > 0;
+  // 7.9.99: failed attempts
+  const bad = d.failed || [];
+  $("failed").replaceChildren(...bad.map((x) => {
+    const tr = el("tr");
+    const span = x.first === x.last ? when(x.last) : when(x.first) + " to " + when(x.last);
+    const what = x.kind === "code" ? "right password, wrong code" : "wrong password";
+    tr.append(el("td", span), el("td", x.ip), el("td", x.browser || "unknown"),
+      el("td", what + (x.locked ? "; locked out" : ""), x.kind === "code" ? "bad" : x.locked ? "warn" : ""), el("td", String(x.count)));
+    return tr;
+  }));
+  $("failednone").hidden = bad.length > 0;
 }
 
 $("enrolform").onsubmit = async (e) => {

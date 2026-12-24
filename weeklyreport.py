@@ -122,9 +122,13 @@ def _signins(now=None):
     rows = []
     for user in sorted(auth.load_users()):
         week = [r for r in signin_hooks.recent(user, limit=200) if r["t"] >= now - 7 * 86400]
-        if week:
+        bad = [r for r in signin_hooks.failed(user, limit=300) if r["last"] >= now - 7 * 86400]      # 7.9.99
+        nbad, ncode = sum(r["count"] for r in bad), sum(r["count"] for r in bad if r["kind"] == "code")
+        if week or bad:
             odd = [r for r in week if not r["first"] and (r["new_address"] or r["new_browser"] or r["recovery"])]
-            rows.append(f"{user}: {len(week)}" + (f", {len(odd)} from a new address or browser, or with a recovery code" if odd else ""))
+            rows.append(f"{user}: {len(week)}" + (f", {len(odd)} from a new address or browser, or with a recovery code" if odd else "") +
+                        (f"; {nbad} failed attempt{'s' if nbad != 1 else ''}" if nbad else "") +
+                        (f", {ncode} with the right password (change it)" if ncode else ""))
     return rows or ["No sign-ins this week."]
 
 
