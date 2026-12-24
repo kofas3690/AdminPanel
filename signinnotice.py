@@ -105,6 +105,26 @@ def forget_one(body: ForgetOne, request: Request, user: str = Depends(current_us
     return known_view(request, user, acct)
 
 
+class EndOne(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    account: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/known/end")
+def end_one(body: EndOne, request: Request, user: str = Depends(current_user)):
+    """7.9.97: end a session that is still signed in, from Recent sign-ins: one's own, or (administrators) anyone's.
+    Not the session asking (that is Log out)."""
+    import auth
+    acct = whose(user, body.account)
+    mine = (auth.sessions.stored_key(request.cookies.get("session")) or "")[:16] if request.cookies.get("session") else ""
+    if body.id == mine:
+        raise HTTPException(400, "That is this session. Use Log out instead.")
+    if not hooks.end_session(acct, body.id):
+        raise HTTPException(404, "That session has already ended, or is not one of this account's.")
+    audit(user, request.client.host, "session_revoked", id=body.id, account=acct, reason="from recent sign-ins")
+    return known_view(request, user, acct)
+
+
 @router.post("/forget")
 def forget(request: Request, user: str = Depends(current_user)):
     """Forget the known addresses of the signed-in account; the next sign-in is learned again without a notice."""

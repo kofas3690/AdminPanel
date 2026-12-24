@@ -13,7 +13,14 @@ EVENTS = {"login_ok", "login_failed", "logout", "recovery_used",
           "recovery_generated", "session_revoked"}
 
 
-def recent_activity(limit=30):
+def is_admin(user):
+    """7.9.97: whether this account may see and end every account's sessions. Others see and end their own only
+    (before, any account, even a viewer, could see every session and sign out an administrator)."""
+    import roles
+    return roles.role_of(load_users().get(user)) == "admin"
+
+
+def recent_activity(limit=30, only=None):
     try:
         size = AUDIT.stat().st_size
         with AUDIT.open("rb") as f:
@@ -27,7 +34,7 @@ def recent_activity(limit=30):
             e = json.loads(line)
         except ValueError:
             continue
-        if e.get("event") in EVENTS:
+        if e.get("event") in EVENTS and (only is None or e.get("user") == only):
             out.append({k: e.get(k) for k in ("ts", "user", "ip", "event")})
             if len(out) >= limit:
                 break
@@ -37,8 +44,11 @@ def recent_activity(limit=30):
 @router.get("/status")
 def status(request: Request, user: str = Depends(current_user)):
     mine = sessions.stored_key(request.cookies.get("session"))
+    every = is_admin(user)
     rows = []
     for k, v in sessions.items():
+        if not every and not (isinstance(v, list) and v and v[0] == user):
+            continue                       # 7.9.97: others see only their own sessions
         rows.append({
             "id": k[:16], "user": v[0], "expires": v[1],
             "created": v[2] if len(v) > 2 else None,
@@ -52,7 +62,7 @@ def status(request: Request, user: str = Depends(current_user)):
     rec = rec if isinstance(rec, dict) else {}
     return {"user": user, "totp": bool(rec.get("totp")),
             "recovery_left": len(rec.get("recovery", [])),
-            "sessions": rows, "activity": recent_activity()}
+            "sessions": rows, "activity": recent_activity(only=None if every else user), "all_accounts": every}
 
 
 class RevokeBody(BaseModel):
@@ -62,9 +72,10 @@ class RevokeBody(BaseModel):
 @router.post("/sessions/revoke")
 def revoke(body: RevokeBody, request: Request, user: str = Depends(current_user)):
     mine = sessions.stored_key(request.cookies.get("session"))
-    hits = [k for k, _ in sessions.items() if k.startswith(body.id)]
+    every = is_admin(user)
+    hits = [k for k, v in sessions.items() if k.startswith(body.id) and (every or (isinstance(v, list) and v and v[0] == user))]
     if len(hits) != 1:
-        raise HTTPException(404, "No such session")
+        raise HTTPException(404, "No such session")      # 7.9.97: another account's session is not found for others
     if hits[0] == mine:
         raise HTTPException(400, "That is your current session. Use Log out instead.")
     sessions.delete_raw(hits[0])
@@ -75,12 +86,13 @@ def revoke(body: RevokeBody, request: Request, user: str = Depends(current_user)
 @router.post("/sessions/revoke-others")
 def revoke_others(request: Request, user: str = Depends(current_user)):
     mine = sessions.stored_key(request.cookies.get("session"))
+    every = is_admin(user)
     n = 0
-    for k, _ in sessions.items():
-        if k != mine:
+    for k, v in sessions.items():
+        if k != mine and (every or (isinstance(v, list) and v and v[0] == user)):    # 7.9.97: others end only their own
             sessions.delete_raw(k)
             n += 1
-    audit(user, request.client.host, "session_revoked", count=n)
+    audit(user, request.client.host, "session_revoked", count=n, scope="all accounts" if every else "own")
     return {"ok": True, "count": n}
 
 

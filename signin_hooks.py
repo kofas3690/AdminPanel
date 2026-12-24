@@ -101,11 +101,28 @@ def recent(user, limit=50, current_sid=""):
         if not isinstance(r, dict) or r.get("t", 0) < now - HISTORY_DAYS * 86400:
             continue
         sid = r.get("sid") or ""
-        out.append({k: r.get(k) for k in ("t", "ip", "browser", "new_address", "new_browser", "first", "recovery")} |
-                   {"session": "this" if sid and sid == current_sid else "active" if sid in live else "ended"})
+        state = "this" if sid and sid == current_sid else "active" if sid in live else "ended"
+        row = {k: r.get(k) for k in ("t", "ip", "browser", "new_address", "new_browser", "first", "recovery")} | {"session": state}
+        if state == "active":
+            row["id"] = sid            # 7.9.97: to end that session from the history
+        out.append(row)
         if len(out) >= limit:
             break
     return out
+
+
+def end_session(account, sid):
+    """7.9.97: end one session of the account, named by its id in the history (16 hex characters). True when ended.
+    Only a session that belongs to that account and is in its history: an id from elsewhere ends nothing."""
+    import auth
+    if not (isinstance(sid, str) and len(sid) == 16 and all(c in "0123456789abcdef" for c in sid)):
+        return False
+    if not any(isinstance(r, dict) and r.get("sid") == sid for r in (history.get(account) or [])):
+        return False
+    hits = [k for k, v in auth.sessions.items() if k.startswith(sid) and isinstance(v, list) and v and v[0] == account]
+    for k in hits:
+        auth.sessions.delete_raw(k)
+    return bool(hits)
 
 
 def known_list(user):

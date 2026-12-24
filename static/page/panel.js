@@ -153,6 +153,15 @@ async function loadKnown() {
     const tr = el("tr");
     const notes = [x.first ? "first sign-in" : "", x.new_address ? "new address" : "", x.new_browser ? "new browser" : "", x.recovery ? "recovery code" : ""].filter(Boolean).join(", ");
     const ses = el("td", x.session === "this" ? "this one" : x.session === "active" ? "still signed in" : "ended", x.session === "ended" ? "muted" : "");
+    if (x.session === "active" && x.id) {           // 7.9.97: end it from here
+      const b = el("button", "End it");
+      b.onclick = async () => {
+        if (!confirm("End this session of " + d.user + " (" + x.browser + ", " + x.ip + ")? That browser is signed out at once.")) return;
+        const res = await post("/api/signinnotice/known/end", { id: x.id, account: d.user }, false);
+        if (res) { $("msg").textContent = "Session ended."; loadKnown(); loadSessions(); }
+      };
+      ses.append(" ", b);
+    }
     const nt = el("td", notes, notes && !x.first ? "warn" : "muted");
     tr.append(el("td", when(x.t)), el("td", x.ip), el("td", x.browser || "unknown"), nt, ses);
     return tr;

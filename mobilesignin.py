@@ -107,3 +107,25 @@ def forget_known(body: ForgetKnown, request: Request, user: str = Depends(curren
               account=acct)
         return 200, known_view(request, user, acct)
     return idempotent(request, user, "signin_known_forget", body.model_dump(), make)
+
+
+# ---- 7.9.97: end a session from the recent sign-ins (contract section 54) ----
+class EndSession(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    account: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/signins/end")
+def end_session(body: EndSession, request: Request, user: str = Depends(current_user)):
+    """End one still-signed-in web session of the account (from `recent`). One's own: any phone of the account, as Not me.
+    Another account's: an administrator on a full phone (signin_known_any)."""
+    import signin_hooks
+    ph = getattr(request.state, "phone", None) or {}
+    acct = whose_known(request, user, body.account)
+
+    def make():
+        if not signin_hooks.end_session(acct, body.id):
+            raise HTTPException(404, "That session has already ended, or is not one of this account's.")
+        audit(user, request.client.host, "session_revoked", id=body.id, account=acct, reason="from recent sign-ins", phone=ph.get("id", ""))
+        return 200, known_view(request, user, acct)
+    return idempotent(request, user, "signin_end_session", body.model_dump(), make)
