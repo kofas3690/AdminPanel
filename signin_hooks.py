@@ -18,11 +18,12 @@ from store import PersistentDict
 settings_store = PersistentDict("signin_notice")
 known = PersistentDict("signin_known")           # user -> [[address, first seen, last seen (7.9.89)], ...]
 known_devices = PersistentDict("signin_devices")  # 7.9.77: user -> [[browser, first seen, last seen (7.9.89)], ...]
-DEFAULTS = {"enabled": False, "mode": "new", "lockout": True, "phone": True}
+DEFAULTS = {"enabled": False, "mode": "new", "lockout": True, "phone": True, "password_known": True}
 MAX_KNOWN = 50
 LOCKOUT_EVERY = 600                              # at most one lock-out message per account and address in ten minutes
 _lock = threading.Lock()
 _last_lockout = {}
+_last_guess = {}                                 # 7.9.101: (account, address) -> when it was last told
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -124,6 +125,53 @@ def remember_failure(user, ip, agent, kind, lock="", now=None):
     with _lock:
         lst = [r for r in (failed_store.get(user) or []) if isinstance(r, dict) and r.get("t", 0) >= now - HISTORY_DAYS * 86400]
         failed_store[user] = (lst + [row])[-FAILED_MAX:]
+    if kind == "code":
+        on_password_known(user, ip, row["browser"], agent)
+
+
+GUESS_EVERY = 600                                # at most one alert per account and address in ten minutes
+
+
+def on_password_known(user, ip, device="", agent="", now=None):
+    """7.9.101: the right password with a wrong code. Someone has the password, so tell at once rather than in the
+    weekly report: an event for the phones (signin_password_known, critical; it opens that account's sign-in history)
+    and, when the sign-in notices are on, a message on every channel. Both can be switched off on the Alerts page
+    ("Tell me at once when the right password comes with a wrong code"). At most one per account and address in ten
+    minutes; never raises, never delays the sign-in. Returns True when it told."""
+    try:
+        cfg = get()
+        if not cfg.get("password_known", True):
+            return False
+        u, a, dv = clean(user, 64), clean(ip, 64), clean(device, 40)
+        now = now or time.time()
+        with _lock:
+            if now - _last_guess.get((u, a), 0) < GUESS_EVERY:
+                return False
+            _last_guess[(u, a)] = now
+            for k in [k for k, t in _last_guess.items() if now - t > GUESS_EVERY]:
+                del _last_guess[k]
+        if cfg.get("phone", True):
+            try:
+                import mobileevents
+                mobileevents.emit("signin_password_known", "critical", f"Someone has the password of {u}",
+                                  f"The right password, but a wrong code, from {a}{', ' + dv if dv else ''}. The two-step code stopped it. "
+                                  "Change the password now.", tkind="account", tname=u, screen="signins", params={"user": u, "ip": a, "device": dv})
+            except Exception as e:
+                audit("system", "-", "signin_notice_failed", error=("phone: " + str(e))[:200])
+        if cfg["enabled"]:
+            host = socket.gethostname()
+            text = (f"Someone typed the right password for account {u} on the AdminPanel on {host}, but a wrong two-step code.\n\n"
+                    f"Address: {a}\nTime: {clock()}\nBrowser: {dv or clean(agent, 100) or 'unknown'}\n\n"
+                    "The code stopped them, but they have the password. If this was not you, change the password now "
+                    "(Security page), and look at the account's failed attempts on the Panel access page.")
+            _background(f"[{host}] AdminPanel: someone has the password of {u}", text)
+        return True
+    except Exception as e:
+        try:
+            audit("system", "-", "signin_notice_failed", error=str(e)[:200])
+        except Exception:
+            pass
+        return False
 
 
 def failed(user, limit=30, now=None):

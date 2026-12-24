@@ -16,6 +16,7 @@ class Body(BaseModel):
     mode: Literal["new", "all"] = "new"
     lockout: bool = True
     phone: bool = True               # 7.9.77: new sign-ins as events for the phone app, with Not me
+    password_known: bool = True      # 7.9.101: tell at once when the right password comes with a wrong code
 
 
 def channels():
@@ -38,7 +39,7 @@ def get_settings(user: str = Depends(current_user)):
 
 @router.put("")
 def save(body: Body, request: Request, user: str = Depends(current_user)):
-    cfg = {"enabled": body.enabled, "mode": body.mode, "lockout": body.lockout, "phone": body.phone}
+    cfg = {"enabled": body.enabled, "mode": body.mode, "lockout": body.lockout, "phone": body.phone, "password_known": body.password_known}
     hooks.settings_store["cfg"] = cfg
     audit(user, request.client.host, "signin_notice_settings", **cfg)
     return view(user)

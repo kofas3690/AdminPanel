@@ -409,9 +409,9 @@ def visible(owner):
         admin = False
     if admin:
         return "1=1", []
-    if u is None:
-        return "e.type != 'signin_new'", []
-    return "(e.type != 'signin_new' OR e.tname = ?)", [u]
+    if u is None:                    # 7.9.101: signin_password_known names an account and an address too
+        return "e.type NOT IN ('signin_new', 'signin_password_known')", []
+    return "(e.type NOT IN ('signin_new', 'signin_password_known') OR e.tname = ?)", [u]
 
 
 def counts(owner):
