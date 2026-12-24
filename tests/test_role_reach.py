@@ -38,6 +38,19 @@ for k, f in chatalerts.TOKEN_FILES.items():
 os.system(f"openssl req -x509 -newkey rsa:2048 -nodes -keyout {d}/k.pem -out {d}/c.pem -days 2 -subj /CN=test 2>/dev/null")
 mobile.CERT = Path(d + "/c.pem")
 signin_hooks._background = lambda s, t: None
+# 7.9.100: the journal holds the panel's audit copy and its web server's lines, both with the administrator's address.
+# On a real server they are there (7.9.98's check found them on one); here a stand-in has them, so it is the same anywhere.
+import json as _json, journal, units
+_jl = [{"__CURSOR": "s=r;i=1", "__REALTIME_TIMESTAMP": "1700000000000000", "PRIORITY": "6", "SYSLOG_IDENTIFIER": "adminpanel-audit",
+        "MESSAGE": '{"user": "boss", "ip": "198.51.100.77", "event": "login_ok"}'},
+       {"__CURSOR": "s=r;i=2", "__REALTIME_TIMESTAMP": "1700000001000000", "PRIORITY": "6", "SYSLOG_IDENTIFIER": "uvicorn",
+        "_SYSTEMD_UNIT": "adminpanel.service", "MESSAGE": 'INFO: 198.51.100.77:0 - "GET /api/summary HTTP/1.1" 200 OK'}]
+_fj = d + "/journalctl"
+Path(_fj).write_text(f"#!{sys.executable}\nimport sys\nL = {[_json.dumps(e) for e in _jl]!r}\n"
+                     "a = sys.argv[1:]\n"
+                     "print('adminpanel-audit') if '-F' in a else print('\\n'.join(__import__('json').loads(x)['MESSAGE'] for x in L) if 'short-iso' in a else '\\n'.join(L))\n")
+os.chmod(_fj, 0o755)
+journal.JOURNALCTL = units.JOURNALCTL = _fj
 from app import app
 
 def login(u, p, ip="203.0.113.7"):

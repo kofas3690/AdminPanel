@@ -145,6 +145,10 @@ def detail(name: str, user: str = Depends(current_user)):
 @router.get("/logs")
 def logs(name: str, lines: int = 200, user: str = Depends(current_user)):
     check(name)
+    import journal
+    if name in journal.PANEL_UNITS and not journal.sees_all(user):
+        # 7.9.100: its lines name who signed in to the panel and from where
+        raise HTTPException(403, "The panel's own log is for administrators")
     n = max(10, min(lines, 1000))
     r = run([JOURNALCTL, "-u", name, "-n", str(n), "--no-pager", "-o", "short-iso"])
     text = r.stdout if r.returncode == 0 else (r.stderr or "No logs available")

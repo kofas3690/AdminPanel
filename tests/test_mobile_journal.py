@@ -89,7 +89,7 @@ b = r.json()["data"]
 check(r.status_code == 200 and len(b["entries"]) == 50 and b["more"] and b["lines"] == 50, "a look-only viewer's phone: the newest 50, and more")
 e = b["entries"][-1]
 check(set(e) == {"t", "p", "u", "m", "c"} and e["m"] == "line 179" and e["c"] == "s=ab;i=b3" and b["cursor"] == "s=ab;i=b3", "each entry: time, priority, source, message, cursor; newest last")
-check("--since=-6h" in last_call() and "-n" in last_call() and last_call()[last_call().index("-n") + 1] == "50", "journalctl: the range and the count")
+check("--since=-6h" in last_call() and "-n" in last_call() and last_call()[last_call().index("-n") + 1] == "150", "journalctl: the range and the count (three times as many for a viewer, 7.9.100)")
 r = ph_.get("/api/mobile/v1/journal?range=6h&lines=9999"); check(r.json()["data"]["lines"] == 500, "at most 500")
 r = ph_.get(f"/api/mobile/v1/journal?start={now - 3600}&end={now - 1800}&priority=3")
 b = r.json()["data"]

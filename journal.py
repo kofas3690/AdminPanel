@@ -23,6 +23,25 @@ FIELDS = ("_SYSTEMD_UNIT", "_SYSTEMD_USER_UNIT", "SYSLOG_IDENTIFIER", "_COMM", "
           "UNIT", "MESSAGE_ID", "ERRNO", "CODE_FILE", "CODE_LINE", "CODE_FUNC", "_BOOT_ID")
 
 
+# 7.9.100: the panel's own records say who signed in to it and from where: the copy of its audit log (adminpanel-audit)
+# and its own service's lines (the web server's, which name each request's address). Only administrators see them
+# here; the other roles see every other entry. (7.9.97 made sign-ins and sessions each account's own.)
+PANEL_IDENTS = {"adminpanel-audit"}
+PANEL_UNITS = {"adminpanel.service"}
+
+
+def panel_own(e):
+    return e.get("SYSLOG_IDENTIFIER") in PANEL_IDENTS or e.get("_SYSTEMD_UNIT") in PANEL_UNITS
+
+
+def sees_all(user):
+    try:
+        import security
+        return isinstance(user, str) and security.is_admin(user)
+    except Exception:
+        return False
+
+
 def window(rng: str, start: Optional[int], end: Optional[int], now: Optional[float] = None):
     """journalctl's arguments for a time range or a window, and the window's ends when they are known."""
     now = int(now or time.time())
@@ -91,7 +110,10 @@ def message(e):
 def entries(lines: int = 200, rng: str = "boot", priority: int = -1, unit: str = "", ident: str = "",
             q: str = "", after: str = "", start: Optional[int] = None, end: Optional[int] = None,
             user: str = Depends(current_user)):
-    args = [JOURNALCTL, "--no-pager", "-o", "json", "-n", str(max(10, min(lines, 1000)))]
+    want = max(10, min(lines, 1000))
+    everything = sees_all(user)
+    # Others ask for more, so that hiding the panel's own lines still leaves about as many as asked for
+    args = [JOURNALCTL, "--no-pager", "-o", "json", "-n", str(want if everything else min(want * 3, 3000))]
     if after:
         if not CURSOR_RE.fullmatch(after):
             raise HTTPException(400, "Invalid cursor")
@@ -114,6 +136,9 @@ def entries(lines: int = 200, rng: str = "boot", priority: int = -1, unit: str =
         except ValueError:
             continue
         c = e.get("__CURSOR") or ""
+        cursor = c or cursor
+        if not everything and panel_own(e):
+            continue
         out.append({
             "t": int(e.get("__REALTIME_TIMESTAMP", 0) or 0) // 1000,
             "p": prio_of(e),
@@ -122,8 +147,7 @@ def entries(lines: int = 200, rng: str = "boot", priority: int = -1, unit: str =
             "m": message(e)[:4000],
             "c": c if CURSOR_RE.fullmatch(c) else "",
         })
-        cursor = c or cursor
-    return {"entries": out, "cursor": cursor}
+    return {"entries": out[-want:], "cursor": cursor}
 
 
 @router.get("/volume")
@@ -132,7 +156,8 @@ def volume(rng: str = "24h", priority: int = -1, unit: str = "", ident: str = ""
     """How many entries match, over time: the bar chart above the list, errors, warnings and the rest stacked.
     Reads only each entry's time and priority, and stops at 500,000 entries or 20 seconds (partial: true)."""
     when, span = window(rng, start, end)
-    args = [JOURNALCTL, "--no-pager", "-o", "json", "--output-fields=PRIORITY"] + when + filters(priority, unit, ident, q)
+    everything = sees_all(user)
+    args = [JOURNALCTL, "--no-pager", "-o", "json", "--output-fields=PRIORITY" + ("" if everything else ",SYSLOG_IDENTIFIER,_SYSTEMD_UNIT")] + when + filters(priority, unit, ident, q)
     times, prios, partial = [], [], False
     deadline = time.monotonic() + VOLUME_SECONDS
     p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
@@ -141,6 +166,8 @@ def volume(rng: str = "24h", priority: int = -1, unit: str = "", ident: str = ""
         for line in p.stdout:
             try:
                 e = json.loads(line)
+                if not everything and panel_own(e):
+                    continue
                 t = int(e.get("__REALTIME_TIMESTAMP", 0) or 0) // 1_000_000
             except (ValueError, TypeError, AttributeError):
                 continue
@@ -190,6 +217,8 @@ def entry(cursor: str, user: str = Depends(current_user)):
         raise HTTPException(404, "That entry is no longer in the journal")
     if e.get("__CURSOR") != cursor:
         raise HTTPException(404, "That entry is no longer in the journal")
+    if panel_own(e) and not sees_all(user):
+        raise HTTPException(403, "The panel's own entries are for administrators")
     fields = {}
     for k in FIELDS:
         v = e.get(k)
@@ -208,5 +237,6 @@ def identifiers(user: str = Depends(current_user)):
         raise HTTPException(504, "Listing the sources took too long.")
     if r.returncode != 0:
         raise HTTPException(400, (r.stderr or "journalctl failed").strip()[:200])
-    names = sorted({n for n in r.stdout.splitlines() if NAME_RE.fullmatch(n)}, key=str.lower)
+    hide = set() if sees_all(user) else PANEL_IDENTS
+    names = sorted({n for n in r.stdout.splitlines() if NAME_RE.fullmatch(n) and n not in hide}, key=str.lower)
     return names[:500]
