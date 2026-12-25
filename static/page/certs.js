@@ -42,3 +42,25 @@ async function load(fresh) {
 }
 $("again").onclick = () => load(true);
 load(false);
+
+
+/* 7.9.106: this panel's own certificate, to trust on each device */
+(async function trust() {
+  const say = document.getElementById("trustsay"), body = document.getElementById("trustbody");
+  try {
+    const r = await fetch("/api/certs/panel");
+    if (!r.ok) { say.textContent = "This panel's certificate could not be read."; return; }
+    const c = await r.json();
+    if (!c.self_signed) {
+      say.textContent = "This panel uses a certificate from " + (c.issuer || "a certificate authority") + ", which browsers trust already. Nothing to do here.";
+      return;
+    }
+    say.hidden = true; body.hidden = false;
+    const file = (c.hostname || "server").replace(/[^A-Za-z0-9.-]/g, "") + "-adminpanel.crt";
+    document.getElementById("trustnames").textContent = (c.names || []).join(", ") || "no names (an old certificate: run sudo adminpanel-setup)";
+    document.getElementById("trustend").textContent = new Date(c.expires).toLocaleDateString() +
+      (c.days_left < 0 ? " (it has expired: run sudo adminpanel-setup on this server for a new one, then trust that)" : " (in " + c.days_left + " days)");
+    document.getElementById("trustfp").textContent = c.sha256;
+    for (const s of document.querySelectorAll("#trust .fn")) s.textContent = file;
+  } catch (e) { say.textContent = "This panel's certificate could not be read."; }
+})();

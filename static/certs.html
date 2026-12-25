@@ -13,12 +13,64 @@
   .pill.critical, .pill.expired { background: var(--crit); color: #fff; }
   .small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  /* 7.9.106: trust this panel's own certificate */
+  #trust .fp { font-family: monospace; font-size: 12px; overflow-wrap: anywhere; }
+  #trust details { border-top: 1px solid var(--line); padding: 8px 0; }
+  #trust details summary { cursor: pointer; font-weight: 600; }
+  #trust ol { margin: 6px 0 4px; padding-left: 22px; }
+  #trust li { margin: 3px 0; }
+  #trust code { overflow-wrap: anywhere; }
 </style>
 <p class="subtabs"><a href="/certs.html" class="on">Certificates</a><a href="/renewal.html">Renewal</a></p>
 <h1>Certificates</h1>
 <p class="muted">The TLS certificates this machine serves: the panel's own, Let's Encrypt, and the ones nginx points to.
 Read only: no private key is ever read, and nothing on this tab renews or changes a certificate (renewal is on the Renewal tab). An expiring certificate also
 appears on the Alerts page.</p>
+<div class="card" id="trust">
+  <h2>Remove the "Not secure" warning</h2>
+  <p id="trustsay" class="muted">Reading this panel's certificate…</p>
+  <div id="trustbody" hidden>
+    <p>Browsers say <b>Not secure</b> because this panel made its own certificate, which no company vouches for. The connection is
+    still encrypted. Download the certificate and tell each device you use to trust it: the warning goes, and you get the padlock.</p>
+    <p><a class="btn primary" id="trustdl" href="/api/certs/panel/download" download>Download this certificate</a></p>
+    <p class="small">It covers: <span id="trustnames"></span>. Open the panel at one of these, not another name.<br>
+    Expires <span id="trustend"></span>. The panel makes a new one about a month before, or when this server's address changes:
+    then trust the new one the same way.<br>
+    SHA-256 fingerprint, to check that the file is this one: <span class="fp" id="trustfp"></span></p>
+    <details><summary>Windows (Chrome, Edge, Brave)</summary><ol>
+      <li>Open the downloaded file, then <b>Install Certificate</b>.</li>
+      <li>Choose <b>Current User</b>, then <b>Place all certificates in the following store</b>, <b>Browse</b>, <b>Trusted Root Certification Authorities</b>.</li>
+      <li><b>Finish</b>, and <b>Yes</b> to the warning. Close every browser window and open the panel again.</li>
+      <li>Or in PowerShell: <code>certutil -user -addstore Root "$env:USERPROFILE\Downloads\<span class="fn">FILE</span>"</code></li>
+    </ol></details>
+    <details><summary>Mac (Safari, Chrome)</summary><ol>
+      <li>Open the downloaded file: Keychain Access adds it to the <b>login</b> keychain.</li>
+      <li>Open it there, unfold <b>Trust</b>, and set <b>When using this certificate</b> to <b>Always Trust</b>. Close it and give your password.</li>
+    </ol></details>
+    <details><summary>Linux (Fedora, Ubuntu, Debian)</summary><ol>
+      <li>For the whole computer, Fedora: <code>sudo trust anchor ~/Downloads/<span class="fn">FILE</span></code>.
+      Ubuntu and Debian: <code>sudo cp ~/Downloads/<span class="fn">FILE</span> /usr/local/share/ca-certificates/ &amp;&amp; sudo update-ca-certificates</code></li>
+      <li>Chrome and Brave on Linux keep their own list: <b>Settings</b>, <b>Privacy and security</b>, <b>Security</b>, <b>Manage certificates</b>, <b>Authorities</b> (or Local certificates), <b>Import</b>, and tick <b>Trust this certificate for identifying websites</b>.</li>
+    </ol></details>
+    <details><summary>Firefox (any computer)</summary><ol>
+      <li><b>Settings</b>, <b>Privacy &amp; Security</b>, <b>View Certificates</b>, <b>Authorities</b>, <b>Import</b>, and tick <b>Trust this CA to identify websites</b>.</li>
+    </ol></details>
+    <details><summary>Android</summary><ol>
+      <li>Download it on the phone (open this page there, or the sign-in page's link).</li>
+      <li><b>Settings</b>, <b>Security</b> (or Security and privacy), <b>More security settings</b>, <b>Encryption and credentials</b>, <b>Install a certificate</b>, <b>CA certificate</b>, <b>Install anyway</b>, and choose the file.</li>
+      <li>Chrome trusts it then. The AdminPanel app needs none of this: it checks this certificate itself when you pair.</li>
+    </ol></details>
+    <details><summary>iPhone and iPad</summary><ol>
+      <li>Open the download link in <b>Safari</b> and <b>Allow</b> the profile.</li>
+      <li><b>Settings</b>, <b>Profile Downloaded</b>, <b>Install</b>.</li>
+      <li>Then <b>Settings</b>, <b>General</b>, <b>About</b>, <b>Certificate Trust Settings</b>, and turn on full trust for it.</li>
+    </ol></details>
+    <p class="small">Trust only a certificate whose fingerprint matches the one above: a trusted certificate lets whoever has its key pose
+    as the names it covers. Its key never leaves this server. For a server reachable from the internet by a domain name, a Let's Encrypt
+    certificate (Renewal tab, or Websites) is trusted everywhere without any of this.</p>
+  </div>
+</div>
+
 <p id="err" class="crit"></p>
 <div class="toolbar"><button id="again">Check again</button><span id="when" class="muted"></span></div>
 <div class="tbl-wrap"><table>
