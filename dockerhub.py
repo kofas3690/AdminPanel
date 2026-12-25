@@ -107,6 +107,7 @@ def item(r):
     official = bool(r.get("is_official")) or "/" not in name
     cats = [_txt(c.get("name"), 40) for c in (r.get("categories") or []) if isinstance(c, dict) and _txt(c.get("name"), 40)][:6]
     return {"name": name, "image": image_ref(name).rsplit(":", 1)[0], "official": official, "categories": cats,
+            "publisher": "Docker" if official else name.split("/")[0],
             "updated": _txt(r.get("last_updated"), 40),
             "description": _txt(r.get("short_description") or r.get("description")), "stars": _int(r.get("star_count")),
             "pulls": _int(r.get("pull_count")), "page": f"{BASE}/{'_/' + name if '/' not in name else 'r/' + name}"}
@@ -134,15 +135,54 @@ def search(q: str, page: int = 1, user: str = Depends(current_user)):
             "more": bool(isinstance(d, dict) and d.get("next"))}
 
 
+# 7.9.103: the front page shows images from every publisher, not only Docker's own. Docker Hub has no public list of its
+# most pulled images across publishers, so the panel asks each of these well-known publishers for its most pulled
+# images (the same documented address as for Docker's own), all at once, and puts them together, most pulled first.
+PUBLISHERS = ["library", "bitnami", "linuxserver", "grafana", "prom", "portainer", "jc21", "hashicorp", "n8nio", "ollama",
+              "nextcloud", "gitea", "jellyfin", "homeassistant", "minio", "louislam", "vaultwarden", "nginxinc", "rancher",
+              "gitlab", "jenkins", "nodered", "containrrr", "pihole", "adguard", "filebrowser", "sonatype", "amazon",
+              "apache", "influxdb", "redis", "mongodb", "kong", "traefik", "eclipse", "localstack", "langchain"]
+NS = re.compile(rf"^{PART}$")
+
+
+_down = {}                                        # publisher -> when Docker Hub last failed to answer for it
+
+
+def _namespace(ns, n):
+    """One publisher's most pulled public images; None when Docker Hub does not answer for it (then it is not asked
+    again for two minutes, so a slow Docker Hub does not make every visit wait)."""
+    if time.time() - _down.get(ns, 0) < 120:
+        return None
+    try:
+        d = fetch(f"/v2/namespaces/{ns}/repositories?page_size={n}&ordering=-pull_count")
+    except HTTPException:
+        _down[ns] = time.time()
+        return None
+    res = d.get("results") if isinstance(d, dict) else None
+    out = []
+    for r in res if isinstance(res, list) else []:
+        if not isinstance(r, dict) or r.get("is_private") or str(r.get("status_description", "active")) not in ("active", ""):
+            continue
+        x = item(dict(r, namespace=ns, is_official=(ns == "library")))
+        if x and x["pulls"] > 0:
+            out.append(x)
+    return out
+
+
 @router.get("/browse")
 def browse(user: str = Depends(current_user)):
-    """Before any search: Docker's official images, most downloaded first, with their categories (as on Docker Hub's
-    own Explore page). One request for 100, kept 10 minutes."""
+    """Before any search, as on Docker Hub's front page: the most pulled images of Docker's own (100) and of the
+    publishers above (25 each), together, most pulled first, with their categories and publishers. Kept 10 minutes."""
     _admin(user)
-    d = fetch("/v2/namespaces/library/repositories?page_size=100&ordering=-pull_count")
-    res = d.get("results") if isinstance(d, dict) else None
-    out = [x for x in (item(dict(r, namespace="library", is_official=True)) for r in (res if isinstance(res, list) else [])
-                       if isinstance(r, dict)) if x]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        parts = list(ex.map(lambda ns: _namespace(ns, 100 if ns == "library" else 25), [p for p in PUBLISHERS if NS.fullmatch(p)]))
+    if all(p is None for p in parts):
+        raise HTTPException(502, "Docker Hub could not be reached from this server")
+    seen, out = set(), []
+    for x in (x for p in parts if p for x in p):
+        if x["name"] not in seen:
+            seen.add(x["name"]); out.append(x)
     out.sort(key=lambda x: -x["pulls"])
     try:
         import containericons
@@ -150,11 +190,14 @@ def browse(user: str = Depends(current_user)):
     except Exception:
         for x in out:
             x.setdefault("icon", None)
-    cats = {}
+    cats, pubs = {}, {}
     for x in out:
         for c in x["categories"]:
             cats[c] = cats.get(c, 0) + 1
-    return {"results": out, "categories": sorted(cats.items(), key=lambda kv: kv[0].lower())}
+        pubs[x["publisher"]] = pubs.get(x["publisher"], 0) + 1
+    return {"results": out, "categories": sorted(cats.items(), key=lambda kv: kv[0].lower()),
+            "publishers": sorted(pubs.items(), key=lambda kv: (kv[0] != "Docker", kv[0].lower())),
+            "missing": sum(1 for p in parts if p is None)}
 
 
 @router.get("/tags")

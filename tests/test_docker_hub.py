@@ -37,6 +37,11 @@ BROWSE = {"results": [
     {"name": "nginx", "namespace": "library", "description": "Nginx", "star_count": 21000, "pull_count": 12 * 10**9, "last_updated": "2026-12-23T00:00:00Z",
      "categories": [{"name": "Web servers"}, {"name": "Networking"}, "junk"]},
     {"name": "Bad!", "namespace": "library"}]}
+GRAFANA = {"results": [
+    {"name": "grafana", "namespace": "grafana", "description": "Dashboards", "star_count": 3200, "pull_count": 3 * 10**9, "categories": [{"name": "Monitoring & observability"}]},
+    {"name": "secret", "namespace": "grafana", "is_private": True, "pull_count": 99 * 10**9},
+    {"name": "old", "namespace": "grafana", "status_description": "inactive", "pull_count": 99 * 10**9},
+    {"name": "never", "namespace": "grafana", "pull_count": 0}]}
 calls = []
 class Resp(io.BytesIO):
     def __enter__(self): return self
@@ -51,6 +56,12 @@ def fake_urlopen(req, timeout=None, context=None):
         raise urllib.error.URLError("Name or service not known")
     if "/namespaces/library/repositories" in req.full_url:
         return Resp(json.dumps(BROWSE).encode())
+    if "/namespaces/grafana/repositories" in req.full_url:
+        return Resp(json.dumps(GRAFANA).encode())
+    if "/namespaces/jc21/" in req.full_url:
+        raise urllib.error.URLError("down")
+    if "/namespaces/" in req.full_url:
+        return Resp(json.dumps({"results": []}).encode())
     return Resp(json.dumps(SEARCH if "/search/" in req.full_url else TAGS).encode())
 dockerhub.urllib.request.urlopen = fake_urlopen
 dockerhub.here_arch = lambda: "amd64"
@@ -116,15 +127,27 @@ check(r.status_code == 503 and "wait" in r.text, f"Docker Hub's too many request
 r = boss.get("/api/containers/hub/search?q=offline")
 check(r.status_code == 502 and "could not be reached" in r.text, f"no network: {r.status_code} {r.text[:120]}")
 
-# browse: Docker's official images, most downloaded first, with their categories
+# browse (7.9.103): the most pulled images of Docker and of well-known publishers, together, most pulled first
+n = len(calls)
 r = boss.get("/api/containers/hub/browse")
 bj = r.json()
-check(r.status_code == 200 and "/v2/namespaces/library/repositories?page_size=100&ordering=-pull_count" in calls[-1], f"browse asks for the official images: {calls[-1]}")
-check([x["name"] for x in bj["results"]] == ["nginx", "redis"], f"most downloaded first, bad names left out: {[x['name'] for x in bj['results']]}")
+asked = calls[n:]
+check(r.status_code == 200 and any("/v2/namespaces/library/repositories?page_size=100&ordering=-pull_count" in u for u in asked),
+      "browse asks for Docker's own images")
+check(any("/v2/namespaces/grafana/repositories?page_size=25&ordering=-pull_count" in u for u in asked) and len(asked) == len(dockerhub.PUBLISHERS),
+      f"and for each publisher's most pulled ({len(asked)} asked)")
+check(all(u.startswith("https://hub.docker.com/v2/namespaces/") for u in asked), "only Docker Hub's fixed addresses")
+check([x["name"] for x in bj["results"]] == ["nginx", "redis", "grafana/grafana"], f"together, most pulled first; private, inactive, never pulled and bad names left out: {[x['name'] for x in bj['results']]}")
 n0 = bj["results"][0]
-check(n0["official"] and n0["image"] == "docker.io/library/nginx" and n0["categories"] == ["Web servers", "Networking"] and n0["updated"].startswith("2026-12-23"),
-      f"an official image with its categories and when it was updated: {n0}")
-check(bj["categories"] == [["Databases & storage", 1], ["Networking", 1], ["Web servers", 1]], f"the categories, with how many: {bj['categories']}")
+check(n0["official"] and n0["image"] == "docker.io/library/nginx" and n0["categories"] == ["Web servers", "Networking"] and n0["updated"].startswith("2026-12-23")
+      and n0["publisher"] == "Docker", f"an official image with its categories, when it was updated and its publisher: {n0}")
+gf = bj["results"][2]
+check(not gf["official"] and gf["publisher"] == "grafana" and gf["image"] == "docker.io/grafana/grafana", f"another publisher's image: {gf}")
+check(bj["categories"] == [["Databases & storage", 1], ["Monitoring & observability", 1], ["Networking", 1], ["Web servers", 1]], f"the categories, with how many: {bj['categories']}")
+check(bj["publishers"] == [["Docker", 2], ["grafana", 1]], f"the publishers, Docker first: {bj['publishers']}")
+check(bj["missing"] == 1, "one publisher that did not answer is counted, not an error")
+n = len(calls); boss.get("/api/containers/hub/browse")
+check(len(calls) == n, "browsing again is answered from the kept copies")
 check(viv.get("/api/containers/hub/browse").status_code == 403, "a viewer cannot browse Docker Hub")
 
 # the page

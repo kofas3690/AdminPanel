@@ -612,11 +612,16 @@ function drawCats() {                                 // the sidebar: kinds of a
   side.replaceChildren();
   if ($("tplfrom").value === "hub") {
     side.append(el("h4", "Trusted content"),
-      sideBtn("All images", undefined, !hub.official, () => { hub.official = false; drawCats(); drawHub(); }),
-      sideBtn("Docker Official Images", undefined, hub.official, () => { hub.official = true; drawCats(); drawHub(); }));
+      sideBtn("All images", undefined, !hub.official, () => { hub.official = false; hub.shown = 48; drawCats(); drawHub(); }),
+      sideBtn("Docker Official Images", undefined, hub.official, () => { hub.official = true; hub.shown = 48; drawCats(); drawHub(); }));
+    const pick = (k, v) => () => { hub[k] = v; hub.open = null; hub.shown = 48; drawCats(); drawHub(); };
     if (!hub.q && hub.browse && hub.browse.categories.length) {
-      side.append(el("h4", "Categories"), sideBtn("All", undefined, !hub.cat, () => { hub.cat = ""; drawCats(); drawHub(); }));
-      for (const [c, n] of hub.browse.categories) side.append(sideBtn(c, n, hub.cat === c, () => { hub.cat = c; hub.open = null; drawCats(); drawHub(); }));
+      side.append(el("h4", "Categories"), sideBtn("All", undefined, !hub.cat, pick("cat", "")));
+      for (const [c, n] of hub.browse.categories) side.append(sideBtn(c, n, hub.cat === c, pick("cat", c)));
+    }
+    if (!hub.q && hub.browse && hub.browse.publishers.length) {        // 7.9.103
+      side.append(el("h4", "Publishers"), sideBtn("All", undefined, !hub.pub, pick("pub", "")));
+      for (const [c, n] of hub.browse.publishers) side.append(sideBtn(c, n, hub.pub === c, pick("pub", c)));
     }
     return;
   }
@@ -826,7 +831,7 @@ $("tplfrom").onchange = () => {                       // 7.9.102: where to look
 
 /* ---- 7.9.102: Docker Hub. Search its public images (on Enter), open one to see its tags, then Use it (the New container
    form, with the image) or Download only. Its ports and folders come from the image itself once it is downloaded. */
-let hub = { q: "", page: 1, results: [], more: false, open: null, busy: false, official: false, cat: "", browse: null };
+let hub = { q: "", page: 1, results: [], more: false, open: null, busy: false, official: false, cat: "", pub: "", view: "", shown: 48, browse: null };
 const big = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n);
 const mb = (n) => !n ? "" : n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
 async function hubSearch(page) {
@@ -856,7 +861,7 @@ async function hubBrowse() {                         // before a search: Docker'
 }
 function hubCard(x) {
   return appCard({ kind: "Image", title: x.name, icon: x.icon, hint: x.image,
-    pub: x.official ? "Docker Official Image" : "by " + x.name.split("/")[0], pubOk: x.official, about: x.description || "No description.",
+    pub: x.official ? "Docker Official Image" : "by " + (x.publisher || x.name.split("/")[0]), pubOk: x.official, about: x.description || "No description.",
     foot: [x.updated ? "⏱ " + ago(x.updated) : "", "⤓ " + big(x.pulls) + "+", "☆ " + big(x.stars)], onclick: () => hubTags(x, 1) });
 }
 function drawHub() {
@@ -870,11 +875,38 @@ function drawHub() {
   }
   if (!hub.q) {
     if (!hub.browse) { g.append(el("p", "Loading Docker Hub…", "muted")); hubBrowse(); return; }
-    const list = hub.browse.results.filter((x) => !hub.cat || x.categories.includes(hub.cat));
-    const head = el("div", hub.cat || "Most pulled images", "tplcat"); head.append(el("small", "Docker Official Images, most downloaded first. Search for any other image above."));
-    g.append(head);
-    for (const x of list) g.append(hubCard(x));
-    if (!list.length) g.append(el("p", "None in this category.", "muted"));
+    // 7.9.103: as on Docker Hub's front page: images of every publisher, most pulled first, in sections with View all
+    const all = hub.browse.results.filter((x) => (!hub.official || x.official) && (!hub.cat || x.categories.includes(hub.cat)) && (!hub.pub || x.publisher === hub.pub));
+    const section = (title, list, view, note, full) => {
+      const head = el("div", title, "tplcat");
+      if (note) head.append(el("small", note));
+      if (list.length > 9 && !full) {
+        const va = el("button", "View all " + list.length, "storeview"); va.type = "button";
+        va.onclick = () => { hub.view = view; hub.shown = 48; drawHub(); $("tplbox").scrollIntoView({ block: "start" }); };
+        head.append(va);
+      }
+      g.append(head);
+      const n = full ? hub.shown : 9;
+      for (const x of list.slice(0, n)) g.append(hubCard(x));
+      if (full && list.length > n) {
+        const m = el("button", `Show more (${list.length - n} left)`); m.type = "button"; m.onclick = () => { hub.shown += 48; drawHub(); };
+        const p = el("p", undefined, "storemore"); p.append(m); g.append(p);
+      }
+    };
+    if (hub.view || hub.cat || hub.pub || hub.official) {
+      if (hub.view) { const back = el("button", "← Back to Docker Hub"); back.type = "button"; back.className = "storeback"; back.onclick = () => { hub.view = ""; drawHub(); }; g.append(back); }
+      const title = hub.view === "others" ? "Popular apps from other publishers" : hub.view === "official" ? "Docker Official Images" :
+        hub.pub ? (hub.pub === "Docker" ? "Docker Official Images" : "Images by " + hub.pub) : hub.cat || (hub.official ? "Docker Official Images" : "Most pulled images");
+      const list = hub.view === "others" ? all.filter((x) => !x.official) : hub.view === "official" ? all.filter((x) => x.official) : all;
+      section(title, list, "list", list.length + " images, most pulled first", true);
+      if (!list.length) g.append(el("p", "None here. Search above for any other image.", "muted"));
+      return;
+    }
+    section("Most pulled images", all, "list", "every publisher", false);
+    section("Docker Official Images", all.filter((x) => x.official), "official", "kept by Docker", false);
+    section("Popular apps from other publishers", all.filter((x) => !x.official), "others", "check who made one before you run it", false);
+    g.append(el("p", `These are the most pulled images of Docker and ${hub.browse.publishers.length - 1} well-known publishers. Search above for any other image on Docker Hub.` +
+      (hub.browse.missing ? ` (${hub.browse.missing} of them did not answer just now.)` : ""), "help storemore"));
     return;
   }
   const list = hub.results.filter((x) => !hub.official || x.official);
