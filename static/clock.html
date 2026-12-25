@@ -62,13 +62,16 @@ time; there is no box to type a time into, because a hand-set clock drifts and b
   <p class="muted">Logs and schedules use this zone. Running programs may need a restart to notice a change.</p>
 </div>
 
-<div class="card">
-  <h2>Hostname</h2>
+<div class="card" id="hostcard">
+  <h2>Server name and logo</h2>
+  <p id="hostdefault" class="bad" hidden>This server is still called <b>localhost</b>. Give it a name, so you can tell it apart in emails,
+  alerts, the Servers page and your browser tabs.</p>
   <div class="row">
     <input id="host" maxlength="253" aria-label="Hostname" autocomplete="off" spellcheck="false">
     <button id="hsave">Change hostname</button>
   </div>
   <p class="muted">Lower-case letters, digits and hyphens. The name shown in your prompt and on the network changes at
   once. Other machines that reach this one by name, and the browser address if you use the name, need the new name too.</p>
+  <div id="logorow" class="row" style="align-items:center"></div>
 </div>
 <script src="/page/clock.js"></script>

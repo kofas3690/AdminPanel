@@ -82,10 +82,16 @@
     /* the logo of this server's Linux distribution, when the system has one (hidden on any error) */
     const logo = el("img", "distro");
     logo.alt = ""; logo.hidden = true;
-    logo.onload = () => { logo.hidden = false; };
-    logo.onerror = () => { logo.hidden = true; };
+    // 7.9.104: with no logo on this system, the panel's own mark instead of an empty space (an administrator can install
+    // the logo from the Date & time page, where the mark leads)
+    const mark = el("a", "distro mark");
+    mark.hidden = true; mark.href = "/clock.html#hostcard"; mark.title = "No logo was found for this system";
+    mark.setAttribute("aria-label", "This server");
+    mark.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg>';
+    logo.onload = () => { logo.hidden = false; mark.hidden = true; };
+    logo.onerror = () => { logo.hidden = true; mark.hidden = false; };
     logo.src = "/api/distro-logo";
-    brand.append(logo, bt);
+    brand.append(logo, mark, bt);
     const chip = el("a", "chip warn", "Reboot required");
     chip.href = "/updates.html";
     chip.title = "Click to reboot this machine now";
@@ -95,6 +101,10 @@
       if (msg) alert(msg);
     };
     chip.hidden = true;
+    const nameChip = el("a", "chip", "Name this server");
+    nameChip.href = "/clock.html#hostcard";
+    nameChip.title = "This server is still called localhost. Give it a name on the Date & time page.";
+    nameChip.hidden = true;
     // Problems found on this machine (disk, memory, failed services); hidden when there are none.
     const alertChip = el("a", "chip warn", "");
     alertChip.href = "/alerts.html";
@@ -113,7 +123,7 @@
     pop.append(who, out);
     menu.append(sess, pop);
     const themeBtn = window.AdminTheme ? window.AdminTheme.button() : null;
-    top.append(burger, brand, el("div", "spacer"), maintChip, alertChip, chip);
+    top.append(burger, brand, el("div", "spacer"), nameChip, maintChip, alertChip, chip);
     if (themeBtn) top.append(themeBtn);
     top.append(menu);
 
@@ -211,6 +221,11 @@
       }).catch(() => {});
       bu.textContent = d.panel_user + "@";
       bh.textContent = d.hostname;
+      // 7.9.104: a server still called localhost (a fresh Fedora or RHEL install) is hard to tell apart in emails, alerts
+      // and the Servers page: an administrator is reminded to name it, on the Date & time page
+      if (/^localhost(\.localdomain)?$/i.test(d.hostname || "") && (!d.panel_role || d.panel_role === "admin")) {
+        nameChip.hidden = false;
+      }
       who.textContent = "Signed in as " + d.panel_user + (d.panel_role && d.panel_role !== "admin" ? " (" + d.panel_role + ")" : "");
       if (d.panel_role && d.panel_role !== "admin") {
         bu.textContent = d.panel_user + " (" + d.panel_role + ")@";

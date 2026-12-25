@@ -39,8 +39,8 @@ assert d.find_logo({"ID":"zzz"}, search=(str(s),), override=str(t/"ov")) is None
 # 6. endpoints
 app = FastAPI(); app.include_router(d.router); c = TestClient(app)
 d._cache["v"] = {"name":"Ubuntu","path":s/"a/b/debian-logo.svg"}; d._cache["t"] = 1e18
-j = c.get("/api/distro").json(); assert j=={"name":"Ubuntu","logo":True}, j
+j = c.get("/api/distro").json(); assert j=={"name":"Ubuntu","logo":True,"package":""}, j   # 7.9.104: package, with no logo only
 r = c.get("/api/distro-logo"); assert r.status_code==200 and r.headers["content-type"].startswith("image/svg") and r.headers["x-content-type-options"]=="nosniff" and "sandbox" in r.headers["content-security-policy"]
 d._cache["v"] = {"name":"Zed","path":None}
-assert c.get("/api/distro").json()=={"name":"Zed","logo":False} and c.get("/api/distro-logo").status_code==404
+assert c.get("/api/distro").json()=={"name":"Zed","logo":False,"package":""} and c.get("/api/distro-logo").status_code==404
 print("distrologo ok")

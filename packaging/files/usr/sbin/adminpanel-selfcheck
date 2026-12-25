@@ -324,6 +324,13 @@ if [ "$FAMILY" = fedora ]; then
     smoke "update helper (dnf)" /usr/local/sbin/adminpanel-apt query list
     if dnf -q needs-restarting --help >/dev/null 2>&1; then ok "dnf needs-restarting works (Restart required after updates)"
     else note "dnf needs-restarting is missing, so the panel tells a needed restart from the install times of the core packages (7.9.1); for dnf's own check: $INSTALL dnf5-plugins (or dnf-plugins-core)"; fi
+    # 7.9.104: the system's logo in the header comes from its logos package; a minimal or cloud install may leave it out
+    lid=$(. /etc/os-release 2>/dev/null; echo "$ID")
+    case "$lid" in fedora) lp=fedora-logos;; almalinux) lp=almalinux-logos;; rocky) lp=rocky-logos;; rhel) lp=redhat-logos;; centos) lp=centos-logos;; *) lp=;; esac
+    if [ -n "$lp" ]; then
+        if rpm -q "$lp" >/dev/null 2>&1; then ok "$lp is installed (this system's logo in the header)"
+        else note "$lp is not installed, so the header shows the panel's own mark instead of this system's logo: $INSTALL $lp (or Install on the Date & time page)"; fi
+    fi
 fi
 echo
 echo "$fails failed, $warns warnings"

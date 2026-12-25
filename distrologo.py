@@ -6,7 +6,8 @@ With no logo found it serves nothing and the pages show the panel's own mark. No
 """
 import os, re
 from pathlib import Path
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
+from auth import current_user
 from fastapi.responses import Response, JSONResponse
 
 router = APIRouter(prefix="/api")
@@ -18,6 +19,15 @@ MAX_BYTES = 300 * 1024
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 TYPES = {".svg": "image/svg+xml", ".png": "image/png"}
 _cache = {"t": 0.0, "v": None}
+# 7.9.104: the package that holds the logo, for systems that keep it in a package of its own (the Fedora and RHEL family).
+# Shown with an Install button when no logo is found (a minimal or cloud install often leaves it out). Ubuntu and Debian
+# keep theirs in desktop packages too large to install for a logo, so they get the panel's own mark and no button.
+LOGO_PACKAGES = {"fedora": "fedora-logos", "almalinux": "almalinux-logos", "rocky": "rocky-logos", "rhel": "redhat-logos",
+                 "centos": "centos-logos"}
+
+
+def logo_package(rel):
+    return LOGO_PACKAGES.get(rel.get("ID", "").lower(), "")
 
 
 def read_release(path=OS_RELEASE):
@@ -101,7 +111,7 @@ def info():
     now = time.time()
     if _cache["v"] is None or now - _cache["t"] > 60:
         rel = read_release()
-        _cache["v"] = {"name": rel.get("NAME", "") or "Linux", "path": find_logo(rel)}
+        _cache["v"] = {"name": rel.get("NAME", "") or "Linux", "path": find_logo(rel), "package": logo_package(rel)}
         _cache["t"] = now
     return _cache["v"]
 
@@ -110,8 +120,24 @@ def info():
 def distro():
     """Public (shown on the sign-in page): only the distribution's short name, never the version."""
     v = info()
-    return JSONResponse({"name": v["name"], "logo": v["path"] is not None},
+    # 7.9.104: with no logo, the package that has it (when there is one), for the Install button on the Date & time page
+    return JSONResponse({"name": v["name"], "logo": v["path"] is not None, "package": "" if v["path"] else v.get("package", "")},
                         headers={"Cache-Control": "no-store"})
+
+
+def forget():
+    """Look again at once (after the logo package was installed)."""
+    _cache["v"] = None
+
+
+@router.post("/distro/forget")
+def forget_route(user: str = Depends(current_user)):
+    """7.9.104: after the logo package was installed from the Date & time page, look for the logo again now."""
+    import security
+    if not security.is_admin(user):
+        raise HTTPException(403, "Only administrators can do this")
+    forget()
+    return {"ok": True}
 
 
 @router.get("/distro-logo")

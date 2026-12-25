@@ -40,6 +40,7 @@ function show(d) {
   $("ntpbtn").textContent = d.ntp ? "Turn network time off" : "Turn network time on";
   $("ntpbtn").disabled = !d.can_ntp && !d.ntp;
   if (document.activeElement !== $("host")) $("host").value = d.hostname;
+  $("hostdefault").hidden = !/^localhost(\.localdomain)?$/i.test(d.hostname || "");
   fillZones(); tick();
   health(d.health);
   servers(d);
@@ -121,8 +122,35 @@ $("cwplain").onclick = () => { if (confirm("Add pool.ntp.org (plain NTP, UDP por
 $("hsave").onclick = async () => {
   const h = $("host").value.trim().toLowerCase(); if (!h || h === S.hostname) return;
   if (!confirm("Change the hostname from " + S.hostname + " to " + h + "?")) return;
-  try { show(await post("/api/clock/hostname", { hostname: h })); say(true, "Hostname changed to " + h + "."); } catch (e) { say(false, e.message); }
+  try {
+    show(await post("/api/clock/hostname", { hostname: h })); say(true, "Hostname changed to " + h + ".");
+    const bh = document.querySelector(".topbar .brand .h"); if (bh) bh.textContent = h;           // 7.9.104: the header too
+    for (const c of document.querySelectorAll('.topbar a.chip[href="/clock.html#hostcard"]')) c.hidden = true;
+  } catch (e) { say(false, e.message); }
 };
+
+/* 7.9.104: this system's logo, shown in the header. Without one, the package that has it (the Fedora and RHEL family) with
+   an Install button for an administrator; the header shows the panel's own mark until then. */
+async function logoRow() {
+  const row = $("logorow");
+  try {
+    const [d, me] = await Promise.all([api("/api/distro"), api("/api/me")]);
+    row.replaceChildren();
+    if (d.logo) {
+      const img = document.createElement("img"); img.src = "/api/distro-logo?" + Date.now(); img.alt = ""; img.width = img.height = 28;
+      row.append(img, document.createTextNode(" Logo: " + d.name + "'s own, shown in the header."));
+      return;
+    }
+    const t = document.createElement("span");
+    t.textContent = "Logo: none found for " + d.name + ", so the header shows the panel's own mark." +
+      (d.package ? " It is in the package " + d.package + "." : " Put an .svg or .png named after the system's ID in /etc/adminpanel/logos to use your own.");
+    row.append(t);
+    if (d.package && me.role === "admin" && window.apInstallBtn) {
+      row.append(window.apInstallBtn(d.package, { label: "Install " + d.package, done: () => { api("/api/distro/forget", { method: "POST" }).catch(() => {}); setTimeout(() => location.reload(), 1500); } }));
+    }
+  } catch (e) { row.replaceChildren(); }
+}
+logoRow();
 setInterval(tick, 1000);
 setInterval(() => { if (document.visibilityState === "visible") load(); }, 30000);
 load();
