@@ -21,20 +21,84 @@
   @media (max-width: 640px) { .frow { grid-template-columns: 1fr; } }
   #updlab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 6px; }   /* 6.80.0 */
   #logoslab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-left: 6px; }   /* 6.76.0 */
-  /* 6.83.0: app templates */
-  #tplbox { border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 14px 0; background: var(--panel); }
-  #tplbox h2 { margin-top: 0; }
-  #tplgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 10px; }
-  .tpl { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px; border: 1px solid var(--line); border-radius: 8px;
-         background: var(--bg); color: inherit; font: inherit; cursor: pointer; }
-  .tpl:hover, .tpl:focus-visible { border-color: var(--accent); }
-  .tpl .t { font-weight: 600; }
-  .tpl .a { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
-  .tpl .u { font-size: 12px; margin-top: 4px; }
-  .tpl.off { opacity: .62; }
-  .tpl .src { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  /* 6.83.0: app templates; 7.9.102: as an app store, with Docker Hub */
+  .store { border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 20px; margin: 14px 0; background: var(--panel); }
+  .storehead { display: flex; gap: 14px; align-items: flex-start; }
+  .storehead h2 { margin: 0 0 2px; font-size: 22px; }
+  .storehead p { margin: 0; font-size: 13px; }
+  .storehead .grow { flex: 1; }
+  .storeicon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-size: 24px; color: #fff;
+               background: linear-gradient(135deg, var(--accent), #7c4dff); flex: none; }
+  .storeclose { all: unset; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+  .storeclose:hover, .storeclose:focus-visible { background: var(--hover); color: var(--text); }
+  .storesearch { display: flex; align-items: center; gap: 8px; margin: 16px 0 12px; padding: 0 14px; border: 1px solid var(--line);
+                 border-radius: 12px; background: var(--input, var(--bg)); }
+  .storesearch span { color: var(--muted); font-size: 18px; }
+  .storesearch input { flex: 1; border: 0; background: transparent; padding: 11px 0; font-size: 15px; outline: none; color: inherit; min-width: 0; }
+  .storesearch:focus-within { border-color: var(--accent); }
+  .storetabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 10px; overflow-x: auto; }
+  .storetabs button { all: unset; cursor: pointer; padding: 8px 14px; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+  .storetabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  .storetabs button:hover, .storetabs button:focus-visible { color: var(--text); }
+  .storebody { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 22px; margin-top: 8px; }
+  @media (max-width: 860px) { .storebody { grid-template-columns: 1fr; } #storeside { display: flex; gap: 6px; overflow-x: auto; } #storeside h4 { display: none; } }
+  #storeside h4 { margin: 10px 0 6px; font-size: 14px; }
+  #storeside h4:first-child { margin-top: 2px; }
+  #storeside button { all: unset; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; width: calc(100% - 20px); padding: 5px 10px;
+                      border-radius: 8px; font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+  #storeside button small { opacity: .75; }
+  #storeside button:hover, #storeside button:focus-visible { background: var(--hover); color: var(--text); }
+  #storeside button[aria-pressed="true"] { background: var(--hover); color: var(--accent); font-weight: 600; }
+  .storehow summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  .storehow p { margin: 6px 0; }
+  #tplgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin-top: 4px; }
+  .tplcat { grid-column: 1 / -1; margin: 14px 0 0; font-size: 18px; font-weight: 600; }
+  .tplcat:first-child { margin-top: 0; }
+  .tplcat small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+  .appcard { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+             cursor: pointer; transition: border-color .12s, box-shadow .12s; min-width: 0; }
+  .appcard:hover, .appcard:focus-visible { border-color: var(--accent); box-shadow: 0 4px 14px rgba(0,0,0,.12); outline: none; }
+  .appcard .kind { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  .appcard .row1 { display: flex; gap: 10px; align-items: center; min-width: 0; }
+  .appcard .cicon { width: 40px; height: 40px; border-radius: 6px; flex: none; }
+  .appcard .cicon img { width: 32px; height: 32px; }
+  .appcard .row1 > div { min-width: 0; }
+  .appcard .t { font-weight: 700; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .appcard .pub { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .appcard .pub.ok { color: var(--ok); }
+  .appcard .a { font-size: 12.5px; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+                height: 2.9em; }
+  .appcard .u { font-size: 12px; }
+  .appcard .foot { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); margin-top: auto; white-space: nowrap; }
+  .appcard .foot .grow { flex: 1; }
+  .appcard.off .cicon, .appcard.off .t { opacity: .6; }
+  .badge { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: 1px;
+           border: 1px solid var(--line); color: var(--muted); }
+  .badge.ok { color: var(--ok); border-color: var(--ok); }
+  .getbtn { all: unset; cursor: pointer; flex: none; padding: 4px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; text-align: center;
+            background: var(--hover); color: var(--accent); min-width: 36px; }
+  .getbtn:hover, .getbtn:focus-visible { background: var(--accent); color: var(--accent-ink, #fff); }
+  .getbtn.alt { color: var(--muted); }
+  .getbtn.primary { background: var(--accent); color: var(--accent-ink, #fff); padding: 7px 18px; }
+  .getbtn[disabled] { opacity: .5; cursor: default; }
+  .storeback { all: unset; cursor: pointer; color: var(--accent); font-size: 13.5px; grid-column: 1 / -1; }
+  .storemore { grid-column: 1 / -1; text-align: center; }
+  #hubtags { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 6px; padding: 20px; background: var(--bg); }
+  .apphead { display: flex; gap: 16px; align-items: center; }
+  .apphead .cicon { width: 76px; height: 76px; border-radius: 18px; flex: none; }
+  .apphead .cicon img { width: 60px; height: 60px; }
+  .apphead h3 { margin: 0; font-size: 20px; }
+  .appstats { display: flex; gap: 22px; margin: 14px 0 6px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .appstats div { text-align: center; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+  .appstats b { display: block; font-size: 16px; color: var(--text); text-transform: none; letter-spacing: 0; }
+  #hubtags h4 { margin: 14px 0 4px; }
+  #hubtags table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: auto; display: table; }
+  #hubtags td, #hubtags th { text-align: left; padding: 6px; border-top: 1px solid var(--line); vertical-align: middle; }
+  #hubtags th { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  #hubtags td.acts { display: table-cell; width: 1%; white-space: nowrap; text-align: right; }
+  #hubtags td.archs { white-space: normal; overflow-wrap: anywhere; }
+  #hubtags td.acts div { display: inline-flex; gap: 6px; }
   #ntpl ul { margin: 4px 0; padding-left: 18px; }
-  .tplcat { grid-column: 1 / -1; margin: 8px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
   #ntpl { border-left: 3px solid var(--accent); padding: 6px 10px; margin: 8px 0 12px; font-size: 13px; }
   #ntpl p { margin: 3px 0; }
 </style>
@@ -92,20 +156,38 @@ Compose projects have their own tab.</p>
   <div id="vpnlist"></div>
   <p><input id="vpnport" type="number" min="1" max="65535" placeholder="port, e.g. 3001" style="width:12em"> <button id="vpnadd" type="button">Add to the VPN</button></p>
 </section>
-<p id="adminbar" hidden><button id="newbtn">New container</button> <button id="tplbtn">From a template</button> <button id="pullbtn">Download an image</button>
+<p id="adminbar" hidden><button id="newbtn">New container</button> <button id="tplbtn" title="The panel's own templates, the LinuxServer.io catalog, or any image on Docker Hub">Find an app</button> <button id="pullbtn">Download an image</button>
   <label id="logoslab" class="muted" title="Logos of known apps (Jellyfin, nginx, PostgreSQL...) from the open dashboard-icons catalog on GitHub, downloaded once and kept on this machine. Off: nothing is downloaded and the usual icon shows."><input type="checkbox" id="logoson"> Show app logos</label></p>
-<section id="tplbox" hidden>
-  <h2>Start an app from a template</h2>
-  <p class="help">Ready-made settings for well-known apps (most from linuxserver.io). Choosing one fills in the New container form: its image, ports,
-  folders under <code>/srv/apps/<i>name</i></code>, variables (your account's PUID and PGID, this server's time zone, a new random password where
-  the app wants one) and shared memory. Read it, change what you like, then start it. Nothing is downloaded until you do.
-  Any app can also become a <b>stack</b> (a Compose file in the Stacks editor), which is how the apps paired with a database, and the
-  ones that need a capability such as NET_ADMIN, are set up.</p>
-  <p><input id="tplq" type="search" placeholder="Search apps…" aria-label="Search the app templates" style="min-width:16em">
-    <select id="tplcat" aria-label="Show one kind of app"><option value="">All kinds</option></select> <button id="tplcancel" type="button">Close</button></p>
+<section id="tplbox" class="store" hidden>
+  <div class="storehead">
+    <div class="storeicon" aria-hidden="true">▦</div>
+    <div class="grow"><h2>App store</h2>
+      <p class="muted">Apps ready to run: the panel's own, the LinuxServer.io catalog, or any public image on Docker Hub. Nothing is downloaded until you start one.</p></div>
+    <button id="tplcancel" type="button" class="storeclose" aria-label="Close the app store">✕</button>
+  </div>
+  <div class="storesearch"><span aria-hidden="true">⌕</span><input id="tplq" type="search" placeholder="Search apps…" aria-label="Search the app templates" autocomplete="off"></div>
+  <div class="storetabs" id="storetabs" role="tablist" aria-label="Where to look for apps">
+    <button type="button" role="tab" data-from="all">All templates</button><button type="button" role="tab" data-from="lsio">LinuxServer.io</button><button
+     type="button" role="tab" data-from="panel">The panel's own</button><button type="button" role="tab" data-from="hub">Docker Hub</button></div>
+  <select id="tplfrom" hidden aria-hidden="true"><option value="all"></option><option value="lsio"></option><option value="panel"></option><option value="hub"></option></select>
+  <select id="tplcat" hidden aria-hidden="true"><option value="">All kinds</option></select>
+  <div class="storebody">
+  <aside id="storeside" aria-label="Filters"></aside>
+  <div class="storemain">
+  <details id="tplhelp" class="storehow"><summary>How templates work</summary>
+  <p class="help">Choosing one fills in the New container form: its image, ports, folders under <code>/srv/apps/<i>name</i></code>, variables
+  (your account's PUID and PGID, this server's time zone, a new random password where the app wants one) and shared memory. Read it, change what
+  you like, then start it. Any app can also become a <b>stack</b> (a Compose file in the Stacks editor), which is how the apps paired with a
+  database, and the ones that need a capability such as NET_ADMIN, are set up.</p></details>
+  <details id="hubhelp" class="storehow" hidden><summary>How Docker Hub works here</summary>
+  <p class="help">Search the public images on <a href="https://hub.docker.com/" target="_blank" rel="noopener noreferrer">Docker Hub</a> and press Enter.
+  Open an image to see its versions (tags): <b>Get</b> fills in the New container form with it, <b>Download only</b> downloads it. An image from
+  Docker Hub brings no settings of its own, so its ports and folders are read from the image once it is downloaded. <b>Official</b> images are
+  kept by Docker; check who made any other before you run it.</p></details>
   <p id="tplsrc" class="help"></p>
   <p id="tplerr" class="crit"></p>
   <div id="tplgrid"></div>
+  </div></div>
 </section>
 <section id="pullbox" hidden>
   <h2>Download an image</h2>

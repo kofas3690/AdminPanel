@@ -596,16 +596,70 @@ async function openTemplates() {
   const r = await api("/api/containers/templates");
   if (!r.ok) { $("tplerr").textContent = await errText(r); return; }
   tpls = await r.json();
-  const cats = categories(), sel = $("tplcat"), was = sel.value;     // 6.85.0: one kind of app at a time
+  drawTabs(); drawCats(); drawSource(); drawTemplates(); $("tplq").focus();
+}
+// 7.9.102: the store's tabs (where to look) and kinds (chips); the hidden selects keep the choice
+function drawTabs() {
+  for (const b of $("storetabs").children) b.setAttribute("aria-selected", String(b.dataset.from === $("tplfrom").value));
+}
+function sideBtn(label, n, on, fn) {
+  const b = el("button", label); b.type = "button"; b.setAttribute("aria-pressed", String(on));
+  if (n !== undefined) b.append(el("small", String(n)));
+  b.onclick = fn; return b;
+}
+function drawCats() {                                 // the sidebar: kinds of app, or Docker Hub's filters and categories
+  const side = $("storeside"), sel = $("tplcat");
+  side.replaceChildren();
+  if ($("tplfrom").value === "hub") {
+    side.append(el("h4", "Trusted content"),
+      sideBtn("All images", undefined, !hub.official, () => { hub.official = false; drawCats(); drawHub(); }),
+      sideBtn("Docker Official Images", undefined, hub.official, () => { hub.official = true; drawCats(); drawHub(); }));
+    if (!hub.q && hub.browse && hub.browse.categories.length) {
+      side.append(el("h4", "Categories"), sideBtn("All", undefined, !hub.cat, () => { hub.cat = ""; drawCats(); drawHub(); }));
+      for (const [c, n] of hub.browse.categories) side.append(sideBtn(c, n, hub.cat === c, () => { hub.cat = c; hub.open = null; drawCats(); drawHub(); }));
+    }
+    return;
+  }
+  if (!tpls) return;
+  const cats = categories();
   while (sel.options.length > 1) sel.remove(1);
   for (const c of cats) sel.append(new Option(c, c));
-  sel.value = cats.includes(was) ? was : "";
-  drawSource(); drawTemplates(); $("tplq").focus();
+  if (!cats.includes(sel.value)) sel.value = "";
+  const count = (c) => tpls.templates.filter((t) => fromHere(t) && (!c || t.category === c)).length;
+  side.append(el("h4", "Categories"));
+  for (const c of ["", ...cats]) side.append(sideBtn(c || "All kinds", count(c), sel.value === c, () => { sel.value = c; drawCats(); drawTemplates(); }));
+}
+for (const b of $("storetabs").children) b.onclick = () => { $("tplfrom").value = b.dataset.from; $("tplfrom").onchange(); };
+// one app card, as on Docker Hub: what it is, logo and name, who made it, what it does, then numbers and a Get button
+function ago(iso) {
+  const t = Date.parse(iso || ""); if (!t) return "";
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  return s < 3600 ? Math.max(1, Math.round(s / 60)) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : s < 86400 * 365 ? Math.round(s / 86400) + "d" : Math.round(s / 86400 / 365) + "y";
+}
+function appCard(o) {
+  const card = el("div", undefined, "appcard" + (o.off ? " off" : "")), row = el("div", undefined, "row1"), who = el("div");
+  card.tabIndex = 0; card.setAttribute("role", "button"); card.title = o.hint || "";
+  card.append(el("div", o.kind || "Image", "kind"));
+  const t = el("div", o.title, "t");
+  who.append(t, el("div", o.pub || "", "pub" + (o.pubOk ? " ok" : "")));
+  row.append(DK.logoBox(o.icon, "box"), who);
+  card.append(row, el("div", o.about || "", "a"));
+  for (const w of o.warn || []) card.append(el("div", w, "u warn"));
+  const foot = el("div", undefined, "foot");
+  for (const f of o.foot || []) if (f) foot.append(el("span", f));
+  foot.append(el("span", undefined, "grow"));
+  const get = el("button", o.get || "Get", "getbtn" + (o.getClass ? " " + o.getClass : "")); get.type = "button";
+  get.setAttribute("aria-label", (o.get || "Get") + " " + o.title);
+  get.onclick = (e) => { e.stopPropagation(); o.onclick(); };
+  foot.append(get); card.append(foot);
+  card.onclick = o.onclick;
+  card.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === card) { e.preventDefault(); o.onclick(); } };
+  return card;
 }
 // the panel's own kinds first (in their order), then LinuxServer.io's, A to Z
 function categories() {
   const own = [], more = [];
-  for (const t of tpls.templates) { const l = t.source === "panel" ? own : more; if (!own.includes(t.category) && !more.includes(t.category)) l.push(t.category); }
+  for (const t of tpls.templates) { if (!fromHere(t)) continue; const l = t.source === "panel" ? own : more; if (!own.includes(t.category) && !more.includes(t.category)) l.push(t.category); }
   return [...own, ...more.sort((a, b) => a.localeCompare(b))];
 }
 function drawSource() {
@@ -624,26 +678,29 @@ function drawSource() {
   };
   p.append(b);
 }
+function fromHere(t) {                              // 7.9.102: From: all templates, LinuxServer.io only, or the panel's own only
+  const f = $("tplfrom").value;
+  return f === "all" || (f === "panel" ? t.source === "panel" : t.source !== "panel" && t.kind !== "stack");
+}
 function drawTemplates() {
+  if ($("tplfrom").value === "hub") { drawHub(); return; }
   const g = $("tplgrid"), q = $("tplq").value.trim().toLowerCase(), only = $("tplcat").value;
   g.replaceChildren();
   for (const cat of categories()) {
     if (only && cat !== only) continue;
-    const list = tpls.templates.filter((t) => t.category === cat && (!q || [t.title, t.about, t.category, t.image].join(" ").toLowerCase().includes(q)))
+    const list = tpls.templates.filter((t) => t.category === cat && fromHere(t) && (!q || [t.title, t.about, t.category, t.image].join(" ").toLowerCase().includes(q)))
       .sort((a, b) => (a.source === "panel" ? 0 : 1) - (b.source === "panel" ? 0 : 1) || (a.source === "panel" ? 0 : a.title.localeCompare(b.title)));
     if (!list.length) continue;
-    g.append(el("div", cat, "tplcat"));
+    const head = el("div", cat, "tplcat"); head.append(el("small", list.length + (list.length === 1 ? " app" : " apps"))); g.append(head);
     for (const t of list) {
-      const b = el("button", undefined, "tpl" + (t.needs.length ? " off" : "")), txt = el("div");
-      b.type = "button"; b.title = t.image;
-      txt.append(el("div", t.title, "t"), el("div", t.about, "a"));
-      if (t.kind === "stack") txt.append(el("div", "A stack: the app and its database, in the Stacks editor", "src"));
-      else if (t.needs.length) txt.append(el("div", "Needs " + t.needs.join(", ") + (t.stack_ok ? ": as a stack" : ": not from here"), "u warn"));
-      if (t.in_use.length) txt.append(el("div", "Already here: " + t.in_use.join(", "), "u warn"));
-      if (t.source !== "panel") txt.append(el("div", "linuxserver.io", "src"));
-      b.append(DK.logoBox(t.icon, "box"), txt);
-      b.onclick = () => t.kind === "stack" ? makeStack(t) : t.needs.length ? cannotUse(t) : useTemplate(t);
-      g.append(b);
+      const warn = [];
+      if (t.needs.length) warn.push("Needs " + t.needs.join(", ") + (t.stack_ok ? ": as a stack" : ": not from here"));
+      if (t.in_use.length) warn.push("Already here: " + t.in_use.join(", "));
+      g.append(appCard({ kind: t.kind === "stack" ? "Stack · app + database" : t.source === "panel" ? "Template" : "LinuxServer.io", title: t.title, icon: t.icon,
+        pub: t.source === "panel" ? "AdminPanel" : "linuxserver.io", pubOk: t.source !== "panel", about: t.about, warn, hint: t.image,
+        foot: [t.image.split("/").pop().split(":")[0]], off: t.needs.length && !t.stack_ok,
+        get: t.kind === "stack" || (t.needs.length && t.stack_ok) ? "Stack" : t.needs.length ? "Info" : "Get", getClass: t.needs.length && !t.stack_ok ? "alt" : "",
+        onclick: () => t.kind === "stack" ? makeStack(t) : t.needs.length ? cannotUse(t) : useTemplate(t) }));
     }
   }
   if (!g.children.length) g.append(el("p", "No app matches.", "muted"));
@@ -691,7 +748,7 @@ function freeName(id) {
   while (names.has(n)) n = id + "-" + i++;
   return n;
 }
-function clearTemplate() { tplNow = null; $("ntpl").hidden = true; $("ntpl").replaceChildren(); }
+function clearTemplate() { tplNow = null; hubNow = null; $("ntpl").hidden = true; $("ntpl").replaceChildren(); }
 function tplNotice() {
   const t = tplNow, box = $("ntpl"), name = $("nname").value.trim() || "NAME";
   box.replaceChildren();
@@ -720,7 +777,7 @@ function tplNotice() {
 }
 function useTemplate(t) {
   $("tplbox").hidden = true;
-  openForm();
+  clearTemplate(); openForm();
   tplNow = t;
   const name = freeName(t.source === "panel" ? t.id : t.title);      // a LinuxServer.io app is named as LinuxServer.io names it
   $("nports").replaceChildren(); $("nvols").replaceChildren(); $("nenv").replaceChildren();
@@ -738,6 +795,11 @@ function useTemplate(t) {
   $("nname").focus();
 }
 $("nname").addEventListener("input", () => {
+  if (hubNow && !tplNow) {                          // 7.9.102: the folders filled in from a Docker Hub image follow the name
+    const name = $("nname").value.trim() || "app";
+    for (const row of $("nvols").children) if (row.tpl && row.src.value === row.last) row.src.value = row.last = row.tpl.replaceAll("{name}", name);
+    return;
+  }
   if (!tplNow) return;
   const name = $("nname").value.trim() || (tplNow.source === "panel" ? tplNow.id : tplNow.title);
   for (const row of $("nvols").children) {
@@ -748,8 +810,196 @@ $("nname").addEventListener("input", () => {
 });
 $("tplbtn").onclick = openTemplates;
 $("tplcancel").onclick = () => { $("tplbox").hidden = true; };
-$("tplq").addEventListener("input", () => { if (tpls) drawTemplates(); });
+$("tplq").addEventListener("input", () => { if (tpls && $("tplfrom").value !== "hub") drawTemplates(); });
+$("tplq").addEventListener("keydown", (e) => { if (e.key === "Enter" && $("tplfrom").value === "hub") { e.preventDefault(); hubSearch(1); } });
 $("tplcat").onchange = () => { if (tpls) drawTemplates(); };
+$("tplfrom").onchange = () => {                       // 7.9.102: where to look
+  const isHub = $("tplfrom").value === "hub", q = $("tplq").value.trim();
+  $("tplhelp").hidden = $("tplsrc").hidden = isHub; $("hubhelp").hidden = !isHub;
+  $("tplq").placeholder = isHub ? "Search Docker Hub, then press Enter…" : "Search apps…";
+  $("tplq").setAttribute("aria-label", isHub ? "Search Docker Hub" : "Search the app templates");
+  $("tplerr").replaceChildren();
+  drawTabs(); drawCats();
+  if (isHub) { if (q && q !== hub.q) hubSearch(1); else drawHub(); } else if (tpls) drawTemplates();
+  $("tplq").focus();
+};
+
+/* ---- 7.9.102: Docker Hub. Search its public images (on Enter), open one to see its tags, then Use it (the New container
+   form, with the image) or Download only. Its ports and folders come from the image itself once it is downloaded. */
+let hub = { q: "", page: 1, results: [], more: false, open: null, busy: false, official: false, cat: "", browse: null };
+const big = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n);
+const mb = (n) => !n ? "" : n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+async function hubSearch(page) {
+  const q = $("tplq").value.trim();
+  if (!q) { hub.q = ""; hub.open = null; drawCats(); drawHub(); return; }
+  if (hub.busy) return;
+  hub.busy = true; $("tplerr").replaceChildren();
+  if (page === 1) { hub = { ...hub, q, results: [], open: null }; $("tplgrid").replaceChildren(el("p", "Searching Docker Hub…", "muted")); }
+  try {
+    const r = await api("/api/containers/hub/search?" + new URLSearchParams({ q, page }));
+    if (!r.ok) { $("tplerr").textContent = await errText(r); if (page === 1) $("tplgrid").replaceChildren(); return; }
+    const d = await r.json();
+    hub.results = page === 1 ? d.results : hub.results.concat(d.results.filter((x) => !hub.results.some((y) => y.name === x.name)));
+    hub.page = page; hub.more = d.more; hub.count = d.count;
+    drawCats(); drawHub();
+  } finally { hub.busy = false; }
+}
+async function hubBrowse() {                         // before a search: Docker's official images, most downloaded first
+  if (hub.browse || hub.busy) return;
+  hub.busy = true;
+  try {
+    const r = await api("/api/containers/hub/browse");
+    if (!r.ok) { $("tplerr").textContent = await errText(r); return; }
+    hub.browse = await r.json();
+  } finally { hub.busy = false; }
+  drawCats(); drawHub();
+}
+function hubCard(x) {
+  return appCard({ kind: "Image", title: x.name, icon: x.icon, hint: x.image,
+    pub: x.official ? "Docker Official Image" : "by " + x.name.split("/")[0], pubOk: x.official, about: x.description || "No description.",
+    foot: [x.updated ? "⏱ " + ago(x.updated) : "", "⤓ " + big(x.pulls) + "+", "☆ " + big(x.stars)], onclick: () => hubTags(x, 1) });
+}
+function drawHub() {
+  const g = $("tplgrid");
+  g.replaceChildren();
+  if (hub.open) {                                   // an image's own page, with a way back
+    const back = el("button", "← Back to " + (hub.q ? "the results" : "Docker Hub")); back.type = "button"; back.className = "storeback";
+    back.onclick = () => { hub.open = null; drawHub(); };
+    g.append(back, hubTagBox());
+    return;
+  }
+  if (!hub.q) {
+    if (!hub.browse) { g.append(el("p", "Loading Docker Hub…", "muted")); hubBrowse(); return; }
+    const list = hub.browse.results.filter((x) => !hub.cat || x.categories.includes(hub.cat));
+    const head = el("div", hub.cat || "Most pulled images", "tplcat"); head.append(el("small", "Docker Official Images, most downloaded first. Search for any other image above."));
+    g.append(head);
+    for (const x of list) g.append(hubCard(x));
+    if (!list.length) g.append(el("p", "None in this category.", "muted"));
+    return;
+  }
+  const list = hub.results.filter((x) => !hub.official || x.official);
+  const head = el("div", "Results for \u201c" + hub.q + "\u201d", "tplcat");
+  head.append(el("small", hub.count > hub.results.length ? `${big(hub.count)} images, the first ${hub.results.length} shown` : hub.results.length + " images"));
+  g.append(head);
+  for (const x of list) g.append(hubCard(x));
+  if (!list.length) g.append(el("p", hub.official && hub.results.length ? "No Docker Official Image among these. Choose All images." : "Docker Hub has no image matching that.", "muted"));
+  if (hub.more) { const m = el("button", "More results"); m.type = "button"; m.onclick = () => hubSearch(hub.page + 1); const p = el("p", undefined, "storemore"); p.append(m); g.append(p); }
+}
+async function hubTags(x, page) {
+  $("tplerr").replaceChildren();
+  const r = await api("/api/containers/hub/tags?" + new URLSearchParams({ repo: x.name, page }));
+  if (!r.ok) { $("tplerr").textContent = await errText(r); return; }
+  const d = await r.json();
+  hub.open = { item: x, arch: d.arch, page, more: d.more, tags: page === 1 ? d.tags : hub.open.tags.concat(d.tags) };
+  drawHub();
+  if (page === 1) $("tplbox").scrollIntoView({ block: "start" });
+}
+function hubTagBox() {
+  const o = hub.open, x = o.item, box = el("div"); box.id = "hubtags";
+  const head = el("div", undefined, "apphead"), meta = el("div", undefined, "grow"), h = el("h3", x.name);
+  if (x.official) h.append(el("span", "Official", "badge ok"));
+  meta.append(h, el("div", x.official ? "Docker Official Image" : "by " + x.name.split("/")[0], "muted"));
+  const latest = o.tags.find((g) => g.name === "latest" && g.here) || o.tags.find((g) => g.here);
+  const acts = el("div");
+  if (latest) {
+    const get = el("button", "Get " + latest.name, "getbtn primary"), dl = el("button", "Download only", "getbtn alt");
+    get.type = dl.type = "button"; get.onclick = () => useHub(x, latest); dl.onclick = () => hubPull(latest);
+    acts.append(get, document.createTextNode(" "), dl);
+  }
+  head.append(DK.logoBox(x.icon, "box"), meta, acts);
+  box.append(head);
+  const stats = el("div", undefined, "appstats");
+  for (const [v, l] of [["★ " + big(x.stars), "Stars"], [big(x.pulls), "Downloads"], [o.arch, "This server"], [String(o.tags.length) + (o.more ? "+" : ""), "Versions"]]) {
+    const d = el("div"); d.append(el("b", v), document.createTextNode(l)); stats.append(d);
+  }
+  box.append(stats);
+  const about = el("p", x.description || "");
+  const a = el("a", "Its page on Docker Hub"); a.href = x.page; a.target = "_blank"; a.rel = "noopener noreferrer"; about.append(document.createTextNode(" "), a);
+  box.append(about);
+  if (!x.official) box.append(el("p", `Not an official image: it was made by ${x.name.split("/")[0]}. Read its page and check who that is before you run it.`, "warn"));
+  box.append(el("h4", "Versions"));
+  if (!o.tags.length) { box.append(el("p", "It has no tags to download.", "muted")); return box; }
+  const t = el("table"), hr = el("tr");
+  for (const hh of ["Tag", "Updated", "Size", "Built for", ""]) hr.append(el("th", hh));
+  t.append(hr);
+  for (const g of o.tags) {
+    const tr = el("tr"), use = el("button", "Get", "getbtn"), dl = el("button", "Download only", "getbtn alt"), td = el("td", undefined, "acts");
+    use.type = dl.type = "button";
+    use.onclick = () => useHub(x, g); dl.onclick = () => hubPull(g);
+    if (!g.here) { use.disabled = dl.disabled = true; use.title = dl.title = `Not built for this server's processor (${o.arch}): it would not run here`; }
+    const two = el("div"); two.append(use, dl); td.append(two);
+    tr.append(el("td", g.name), el("td", (g.updated || "").slice(0, 10)), el("td", mb(g.size)),
+      el("td", (g.archs.join(", ") || "not said") + (g.here ? "" : ` (not ${o.arch})`), "archs" + (g.here ? "" : " warn")), td);
+    t.append(tr);
+  }
+  box.append(t, el("p", "Newest first.", "help"));
+  if (o.more) { const m = el("button", "More versions"); m.type = "button"; m.onclick = () => hubTags(x, o.page + 1); box.append(m); }
+  return box;
+}
+async function hubPull(g, after) {
+  const r = await api("/api/containers/pull", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: g.image }) });
+  if (!r.ok) { (after ? $("nerr") : $("tplerr")).textContent = await errText(r); return; }
+  const { job } = await r.json();
+  follow(job, "Download " + g.image, (j) => { loadDash(); fillChoices(); if (after && j.status === "done") after(); });
+}
+let hubNow = null;
+function useHub(x, g) {
+  $("tplbox").hidden = true;
+  clearTemplate(); openForm();
+  hubNow = { item: x, tag: g };
+  const name = freeName(x.name.split("/").pop().toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 60) || "app");
+  $("nports").replaceChildren(); $("nvols").replaceChildren(); $("nenv").replaceChildren();
+  $("nimage").value = g.image; $("nname").value = name; $("nrestart").value = "unless-stopped"; $("nnet").value = "";
+  for (const k of ["nmem", "ncpus", "nuser", "ncmd", "nshm"]) $(k).value = "";
+  $("nhkind").value = ""; $("nhport").value = ""; $("nhcmd").value = ""; healthRows();
+  $("nsched").value = ""; schedRows();
+  addPort();
+  hubNotice();
+  $("newform").scrollIntoView({ block: "start" });
+  $("nname").focus();
+}
+function hubNotice(filled) {
+  const { item: x, tag: g } = hubNow, box = $("ntpl");
+  box.replaceChildren();
+  const head = el("p"); head.append(el("b", "From Docker Hub: " + x.name + ":" + g.name), document.createTextNode(" — " + (x.description || "") + " "));
+  const a = el("a", "Its page"); a.href = x.page; a.target = "_blank"; a.rel = "noopener noreferrer"; head.append(a);
+  box.append(head);
+  if (!g.here) box.append(el("p", "This tag is not built for this server's processor, so it would not run here. Choose another tag.", "warn"));
+  if (filled) box.append(el("p", filled));
+  else {
+    const b = el("button", "Download it and fill in its ports and folders"); b.type = "button";
+    b.onclick = () => { b.disabled = true; b.textContent = "Downloading…"; hubPull(g, () => hubFill(x, g)); };
+    const p = el("p"); p.append(document.createTextNode("Its ports and folders are not known until it is downloaded. "), b);
+    box.append(p, el("p", "Or fill them in yourself from its page. Starting the container downloads it anyway.", "muted"));
+  }
+  box.hidden = false;
+}
+// after the download: the image's own EXPOSE and VOLUME lines, read with the Images page's inspect
+async function hubFill(x, g) {
+  if (!hubNow || hubNow.tag !== g) return;
+  const r = await api("/api/containers/images");
+  if (!r.ok) { $("nerr").textContent = await errText(r); return; }
+  const short = x.name + ":" + g.name, names = [short, g.image, "docker.io/" + (x.name.includes("/") ? x.name : "library/" + x.name) + ":" + g.name];
+  const im = ((await r.json()).images || []).find((i) => (i.tags || []).some((t) => names.includes(t)));
+  if (!im) { $("nerr").textContent = "The image was downloaded, but it is not in the list of images. Fill in its ports and folders yourself."; return; }
+  const ri = await api("/api/containers/images/inspect?" + new URLSearchParams({ id: im.id }));
+  if (!ri.ok) { $("nerr").textContent = await errText(ri); return; }
+  const c = await ri.json(), name = $("nname").value.trim() || "app";
+  const ports = (c.ports || []).map((p) => /^(\d+)(?:\/(tcp|udp))?$/.exec(p)).filter(Boolean);
+  const vols = (c.volumes || []).filter((v) => /^\/[^\s]*$/.test(v) && v !== "/");
+  $("nports").replaceChildren(); $("nvols").replaceChildren();
+  for (const m of ports) addPort({ host: +m[1], container: +m[1], proto: m[2] || "tcp", ip: tpls && tpls.vpn ? "vpn" : "" });
+  if (!ports.length) addPort();
+  for (const v of vols) {
+    const tpl = "/srv/apps/{name}/" + (v.split("/").filter(Boolean).pop() || "data").replace(/[^A-Za-z0-9_.-]+/g, "_");
+    const row = addVol({ source: tpl.replaceAll("{name}", name), target: v }); row.tpl = tpl; row.last = row.src.value;
+  }
+  const said = [ports.length ? "ports " + ports.map((m) => m[1] + "/" + (m[2] || "tcp")).join(", ") + " (on the same numbers here; change one that is taken)" : "no ports",
+    vols.length ? "folders for " + vols.join(", ") + " under /srv/apps/" + name : "no folders it keeps data in"];
+  hubNotice("Downloaded. The image says it uses " + said.join(" and ") + ": filled in below. Its own variables apply already; add yours under Environment." +
+    (ports.length && !(tpls && tpls.vpn) ? " Its ports are on all addresses: choose \u201cthis machine only\u201d for one that should not be open to everyone." : ""));
+  if (!vols.length) $("ntpl").append(el("p", "Without a folder or volume, its files are lost when it is removed: add one if it keeps data.", "warn"));
+}
 
 /* ---- 6.84.0: container alerts (unhealthy, restarting, out of memory, stopped with an error, high CPU or memory) */
 let health = null;
