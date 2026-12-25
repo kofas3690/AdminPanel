@@ -24,6 +24,7 @@ import mobileunits                      # service dependents (v1 router)
 import mobilecontainers                 # 6.79.0: Docker containers on the phone (v1 router)
 import mobilestacks                     # 6.89.0: stacks on the phone (v1 router)
 import mobiletemplates                  # 6.90.0: app templates on the phone (v1 router)
+import mobilehub                        # 7.9.105: the app store's Docker Hub on the phone (v1 router)
 import mobilecbackups                   # 6.95.0: container and stack backups on the phone (v1 router)
 import mobileoffsite                     # 7.0.0: the copy to another server on the phone (v1 router)
 import phonepower                       # 6.93.0: restart and shut down from the phone (v1 router), and its web switch

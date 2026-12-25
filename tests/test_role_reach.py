@@ -134,6 +134,8 @@ REVIEWED = {
     ("POST", "/api/mobile/v1/containers/{cid}/schedule"),
     ("PUT", "/api/mobile/v1/fleet-schedule"),
     ("POST", "/api/mobile/v1/freespace/clean"),
+    ("POST", "/api/mobile/v1/hub/pull"),             # 7.9.105: require(templates), administrators on a full phone
+    ("POST", "/api/mobile/v1/hub/run"),
     ("POST", "/api/mobile/v1/hangguard/recommended"),
     ("POST", "/api/mobile/v1/hangguard/{item}"),
     ("POST", "/api/mobile/v1/maintenance"),

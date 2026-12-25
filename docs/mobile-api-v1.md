@@ -782,3 +782,22 @@ The weekly report of 7.9.93: one message a week on the alert channels, with the 
 - `day` is 0 to 6, Monday first. `days` names them. `hour` is 0 to 23, server time. `last` is when it was last sent (Unix seconds), or null. `channels` lists the alert channels that are switched on. `subject` and `text` are what it would say now.
 - Since 7.9.96 (`features.weekly_report_parts`): the answer also has `parts`, the chosen parts in order, and `part_names`, `{key: name}` for every part (`disk`, `services`, `alerts`, `backups`, `restart`, `updates`, `signins`). The `PUT` takes an optional `parts`. Leaving it out keeps the choice, and an unknown part is a 422. Settings from before 7.9.96 have every part.
 - Send now with no channel switched on is a 400 that says so. Both changes are recorded in the audit log as on the web, with the phone. It is never sent twice within 6 days by itself; Send now always sends.
+
+## 56. The app store's Docker Hub (since 7.9.105, `features.app_store`)
+
+The web's app store (7.9.102, 7.9.103) on the phone, beside the templates of section 37. All calls need the `templates` capability (administrators on a full phone).
+
+| Call | Answer |
+|---|---|
+| `GET /hub/browse` | `{results, categories, publishers, missing}`: the most pulled images of Docker and well-known publishers |
+| `GET /hub/search?q=&page=` | `{results, count, page, more}` |
+| `GET /hub/tags?repo=&page=` | `{repo, image, arch, tags: [{name, image, updated, size, archs, here}], page, more}` |
+| `POST /hub/pull {image}` (Idempotency-Key) | 202 `{job}` |
+| `GET /hub/image?image=` | `{image, downloaded, name, base, vpn, vpn_address, ports: [{container, proto}], volumes: [{target, folder}]}` |
+| `POST /hub/run {image, name, ports, volumes, env}` (Idempotency-Key) | 202 `{job, name}` |
+| `GET /hub/jobs/{id}` | `{id, title, status, lines, error, container}` |
+
+- An image result is `{name, image, official, publisher, categories, updated, description, stars, pulls, page, icon}`. `image` is `docker.io/NAME` (official images `docker.io/library/NAME`); a tag's `image` adds `:TAG`, and only such names are downloaded or started.
+- `here` is false for a tag not built for this server's processor (`arch`); the app does not offer it.
+- `/hub/image` reads what the downloaded image declares. `ports` and `volumes` are empty until it is downloaded (`downloaded` false).
+- `/hub/run` ports are `{host, container, proto, ip}` with `ip` `""` (all addresses), `"127.0.0.1"` or `"vpn"`; `volumes` are folders inside the container, kept under `/srv/apps/NAME/FOLDER`; `env` adds variables. It goes through the web's New container checks. Errors from Docker Hub are 502 or 503 with words to show.
