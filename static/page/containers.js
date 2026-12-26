@@ -2,6 +2,7 @@
    value from Docker is put on the page with textContent, never as HTML. */
 const $ = (id) => document.getElementById(id);
 let data = null, stats = {}, openId = null, statsTimer = null, isAdmin = false, canAct = false, vpnInfo = null;
+let vers = {};                                       // 7.9.107: id -> its newer versions (administrators)
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -167,6 +168,13 @@ function containerCard(c) {
     u.title = c.update === "downloaded" ? "A newer version of its image is downloaded already: open it and use Recreate" : "Its registry has a newer version of its image: open it and use Recreate";
     nm.append(u);
   }
+  const v = vers[c.id];                               // 7.9.107: a newer version of its image
+  if (v && v.newer) {
+    const best = v.fix || v.minor || v.major;
+    const vb = el("button", "New version " + best.tag, "state amber verbtn"); vb.type = "button";
+    vb.title = "Newer versions of " + v.tag + ": choose one to change to"; vb.onclick = () => versionsBox(c, v, row);
+    nm.append(vb);
+  }
   const m1 = el("div", undefined, "meta"), m2 = el("div", undefined, "meta");
   const t1 = el("span"); t1.append(icon("clock"), document.createTextNode(" " + c.status)); t1.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px";
   const t2 = el("span"); t2.append(icon("image"), document.createTextNode(" ")); t2.firstChild.style.cssText = "width:13px;height:13px;vertical-align:-2px"; t2.append(el("b", c.image));
@@ -224,6 +232,49 @@ function draw() {
   if (!list.length) box.append(el("div", d.containers.length ? "No container matches." : "No containers yet." + (isAdmin ? " Start one with New container." : ""), "empty"));
   for (const c of list) box.append(containerCard(c));
 }
+/* ---- 7.9.107: newer versions of each container's image (Docker Hub and LinuxServer.io), and Change version */
+async function loadVersions(refresh) {
+  if (!isAdmin) return;
+  try {
+    const r = await api("/api/containers/versions" + (refresh ? "?refresh=true" : ""));
+    if (!r.ok) return;
+    const d = await r.json();
+    vers = {}; for (const x of d.containers || []) vers[x.id] = x;
+    draw();
+  } catch (e) {}
+}
+const KIND = { fix: "a fix of the same version", minor: "a newer minor version", major: "a new major version: read its release notes first" };
+function versionsBox(c, v, row) {
+  const old = row.querySelector(".verbox");
+  if (old) { old.remove(); return; }
+  const box = el("div", undefined, "verbox");
+  box.append(el("div", `${c.name} runs ${v.tag}. Newer versions of ${v.repo.replace(/^library\//, "")} built for this server:`, "meta"));
+  if (v.stack) box.append(el("div", `It belongs to the stack ${v.stack}: change the version in the stack's file on the Stacks page.`, "warn"));
+  for (const k of ["fix", "minor", "major"]) {
+    const n = v[k]; if (!n) continue;
+    const line = el("div", undefined, "verline");
+    line.append(el("b", n.tag), el("span", " " + KIND[k] + (n.updated ? ", " + n.updated.slice(0, 10) : ""), "muted"));
+    if (!v.stack) {
+      const b = el("button", "Change to " + n.tag); b.type = "button";
+      b.onclick = () => changeVersion(c, v, n.tag, k);
+      line.append(document.createTextNode(" "), b);
+    }
+    box.append(line);
+  }
+  box.append(el("div", "Change version makes the container again on that version with the same settings, watches it for a minute and puts the old one back if it does not stay up. Its volumes and folders are kept.", "meta"));
+  row.append(box);
+}
+async function changeVersion(c, v, tag, k) {
+  const lines = [`Change ${c.name} from ${v.tag} to ${tag}?`, "",
+    "It is stopped, made again on " + tag + " with the same settings, and watched for a minute. If it does not stay up, the old one is put back.",
+    k === "major" ? "\nA new major version can change how the app keeps its data. Read its release notes, and have a backup, before you go ahead." : ""];
+  if (!confirm(lines.join("\n"))) return;
+  const r = await api("/api/containers/version", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, tag }) });
+  if (!r.ok) { $("err").textContent = await errText(r); return; }
+  const { job } = await r.json();
+  follow(job, `Change ${c.name} to ${tag}`, () => { load(); loadVersions(); });
+}
+
 async function load() {
   const r = await api("/api/containers");
   if (!r.ok) { $("err").textContent = await errText(r); return; }
@@ -495,6 +546,7 @@ $("qclear").onclick = () => { $("q").value = ""; draw(); $("q").focus(); };
   drawUpdateBar();
   loadHealth(); setInterval(loadHealth, 60000);       // 6.84.0: container alerts
   if (isAdmin) loadAuto();                              // 6.88.0
+  loadVersions();                                       // 7.9.107: administrators
   loadVpn();                                            // 7.9.22: everyone, for the Open buttons; the section is for administrators
   if (isAdmin) {                                    // 6.76.0: app logos on or off (for everyone; administrators choose)
     try { const r = await api("/api/containers/logos"); if (r.ok) $("logoson").checked = (await r.json()).enabled; } catch (e) {}
@@ -540,6 +592,7 @@ $("updnow").onclick = async () => {
   const r = await api("/api/containers/updates/check", { method: "POST" });
   if (!r.ok) { $("err").textContent = await errText(r); $("updnow").disabled = false; return; }
   drawUpdateBar();
+  loadVersions(true);                                   // 7.9.107: newer versions too
 };
 $("upddaily").onchange = async () => {
   const r = await api("/api/containers/updates/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: $("upddaily").checked }) });

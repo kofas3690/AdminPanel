@@ -1256,11 +1256,34 @@ def watch(new_id, seconds):
         SLEEP(3)
 
 
-def cmd_recreate(cid, by, watch_s=0):
+# 7.9.107: change a container to another version (tag) of the same image: Recreate with that tag, the same settings,
+# watched for a minute and put back if it does not stay up. Only the tag changes: never the image's name or registry.
+TAG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+VERSION_WATCH = 60
+
+
+def repo_of(ref):
+    """An image name without its tag or digest: nginx:1.29 -> nginx, localhost:5000/app:1 -> localhost:5000/app."""
+    r = str(ref or "").split("@", 1)[0]
+    head, _, last = r.rpartition("/")
+    if ":" in last:
+        last = last.split(":", 1)[0]
+    return (head + "/" + last) if head else last
+
+
+def cmd_version(cid, by, tag):
+    if not TAG_RE.fullmatch(tag or ""):
+        bad("That is not a version (a tag such as 1.29.4 or 1.29.4-alpine).")
+    return cmd_recreate(cid, by, VERSION_WATCH, to_tag=tag)
+
+
+def cmd_recreate(cid, by, watch_s=0, to_tag=None):
     if not PANEL_USER_RE.fullmatch(by or ""):
         bad("Missing who asked for it.")
     known(cid)
     svc = svc_for(cid)
+    if svc and to_tag:
+        bad("A container that runs as a system service cannot change its version from here yet. Nothing was changed.")
     if svc:                                          # 7.9.17: a service makes its container from the newest image itself
         return svc_recreate(cid, svc, watch_s)
     c = inspect_one("inspect", cid)
@@ -1270,6 +1293,14 @@ def cmd_recreate(cid, by, watch_s=0):
     if probs:
         bad("This container cannot be recreated from the panel, because it has " + "; ".join(dict.fromkeys(probs)) +
             ". Recreate it on the command line (or with Compose) instead. Nothing was changed.")
+    was_image = spec["image"]
+    if to_tag:
+        if "@" in was_image:
+            bad("This container's image is pinned to one exact build (@sha256:...), so it has no version to change. Nothing was changed.")
+        spec["image"] = repo_of(was_image) + ":" + to_tag
+        image_ok(spec["image"])
+        if qualified(spec["image"]) == qualified(was_image if ":" in was_image.rsplit("/", 1)[-1] else was_image + ":latest"):
+            bad(f"{was_image} is that version already. Nothing was changed.")
     made_by = ((c.get("Config") or {}).get("Labels") or {}).get("adminpanel.created-by") or ""
     spec["by"] = made_by if PANEL_USER_RE.fullmatch(made_by) else by        # who made it stays; else who recreated it
     args = build_run(spec, labels)                  # the same checks as a new container (folders, names...)
@@ -1279,11 +1310,11 @@ def cmd_recreate(cid, by, watch_s=0):
     sched = ours(timer_path(name))                    # 7.9.26: a container on a schedule
     if sched and running:
         bad(f"{name} is doing its scheduled run now. Recreate it once the run has ended. Nothing was changed.")
-    print(f"Looking for a newer version of {image}...", flush=True)
+    print(f"Downloading {image} (it was {was_image})..." if to_tag else f"Looking for a newer version of {image}...", flush=True)
     if stream_pull(image) != 0:
         die(f"Could not download {image}. Nothing was changed.", 1)
     new_image = docker("image", "inspect", "--format", "{{.Id}}", image, timeout=30).stdout.strip()
-    if new_image == old_image:
+    if new_image == old_image and not to_tag:
         print(f"{image} has no newer version. Nothing was changed.", flush=True)
         print("RESULT " + json.dumps({"id": cid, "unchanged": True}), flush=True)
         return
@@ -2309,6 +2340,8 @@ def main():
         return cmd_logs(*a[1:])
     if len(a) == 3 and a[0] == "recreate":
         return cmd_recreate(a[1], a[2])
+    if len(a) == 4 and a[0] == "version":              # 7.9.107: another tag of the same image
+        return cmd_version(a[1], a[2], a[3])
     if len(a) == 2 and a[0] == "jobend":               # 7.9.34: run by systemd after each run, as root
         return cmd_jobend(a[1])
     if len(a) == 5 and a[0] == "joblimits":            # 7.9.34

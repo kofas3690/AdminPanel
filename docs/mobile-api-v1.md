@@ -801,3 +801,17 @@ The web's app store (7.9.102, 7.9.103) on the phone, beside the templates of sec
 - `here` is false for a tag not built for this server's processor (`arch`); the app does not offer it.
 - `/hub/image` reads what the downloaded image declares. `ports` and `volumes` are empty until it is downloaded (`downloaded` false).
 - `/hub/run` ports are `{host, container, proto, ip}` with `ip` `""` (all addresses), `"127.0.0.1"` or `"vpn"`; `volumes` are folders inside the container, kept under `/srv/apps/NAME/FOLDER`; `env` adds variables. It goes through the web's New container checks. Errors from Docker Hub are 502 or 503 with words to show.
+
+## 57. Newer versions of a container's image (since 7.9.107, `features.container_versions`)
+
+Both calls need `container_recreate` (administrators on a full phone, as Recreate).
+
+| Call | Answer |
+|---|---|
+| `GET /containers/versions?refresh=` | `{containers: [{id, name, image, repo, tag, stack, fix, minor, major, newer}], checked, failed, arch}` |
+| `POST /containers/{id}/version {tag}` (Idempotency-Key) | 202 `{job}`, followed with `GET /containers/jobs/{id}` (section 7.9.28's Recreate job) |
+
+- Only containers whose image is on Docker Hub or LinuxServer.io (lscr.io/linuxserver) with a version tag (1, 1.29, 1.29.3, v2.1.0, with an optional ending such as -alpine). `fix`, `minor` and `major` are each `{tag, updated}` or null: the newest tag of that kind on the same track (the same shape and ending), built for this server's processor (`arch`).
+- `stack` names the Compose project of a container that belongs to one: such a container is changed in its stack's file, not here (409).
+- Change version makes the container again on that tag with the same settings, watches it for a minute and puts the old one back if it does not stay up. It is in the audit log as `phone_container_version`.
+- Answers from Docker Hub are kept six hours per image; `refresh=true` asks again.

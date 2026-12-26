@@ -212,6 +212,14 @@ def update_all(request: Request, user: str = Depends(current_user)):
     return idempotent(request, user, "container_update_all", {}, make)
 
 
+@router.get("/containers/versions")
+def versions(request: Request, refresh: bool = False, user: str = Depends(current_user)):
+    """7.9.107 (contract section 57; before /containers/{cid}, which would take "versions" for an id): newer versions of each container's image (Docker Hub and LinuxServer.io)."""
+    require(request, user, "container_recreate")
+    import containerversions
+    return reply(request, containerversions.check(user, refresh))
+
+
 @router.get("/containers/{cid}")
 def one(cid: str, request: Request, user: str = Depends(current_user)):
     require(request, user, "view")
@@ -409,6 +417,26 @@ def recreate(cid: str, request: Request, user: str = Depends(current_user)):
         audit(user, request.client.host, "phone_container_recreate", target=row["name"][:100], ok=True, phone=ph.get("id", ""))
         return 202, {"job": j["id"]}
     return idempotent(request, user, "container_recreate:" + cid, {"id": cid}, make)
+
+
+class VersionAsk(BaseModel):
+    tag: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+
+
+@router.post("/containers/{cid}/version")
+def change_version(cid: str, body: VersionAsk, request: Request, user: str = Depends(current_user)):
+    """7.9.107: Change version, as a job followed with /containers/jobs/{id}: the container is made again on that tag with the
+    same settings, watched for a minute and put back if it does not stay up."""
+    require(request, user, "container_recreate")
+    _valid(cid)
+    ph = getattr(request.state, "phone", None) or {}
+    import containerversions
+
+    def make():
+        j, name = containerversions.start(cid, body.tag, user, request.client.host)
+        audit(user, request.client.host, "phone_container_version", target=name[:100], tag=body.tag, ok=True, phone=ph.get("id", ""))
+        return 202, {"job": j["id"]}
+    return idempotent(request, user, "container_version:" + cid, {"id": cid, "tag": body.tag}, make)
 
 
 @router.get("/containers/jobs/{jid}")

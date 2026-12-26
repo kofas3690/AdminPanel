@@ -353,10 +353,10 @@ def run_new(body: RunSpec, request: Request, user: str = Depends(current_user)):
     return {"job": j["id"]}
 
 
-def _recreate_worker(j, cid, name, ip, verb="recreate"):
+def _recreate_worker(j, cid, name, ip, verb="recreate", tag=None):
     new_id, unchanged = "", False
     try:
-        p = subprocess.Popen([SUDO, "-n", HELPER, verb, cid, j["by"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        p = subprocess.Popen([SUDO, "-n", HELPER, verb, cid, j["by"], *([tag] if verb == "version" and tag else [])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", env=ENV, stdin=subprocess.DEVNULL)
         for line in p.stdout:
             line = line.rstrip("\n")
@@ -372,7 +372,7 @@ def _recreate_worker(j, cid, name, ip, verb="recreate"):
     except Exception as e:
         ok = False
         _feed(j, str(e)[:300])
-    err = "" if ok else (j["lines"][-1] if j["lines"] else "Recreating failed" if verb == "recreate" else "Making it a service failed")
+    err = "" if ok else (j["lines"][-1] if j["lines"] else "Making it a service failed" if verb == "make-service" else "Recreating failed")
     _finish(j, ok, err, {"id": new_id, "unchanged": unchanged} if ok else None)
     if verb == "make-service":                       # 7.9.19
         audit(j["by"], ip, "container_make_service", target=name[:100], ok=ok, **({} if ok else {"error": err[-200:]}))
@@ -383,6 +383,15 @@ def _recreate_worker(j, cid, name, ip, verb="recreate"):
             imageupdates.forget([name])
         except Exception:
             pass
+        if verb == "version":
+            try:
+                import containerversions             # 7.9.107: its newer versions are looked at again
+                containerversions.forget()
+            except Exception:
+                pass
+    if verb == "version":                            # 7.9.107
+        audit(j["by"], ip, "container_version", target=name[:100], tag=str(tag)[:128], ok=ok, **({} if ok else {"error": err[-200:]}))
+        return
     audit(j["by"], ip, "container_recreate", target=name[:100], ok=ok, **({"unchanged": True} if unchanged else {}), **({} if ok else {"error": err[-200:]}))
 
 
