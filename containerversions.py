@@ -111,6 +111,19 @@ def tags_of(repo, refresh=False):
     return out
 
 
+def known(image):
+    """7.9.108: the newer versions of an image from what was already read (never asks Docker Hub): {fix, minor, major}, or
+    None when its tags were not read in the last six hours or it has no version tag."""
+    hr = hub_repo(image)
+    if not hr or not version(hr[1]):
+        return None
+    with _lock:
+        hit = _tags.get(hr[0])
+    if not hit or time.time() - hit[0] >= KEEP_FOR:
+        return None
+    return newer(hr[1], hit[1])
+
+
 def forget():
     with _lock:
         _tags.clear()

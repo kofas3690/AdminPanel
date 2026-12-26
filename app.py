@@ -122,6 +122,7 @@ import dockerclean                     # 6.97.0: Docker disk cleanup
 import offsite                         # 6.99.0: copy the backups to another server
 from vpnports import router as vpnports_router      # 6.81.0: container ports on the VPN only
 from apptemplates import router as apptemplates_router      # 6.83.0: ready-made settings for well-known apps
+from storeinstalled import router as storeinstalled_router      # 7.9.108: the app store's Installed tab
 from dockerhub import router as dockerhub_router          # 7.9.102: Docker Hub as a source for new containers
 from volumes import router as volumes_router
 from dnetworks import router as dnetworks_router
@@ -229,6 +230,7 @@ app.include_router(dockerclean.router)
 app.include_router(offsite.router)
 app.include_router(phonepower.web)
 app.include_router(vpnports_router)
+app.include_router(storeinstalled_router)
 app.include_router(apptemplates_router)
 app.include_router(dockerhub_router)
 app.include_router(volumes_router)

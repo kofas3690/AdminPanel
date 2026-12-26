@@ -64,6 +64,14 @@ def list_templates(request: Request, user: str = Depends(current_user)):
                            "templates": [{k: t.get(k) for k in SUMMARY} for t in d["templates"]]})
 
 
+@router.get("/templates/installed")
+def installed(request: Request, user: str = Depends(current_user)):
+    """7.9.108 (contract section 58; before /templates/{tid}, which would take "installed" for an id): the app store's Installed tab: each container as the store shows it."""
+    require(request, user, "templates")
+    import storeinstalled
+    return reply(request, storeinstalled.installed(user))
+
+
 @router.get("/templates/{tid}")
 def one_template(tid: str, request: Request, user: str = Depends(current_user)):
     require(request, user, "templates")

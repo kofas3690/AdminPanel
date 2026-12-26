@@ -815,3 +815,13 @@ Both calls need `container_recreate` (administrators on a full phone, as Recreat
 - `stack` names the Compose project of a container that belongs to one: such a container is changed in its stack's file, not here (409).
 - Change version makes the container again on that tag with the same settings, watches it for a minute and puts the old one back if it does not stay up. It is in the audit log as `phone_container_version`.
 - Answers from Docker Hub are kept six hours per image; `refresh=true` asks again.
+
+## 58. The app store's Installed tab (since 7.9.108, `features.store_installed`)
+
+`GET /templates/installed` (capability `templates`) answers `{running, error, apps, counts: {apps, running, updates}}`. Each app is
+`{id, name, image, state, status, health, stack, icon, title, about, category, template, source, update, newer, open}`:
+
+- `source` is `panel` or `lsio` (matched to a template by its image: `title`, `about`, `category`, `template` come from it), `hub` (another Docker Hub image: `title` is its name) or `other`.
+- `stack` is the Compose project of a stack's container ("" otherwise). Apps are grouped by stack, then by title.
+- `update` is 6.80.0's status of its own tag (`update` when a newer build is waiting); `newer` is section 57's `{fix, minor, major}` when the image's versions were read in the last six hours, else null. This call never asks Docker Hub itself.
+- `open` is the Open links of its published ports, as in the containers list.

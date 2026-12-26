@@ -663,6 +663,18 @@ function sideBtn(label, n, on, fn) {
 function drawCats() {                                 // the sidebar: kinds of app, or Docker Hub's filters and categories
   const side = $("storeside"), sel = $("tplcat");
   side.replaceChildren();
+  if (isInst()) {                                     // 7.9.108
+    const a = inst.data ? inst.data.apps : [], pick = (v) => () => { inst.show = v; drawCats(); drawInstalled(); };
+    side.append(el("h4", "Show"),
+      sideBtn("All", a.length, inst.show === "", pick("")),
+      sideBtn("Running", a.filter((x) => x.state === "running").length, inst.show === "running", pick("running")),
+      sideBtn("Stopped", a.filter((x) => x.state !== "running").length, inst.show === "stopped", pick("stopped")),
+      sideBtn("With an update", a.filter(hasUpd).length, inst.show === "updates", pick("updates")));
+    const from = { panel: "Panel templates", lsio: "LinuxServer.io", hub: "Docker Hub", other: "Other images" };
+    side.append(el("h4", "From"));
+    for (const [k, w] of Object.entries(from)) { const n = a.filter((x) => x.source === k).length; if (n) side.append(sideBtn(w, n, inst.show === "src:" + k, pick("src:" + k))); }
+    return;
+  }
   if ($("tplfrom").value === "hub") {
     side.append(el("h4", "Trusted content"),
       sideBtn("All images", undefined, !hub.official, () => { hub.official = false; hub.shown = 48; drawCats(); drawHub(); }),
@@ -704,7 +716,10 @@ function appCard(o) {
   card.append(row, el("div", o.about || "", "a"));
   for (const w of o.warn || []) card.append(el("div", w, "u warn"));
   const foot = el("div", undefined, "foot");
-  for (const f of o.foot || []) if (f) foot.append(el("span", f));
+  for (const f of o.foot || []) if (f) foot.append(typeof f === "string" ? el("span", f) : f);
+  for (const l of o.links || []) {                   // 7.9.108: Open links of an installed app
+    const a = el("a", l.label); a.href = l.href; a.target = "_blank"; a.rel = "noopener noreferrer"; a.onclick = (e) => e.stopPropagation(); foot.append(a);
+  }
   foot.append(el("span", undefined, "grow"));
   const get = el("button", o.get || "Get", "getbtn" + (o.getClass ? " " + o.getClass : "")); get.type = "button";
   get.setAttribute("aria-label", (o.get || "Get") + " " + o.title);
@@ -742,6 +757,7 @@ function fromHere(t) {                              // 7.9.102: From: all templa
 }
 function drawTemplates() {
   if ($("tplfrom").value === "hub") { drawHub(); return; }
+  if (isInst()) { drawInstalled(); return; }
   const g = $("tplgrid"), q = $("tplq").value.trim().toLowerCase(), only = $("tplcat").value;
   g.replaceChildren();
   for (const cat of categories()) {
@@ -868,19 +884,71 @@ $("nname").addEventListener("input", () => {
 });
 $("tplbtn").onclick = openTemplates;
 $("tplcancel").onclick = () => { $("tplbox").hidden = true; };
-$("tplq").addEventListener("input", () => { if (tpls && $("tplfrom").value !== "hub") drawTemplates(); });
+$("tplq").addEventListener("input", () => { if (isInst()) drawInstalled(); else if (tpls && $("tplfrom").value !== "hub") drawTemplates(); });
 $("tplq").addEventListener("keydown", (e) => { if (e.key === "Enter" && $("tplfrom").value === "hub") { e.preventDefault(); hubSearch(1); } });
 $("tplcat").onchange = () => { if (tpls) drawTemplates(); };
 $("tplfrom").onchange = () => {                       // 7.9.102: where to look
   const isHub = $("tplfrom").value === "hub", q = $("tplq").value.trim();
-  $("tplhelp").hidden = $("tplsrc").hidden = isHub; $("hubhelp").hidden = !isHub;
-  $("tplq").placeholder = isHub ? "Search Docker Hub, then press Enter…" : "Search apps…";
+  $("tplhelp").hidden = $("tplsrc").hidden = isHub || isInst(); $("hubhelp").hidden = !isHub;
+  $("tplq").placeholder = isHub ? "Search Docker Hub, then press Enter…" : isInst() ? "Search what is installed…" : "Search apps…";
   $("tplq").setAttribute("aria-label", isHub ? "Search Docker Hub" : "Search the app templates");
   $("tplerr").replaceChildren();
   drawTabs(); drawCats();
-  if (isHub) { if (q && q !== hub.q) hubSearch(1); else drawHub(); } else if (tpls) drawTemplates();
+  if (isHub) { if (q && q !== hub.q) hubSearch(1); else drawHub(); } else if (isInst()) drawInstalled(true); else if (tpls) drawTemplates();
   $("tplq").focus();
 };
+
+/* ---- 7.9.108: Installed. Every container as the store shows it: matched to a template (its title and what it is) or
+   to Docker Hub by its image, with its state, Open links, an update or newer version, and Manage (its page). */
+const isInst = () => $("tplfrom").value === "installed";
+let inst = { data: null, show: "", busy: false };
+const hasUpd = (x) => x.update === "update" || (x.newer && (x.newer.fix || x.newer.minor || x.newer.major));
+async function drawInstalled(reload) {
+  const g = $("tplgrid");
+  if (reload || !inst.data) {
+    if (inst.busy) return;
+    inst.busy = true;
+    if (!inst.data) g.replaceChildren(el("p", "Loading what is installed…", "muted"));
+    try {
+      const r = await api("/api/containers/templates/installed");
+      if (!r.ok) { $("tplerr").textContent = await errText(r); return; }
+      inst.data = await r.json();
+    } finally { inst.busy = false; }
+    drawCats();
+  }
+  if (!isInst()) return;
+  g.replaceChildren();
+  const d = inst.data, q = $("tplq").value.trim().toLowerCase();
+  if (!d.running) { g.append(el("p", d.error || "Docker is not running.", "muted")); return; }
+  const list = d.apps.filter((x) => (!q || (x.title + " " + x.name + " " + x.image + " " + x.stack).toLowerCase().includes(q)) &&
+    (inst.show === "" || (inst.show === "running" ? x.state === "running" : inst.show === "stopped" ? x.state !== "running" :
+      inst.show === "updates" ? hasUpd(x) : x.source === inst.show.slice(4))));
+  if (!d.apps.length) { g.append(el("p", "Nothing is installed yet. Find an app in the other tabs.", "muted")); return; }
+  if (!list.length) { g.append(el("p", "No installed app matches.", "muted")); return; }
+  let group = null;
+  for (const x of list) {
+    const gname = x.stack ? "Stack: " + x.stack : "Apps";
+    if (gname !== group) {
+      group = gname;
+      const head = el("div", gname, "tplcat");
+      const n = list.filter((y) => (y.stack ? "Stack: " + y.stack : "Apps") === gname).length;
+      head.append(el("small", n + (n === 1 ? " container" : " containers") + (x.stack ? " · change it on the Stacks page" : "")));
+      g.append(head);
+    }
+    const run = x.state === "running", dot = el("span", undefined, "st");
+    dot.style.background = run ? (x.health === "unhealthy" ? "var(--warn)" : "var(--ok)") : "var(--muted)";
+    const state = el("span"); state.append(dot, document.createTextNode(run ? (x.health === "unhealthy" ? "Unhealthy" : "Running") : "Stopped"));
+    const nv = x.newer && (x.newer.fix || x.newer.minor || x.newer.major);
+    const warn = [];
+    if (nv) warn.push("New version " + nv.tag);
+    else if (x.update === "update") warn.push("A newer build of " + (x.image.split(":").pop() || "its tag") + " is out");
+    const kind = { panel: "Template", lsio: "LinuxServer.io", hub: "Docker Hub", other: "Image" }[x.source] || "Image";
+    g.append(appCard({ kind, title: x.title, icon: x.icon, hint: x.image, pub: x.name + " · " + x.image, about: x.about || "", warn,
+      foot: [state], links: x.open.slice(0, 2).map((o) => ({ label: "Open " + o.port, href: `${o.scheme}://${o.host || location.hostname}:${o.port}/` })),
+      get: "Manage", getClass: "alt", onclick: () => openDetail(x.id) }));
+  }
+  g.append(el("p", "Manage opens the container's page: its logs, settings, Recreate, Change version and Remove. Newer versions show here once the Containers page has looked for them.", "help storemore"));
+}
 
 /* ---- 7.9.102: Docker Hub. Search its public images (on Enter), open one to see its tags, then Use it (the New container
    form, with the image) or Download only. Its ports and folders come from the image itself once it is downloaded. */
