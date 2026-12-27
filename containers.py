@@ -202,7 +202,7 @@ def _new_job(kind, title, user):
          "layers": {}, "started": int(time.time()), "ended": None, "error": "", "result": None}
     with _jobs_lock:
         JOBS[j["id"]] = j
-        for old in sorted(JOBS.values(), key=lambda x: x["started"])[:-20]:     # keep the last 20
+        for old in sorted((x for x in JOBS.values() if x["status"] != "running"), key=lambda x: x["started"])[:-20]:   # the last 20 ended (7.9.109: never a running one)
             JOBS.pop(old["id"], None)
     return j
 

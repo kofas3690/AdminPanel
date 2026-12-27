@@ -132,6 +132,7 @@ REVIEWED = {
     ("POST", "/api/mobile/v1/containers/{cid}/joblimits"),
     ("POST", "/api/mobile/v1/containers/{cid}/recreate"),
     ("POST", "/api/mobile/v1/containers/{cid}/version"),     # 7.9.107: require(container_recreate), as Recreate
+    ("POST", "/api/mobile/v1/templates/update-all"),          # 7.9.109: require(templates) and require(container_recreate)
     ("POST", "/api/mobile/v1/containers/{cid}/schedule"),
     ("PUT", "/api/mobile/v1/fleet-schedule"),
     ("POST", "/api/mobile/v1/freespace/clean"),

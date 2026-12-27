@@ -825,3 +825,13 @@ Both calls need `container_recreate` (administrators on a full phone, as Recreat
 - `stack` is the Compose project of a stack's container ("" otherwise). Apps are grouped by stack, then by title.
 - `update` is 6.80.0's status of its own tag (`update` when a newer build is waiting); `newer` is section 57's `{fix, minor, major}` when the image's versions were read in the last six hours, else null. This call never asks Docker Hub itself.
 - `open` is the Open links of its published ports, as in the containers list.
+
+## 59. Update all on the Installed tab (since 7.9.109, `features.store_update_all`)
+
+Capabilities `templates` and `container_recreate` (a full phone of an administrator). It is section 35's Update all (the
+automatic update, run now) with section 57's newer fix versions added, and it shares that run's lock: while one runs, the other
+answers 409, and section 35's progress shows it too.
+
+- `GET /templates/update-all` answers the plan, `{running, error, apps, skipped, checked, job}`. Each of `apps` is `{key, kind, how, id, name, title, icon, image, tag, why}`: `key` is `c:NAME` (a container) or `s:NAME` (a stack); `how` is `build` (a newer build of its own tag, updated as the automatic update does: watched for its wait, put back and held if it does not stay up), `stack` (a stack with a newer image) or `version` (a newer fix version: changed to `tag`, as Change version does). `skipped` is `{key, name, title, why}`: what the automatic update leaves out (not running, in its scheduled run, held), a stack's container with only a newer version, and an app whose only newer version is a minor or major one. `checked` is when the images were last checked (null when that is too old to trust). `job` is the id of an Update all that is running, or "".
+- `POST /templates/update-all` with `{keys}` (1 to 30, from the plan) answers 202 `{job}`. The panel makes the plan again and updates only those of `keys` still in it, one at a time; 409 when none is, or when an update is running already. Idempotent.
+- `GET /templates/update-all/{job}` answers `{id, title, status, lines, error, started, ended, current, steps}`: `status` is `running`, `done` or `failed` (failed when any step failed); `current` is `{step, of, name}` while running; each of `steps` is `{key, name, title, how, tag, ok, rolled_back, error}`. A step that fails leaves that app as it was and does not stop the others.

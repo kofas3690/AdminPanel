@@ -452,7 +452,7 @@ async function resumeJobs() {
   const r = await api("/api/containers/jobs");
   if (!r.ok) return;
   const js = (await r.json()).jobs || [];
-  const j = js.find((x) => x.status === "running") || js[0];
+  const j = js.find((x) => x.status === "running" && x.kind === "update-all") || js.find((x) => x.status === "running") || js[0];   // 7.9.109: the Update all, not its current step
   if (!j) return;
   const wasRunning = j.status === "running";       // 6.77.0: a job that already ended only shows its result here; it does not open a page
   follow(j.id, j.title, async (x) => { await load(); loadDash(); if (wasRunning && x.kind === "run" && x.status === "done" && x.result && x.result.id) openDetail(x.result.id); });
@@ -924,6 +924,12 @@ async function drawInstalled(reload) {
     (inst.show === "" || (inst.show === "running" ? x.state === "running" : inst.show === "stopped" ? x.state !== "running" :
       inst.show === "updates" ? hasUpd(x) : x.source === inst.show.slice(4))));
   if (!d.apps.length) { g.append(el("p", "Nothing is installed yet. Find an app in the other tabs.", "muted")); return; }
+  if (d.counts && d.counts.updates) {                 // 7.9.109: Update all
+    const bar = el("div", undefined, "updbar"), b = el("button", "Update all…");
+    b.type = "button"; b.onclick = () => updateAll(b);
+    bar.append(el("span", d.counts.updates === 1 ? "1 app has an update." : d.counts.updates + " apps have an update."), b);
+    g.append(bar);
+  }
   if (!list.length) { g.append(el("p", "No installed app matches.", "muted")); return; }
   let group = null;
   for (const x of list) {
@@ -949,6 +955,34 @@ async function drawInstalled(reload) {
   }
   g.append(el("p", "Manage opens the container's page: its logs, settings, Recreate, Change version and Remove. Newer versions show here once the Containers page has looked for them.", "help storemore"));
 }
+
+/* 7.9.109: Update all. The plan first (what each app gets, and what is left out and why), then one job that updates them
+   one at a time, each watched and put back if it does not stay up. */
+async function updateAll(btn) {
+  btn.disabled = true;
+  try {
+    const r = await api("/api/containers/templates/update-all");
+    if (!r.ok) { $("tplerr").textContent = await errText(r); return; }
+    const p = await r.json();
+    if (p.job) { follow(p.job, "Update all", afterUpdateAll); return; }
+    if (!p.apps.length) {
+      alert("Nothing can be updated here now." + (p.skipped.length ? "\n\n" + p.skipped.map((x) => `${x.title} (${x.name}): ${x.why}`).join("\n") : ""));
+      return;
+    }
+    const lines = [p.apps.length === 1 ? "Update this app?" : `Update these ${p.apps.length} apps, one at a time?`, "",
+      ...p.apps.map((x) => `• ${x.title} (${x.name}): ${x.why}`), "",
+      p.apps.length === 1 ? "It is stopped, made again with the same settings, and watched. If it does not stay up, it is put back as it was." :
+        "Each one is stopped, made again with the same settings, and watched. If it does not stay up, it is put back as it was, and the others still go ahead."];
+    if (p.skipped.length) lines.push("", "Left out:", ...p.skipped.map((x) => `• ${x.title} (${x.name}): ${x.why}`));
+    if (!confirm(lines.join("\n"))) return;
+    const s = await api("/api/containers/templates/update-all", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys: p.apps.map((x) => x.key) }) });
+    if (!s.ok) { $("tplerr").textContent = await errText(s); return; }
+    const { job } = await s.json();
+    follow(job, `Update ${p.apps.length} app${p.apps.length === 1 ? "" : "s"}`, afterUpdateAll);
+    $("jobsec").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } finally { btn.disabled = false; }
+}
+async function afterUpdateAll() { await load(); if (isInst()) drawInstalled(true); else inst.data = null; }
 
 /* ---- 7.9.102: Docker Hub. Search its public images (on Enter), open one to see its tags, then Use it (the New container
    form, with the image) or Download only. Its ports and folders come from the image itself once it is downloaded. */

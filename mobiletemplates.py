@@ -16,7 +16,7 @@ as the web's own entries (container_run, stack_save, stack_deploy)."""
 import re, threading
 from typing import Dict, List, Literal
 from fastapi import Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from auth import current_user
 from audit import audit
 from mobileapi import router, reply, require, idempotent
@@ -70,6 +70,53 @@ def installed(request: Request, user: str = Depends(current_user)):
     require(request, user, "templates")
     import storeinstalled
     return reply(request, storeinstalled.installed(user))
+
+
+@router.get("/templates/update-all")
+def update_all_plan(request: Request, user: str = Depends(current_user)):
+    """7.9.109 (contract section 59; before /templates/{tid}): what Update all would do: {apps: [{key, kind, how, id, name, title,
+    icon, image, tag, why}], skipped: [{key, name, title, why}], checked, job: the one running or ""}."""
+    require(request, user, "templates")
+    require(request, user, "container_recreate")
+    import updateall
+    p = updateall.plan(user)
+    r = updateall.running()
+    p["job"] = r["id"] if r else ""
+    return reply(request, p)
+
+
+class UpdateAllAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keys: List[str] = Field(min_length=1, max_length=30)
+
+
+@router.post("/templates/update-all")
+def update_all(body: UpdateAllAsk, request: Request, user: str = Depends(current_user)):
+    """7.9.109: Update all of these apps, one at a time: 202 {job}, followed with /templates/update-all/{job}."""
+    require(request, user, "templates")
+    require(request, user, "container_recreate")
+    import updateall
+    ph = getattr(request.state, "phone", None) or {}
+    keys = updateall._keys(body.keys)
+
+    def make():
+        j = updateall.start(keys, user, request.client.host)
+        audit(user, request.client.host, "phone_containers_update_all", count=len(keys), phone=ph.get("id", ""))
+        return 202, {"job": j["id"]}
+    return idempotent(request, user, "containers_update_all", {"keys": sorted(keys)}, make)
+
+
+@router.get("/templates/update-all/{jid}")
+def update_all_job(jid: str, request: Request, user: str = Depends(current_user)):
+    """7.9.109: status running, done or failed; current {step, of, name}; steps [{key, name, title, how, tag, ok, rolled_back,
+    error}]; the last 40 lines."""
+    require(request, user, "templates")
+    require(request, user, "container_recreate")
+    import updateall
+    j = containers.JOBS.get(jid) if len(jid) <= 32 else None
+    if not j or j.get("kind") != "update-all":
+        raise HTTPException(404, "No such Update all (the panel may have restarted)")
+    return reply(request, updateall.view(j))
 
 
 @router.get("/templates/{tid}")
