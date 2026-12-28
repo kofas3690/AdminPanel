@@ -23,6 +23,7 @@ async function ok(r) {
   if (r.ok) return true;
   const t = await errText(r);
   if (t.startsWith("Not connected")) { showLogin(t); return false; }
+  if (t.startsWith("sudo stopped working")) loadAccounts();     // 7.9.110: it turned itself off
   alert(t);
   return false;
 }
@@ -136,7 +137,53 @@ async function loadAccounts() {
     sel.appendChild(o);
   }
   sel.value = S.user;
+  showSudo();
 }
+
+/* ---------------- 7.9.110: sudo ---------------- */
+let sudoTimer = null;
+function showSudo() {
+  const a = S.accounts.find((x) => x.user === S.user);
+  const on = !!(a && a.sudo);
+  $("sudobtn").textContent = on ? "Stop sudo" : "Use sudo\u2026";
+  $("sudobadge").hidden = $("sudobar").hidden = !on;
+  clearInterval(sudoTimer);
+  if (!on) return;
+  const until = Date.now() + a.sudo_left * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.round((until - Date.now()) / 60000));
+    $("sudobadge").textContent = "sudo \u00b7 " + (left ? left + " min left" : "ending");
+    if (Date.now() >= until) { clearInterval(sudoTimer); loadAccounts(); }
+  };
+  tick();
+  sudoTimer = setInterval(tick, 15000);
+}
+$("sudobtn").onclick = async () => {
+  const a = S.accounts.find((x) => x.user === S.user);
+  if (a && a.sudo) {
+    await A(U("sudo"), { method: "POST", headers: JSON_H, body: JSON.stringify({ on: false }) });
+    await loadAccounts();
+    await go(S.path, false);
+    return;
+  }
+  $("sudouser").textContent = $("sudouser2").textContent = S.user;
+  $("sudopass").value = ""; $("sudomsg").textContent = "";
+  $("sudodlg").showModal();
+  $("sudopass").focus();
+};
+$("sudocancel").onclick = () => $("sudodlg").close();
+$("sudoform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("sudogo").disabled = true; $("sudomsg").textContent = "Checking with sudo\u2026";
+  try {
+    const r = await A(U("sudo"), { method: "POST", headers: JSON_H, body: JSON.stringify({ on: true, password: $("sudopass").value }) });
+    $("sudopass").value = "";
+    if (!r.ok) { $("sudomsg").textContent = await errText(r); return; }
+    $("sudodlg").close();
+    await loadAccounts();
+    await go(S.path, false);
+  } finally { $("sudogo").disabled = false; }
+});
 
 async function enter(user, home) {
   S.user = user; S.home = home; S.hist = []; S.hpos = -1; S.clip = null;
@@ -367,6 +414,7 @@ const BLOB_MAX = 200 * 1024 * 1024;
 const entryOf = (name) => S.entries.find((x) => x.name === name);
 async function fsError(r) {
   const t = await errText(r);
+  if (t.startsWith("sudo stopped working")) { loadAccounts(); status(""); alert(t); return; }
   if (r.status === 409 || t.startsWith("Not connected")) { showLogin(t); return; }
   status(""); alert(t);
 }

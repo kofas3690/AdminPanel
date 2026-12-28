@@ -37,6 +37,30 @@ class Conn:
     def __init__(self, client, user, home, token):
         self.client, self.user, self.home, self.token = client, user, home, token
         self.last = time.time()
+        self.sudo = None             # 7.9.110: {"pw": the account's password or None (NOPASSWD), "server": sftp-server, "until": time}
+
+
+# 7.9.110: sudo in the File manager. An account allowed to use sudo can turn it on with its own password: from then on
+# the file manager's SFTP sessions and commands run through `sudo -S -k` on the server, so the account's sudo rules decide
+# (an account that may not use sudo gets nothing, and the panel itself never runs anything as root for this). The
+# password is kept in the panel's memory only, for this connection, at most SUDO_MAX seconds; it is never written to
+# disk, a log, or a command line (it goes to sudo on its standard input). Turning it off, disconnecting, signing out or
+# the connection going idle forgets it. Every audited file action says "(sudo)".
+SUDO_MAX = 30 * 60
+SFTP_SERVERS = ("/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/lib/ssh/sftp-server",
+                "/usr/libexec/sftp-server", "/usr/lib/sftp-server")
+
+
+def sudo_on(c):
+    s = c.sudo
+    if s and time.time() > s["until"]:
+        c.sudo = None
+    return c.sudo is not None
+
+
+def who(c):
+    """The account as the audit log names it."""
+    return c.user + " (sudo)" if sudo_on(c) else c.user
 
 
 def alive(c):
@@ -120,12 +144,24 @@ def open_channel(c, window=None):
 
 
 def new_sftp(c):
-    """open_sftp() with time limits: opening the channel and every request after it."""
+    """open_sftp() with time limits: opening the channel and every request after it. 7.9.110: with sudo on, the SFTP
+    server is started through sudo, its password first on its standard input."""
     ch = open_channel(c, SFTP_WINDOW)
+    su = c.sudo if sudo_on(c) else None
     try:
         ch.settimeout(IO_TIMEOUT)
-        ch.invoke_subsystem("sftp")
-        return SFTPClient(ch)
+        if su is None:
+            ch.invoke_subsystem("sftp")
+            return SFTPClient(ch)
+        ch.exec_command("sudo -S -k " + su["server"])  # nosec B601: a fixed path from SFTP_SERVERS; no input of anyone's
+        if su["pw"] is not None:
+            ch.sendall((su["pw"] + "\n").encode())
+        try:
+            return SFTPClient(ch)
+        except Exception:
+            c.sudo = None                            # the password changed, or the account lost sudo
+            raise HTTPException(409, "sudo stopped working for this account (its password or sudo rights may have changed), "
+                                     "so it was turned off. Turn it on again.")
     except Exception:
         ch.close()
         raise
@@ -253,12 +289,19 @@ def run(c, argv, timeout=840):     # 7.9.16: under the 900 s nginx gives copy, m
     # through untouched, and /bin/sh then reads the real, shlex-quoted command from the pipe.
     script = " ".join(shlex.quote(a) for a in argv)
     cmd = "echo " + base64.b64encode(script.encode()).decode() + " | base64 -d | /bin/sh"
+    su = c.sudo if sudo_on(c) else None
+    if su is not None:                               # 7.9.110: sudo reads the password, then /bin/sh the script, from stdin
+        cmd = "sudo -S -k /bin/sh"
     chan = None
     try:
         chan = open_channel(c)
         chan.settimeout(timeout)
-        chan.exec_command(cmd)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above)
+        chan.exec_command(cmd)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above), or sent on stdin
         stdin, out, err = chan.makefile_stdin("wb"), chan.makefile("rb"), chan.makefile_stderr("rb")
+        if su is not None:
+            stdin.write(((su["pw"] + "\n") if su["pw"] is not None else "").encode() + script.encode() + b"\n")
+            stdin.flush()
+            chan.shutdown_write()
         stdin.close()
         out_t = out.read().decode("utf-8", "replace")[:20000]
         err_t = err.read().decode("utf-8", "replace")[:20000]
@@ -333,7 +376,7 @@ def connect(body: ConnectBody, request: Request, panel_user: str = Depends(curre
     except KeyError:
         pw = None
     if body.user == "root" or (pw is not None and pw.pw_uid == 0):
-        raise HTTPException(403, "The root account can't be used here")
+        raise HTTPException(403, "The root account can't be used here. Connect as your own account and turn on sudo.")
 
     with plock:
         have = pool.get((token, body.user))
@@ -428,7 +471,7 @@ def sign_in(body, request, panel_user, token, pw):
 def accounts(request: Request, panel_user: str = Depends(current_user)):
     token = request.cookies.get("session")
     with plock:
-        return [{"user": c.user, "home": c.home}
+        return [{"user": c.user, "home": c.home, "sudo": sudo_on(c), "sudo_left": max(0, int(c.sudo["until"] - time.time())) if c.sudo else 0}
                 for (t, _), c in pool.items() if t == token and alive(c)]
 
 
@@ -444,6 +487,93 @@ def disconnect(request: Request, user: str, panel_user: str = Depends(current_us
             pass
     audit(panel_user, request.client.host, "fs_disconnect", target=user)
     return {"ok": True}
+
+
+# ---------------- 7.9.110: sudo ----------------
+
+def _exec(c, cmd, data=b"", timeout=30):
+    """(exit code, stderr) of one fixed command, with data on its standard input (never on its command line)."""
+    chan = None
+    try:
+        chan = open_channel(c)
+        chan.settimeout(timeout)
+        chan.exec_command(cmd)  # nosec B601: callers pass fixed commands only
+        if data:
+            chan.sendall(data)
+        chan.shutdown_write()
+        err = chan.makefile_stderr("rb").read().decode("utf-8", "replace")[:2000]
+        chan.makefile("rb").read()
+        return chan.recv_exit_status(), err
+    except Exception as e:
+        if isinstance(e, BROKEN):
+            drop(c)
+        fail(e)
+    finally:
+        if chan is not None:
+            try:
+                chan.close()
+            except Exception:
+                pass
+
+
+class SudoBody(BaseModel):
+    on: bool
+    password: str = Field(default="", max_length=256)
+
+
+@router.post("/sudo")
+def sudo(body: SudoBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """Turns sudo on (with the account's own password, checked by sudo on the server) or off for this connection."""
+    ip = request.client.host
+    if not body.on:
+        was = c.sudo is not None
+        c.sudo = None
+        if was:
+            audit(panel_user, ip, "fs_sudo", target=c.user, on=False)
+        return {"sudo": False, "sudo_left": 0}
+    streak = loginlock.key(ip, panel_user)
+    left = loginlock.wait_left(streak)
+    if left:
+        raise HTTPException(429, f"Too many wrong passwords. Wait {left} seconds before trying again.", headers={"Retry-After": str(left)})
+    c.sudo = None                                    # turned on again: checked again
+    code, out, _ = run(c, ["/bin/sh", "-c", "for p in " + " ".join(SFTP_SERVERS) + '; do [ -x "$p" ] && { echo "$p"; exit 0; }; done; exit 1'], timeout=20)
+    server = out.strip() if code == 0 and out.strip() in SFTP_SERVERS else None
+    if server is None:
+        raise HTTPException(400, "This server's SFTP program was not found, so sudo can't be used in the file manager.")
+    code, err = _exec(c, "sudo -n -k true")
+    if code == 0:                                    # this account's sudo asks for no password
+        pw = None
+    else:
+        low = err.lower()
+        if "not in the sudoers" in low or "not allowed" in low or "may not run sudo" in low:
+            audit(panel_user, ip, "fs_sudo", target=c.user, on=True, ok=False, why="not allowed")
+            raise HTTPException(403, f"The account {c.user} may not use sudo on this server.")
+        if not body.password:
+            raise HTTPException(400, f"Enter the password of {c.user}.")
+        budgets = [(loginlock.key(ip, panel_user), MAX_FAILS), (loginlock.account_key(c.user), ACCOUNT_MAX_FAILS)]
+        if not loginlock.reserve(budgets):
+            raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.")
+        code, err = _exec(c, "sudo -S -k true", (body.password + "\n").encode())
+        low = err.lower()
+        if code != 0:
+            if "not in the sudoers" in low or "not allowed" in low or "may not run sudo" in low:
+                loginlock.refund(budgets)
+                audit(panel_user, ip, "fs_sudo", target=c.user, on=True, ok=False, why="not allowed")
+                raise HTTPException(403, f"The account {c.user} may not use sudo on this server.")
+            tries, wait = loginlock.note_wrong(streak)
+            audit(panel_user, ip, "fs_sudo", target=c.user, on=True, ok=False, why="wrong password")
+            msg = "sudo did not accept that password."
+            if wait:
+                msg += f" Wait {wait} seconds before trying again."
+            elif tries:
+                msg += f" {tries} {'try' if tries == 1 else 'tries'} left."
+            raise HTTPException(403, msg, headers={"Retry-After": str(wait)} if wait else {})
+        loginlock.refund(budgets)
+        loginlock.note_right(streak)
+        pw = body.password
+    c.sudo = {"pw": pw, "server": server, "until": time.time() + SUDO_MAX}
+    audit(panel_user, ip, "fs_sudo", target=c.user, on=True, ok=True, minutes=SUDO_MAX // 60)
+    return {"sudo": True, "sudo_left": SUDO_MAX}
 
 
 # ---------------- browsing ----------------
@@ -590,7 +720,7 @@ def download(path: str, request: Request,
              c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
     p = clean(path)
     s, f, size = _open_file(c, p)
-    audit(panel_user, request.client.host, "fs_download", target=c.user, path=p, bytes=size)
+    audit(panel_user, request.client.host, "fs_download", target=who(c), path=p, bytes=size)
     return _stream(s, f, size, posixpath.basename(p))
 
 
@@ -626,7 +756,7 @@ def make_link(body: LinkBody, request: Request, user: str,
             raise HTTPException(429, "Too many download links waiting. Try again in a minute.")
         dl_links[token] = {"panel_user": panel_user, "session": request.cookies.get("session"), "account": c.user, "path": p,
                         "ip": request.client.host, "exp": now + LINK_TTL}
-    audit(panel_user, request.client.host, "fs_download_link", target=c.user, path=p, bytes=size)
+    audit(panel_user, request.client.host, "fs_download_link", target=who(c), path=p, bytes=size)
     return {"url": f"/api/fs/get/{token}/{quote(posixpath.basename(p))}", "expires_in": LINK_TTL, "size": size}
 
 
@@ -650,7 +780,7 @@ def use_link(token: str, name: str, request: Request):
     if c is None or not alive(c):
         raise HTTPException(409, "The File manager is no longer connected to that account. Connect again and make a new link.")
     s, f, size = _open_file(c, rec["path"])
-    audit(rec["panel_user"], request.client.host, "fs_download", target=c.user, path=rec["path"], bytes=size, via="link")
+    audit(rec["panel_user"], request.client.host, "fs_download", target=who(c), path=rec["path"], bytes=size, via="link")
     return _stream(s, f, size, posixpath.basename(rec["path"]))
 
 
@@ -675,7 +805,7 @@ def read_text(path: str, request: Request,
         raise HTTPException(415, "Not a UTF-8 text file")
     if "\x00" in text:
         raise HTTPException(415, "Not a text file")
-    audit(panel_user, request.client.host, "fs_read", target=c.user, path=p)
+    audit(panel_user, request.client.host, "fs_read", target=who(c), path=p)
     return {"text": text, "version": version_of(st)}
 
 
@@ -729,7 +859,7 @@ def write_text(body: WriteBody, request: Request,
             st2 = s.stat(p)
     except Exception as e:
         fail(e)
-    audit(panel_user, request.client.host, "fs_write", target=c.user, path=p, bytes=len(data))
+    audit(panel_user, request.client.host, "fs_write", target=who(c), path=p, bytes=len(data))
     return {"ok": True, "version": version_of(st2)}
 
 
@@ -787,7 +917,7 @@ async def upload(request: Request, path: str, overwrite: bool = False,
                 await asyncio.to_thread(s.close)
             except Exception:
                 pass
-    audit(panel_user, request.client.host, "fs_upload", target=c.user, path=p, bytes=total)
+    audit(panel_user, request.client.host, "fs_upload", target=who(c), path=p, bytes=total)
     return {"ok": True, "bytes": total}
 
 
@@ -826,7 +956,7 @@ def mkdir(body: PathBody, request: Request,
             s.mkdir(p, 0o755)
     except Exception as e:
         fail(e)
-    audit(panel_user, request.client.host, "fs_mkdir", target=c.user, path=p)
+    audit(panel_user, request.client.host, "fs_mkdir", target=who(c), path=p)
     return {"ok": True}
 
 
@@ -843,7 +973,7 @@ def newfile(body: PathBody, request: Request,
                 pass
     except Exception as e:
         fail(e)
-    audit(panel_user, request.client.host, "fs_newfile", target=c.user, path=p)
+    audit(panel_user, request.client.host, "fs_newfile", target=who(c), path=p)
     return {"ok": True}
 
 
@@ -861,7 +991,7 @@ def rename(body: RenameBody, request: Request,
             s.rename(p, dst)
     except Exception as e:
         fail(e)
-    audit(panel_user, request.client.host, "fs_rename", target=c.user, path=p, to=dst)
+    audit(panel_user, request.client.host, "fs_rename", target=who(c), path=p, to=dst)
     return {"ok": True}
 
 
@@ -903,9 +1033,9 @@ def transfer(op, body, request, c, panel_user):
         argv = ["cp", "-a", "--", src, target] if op == "copy" else ["mv", "--", src, target]
         code, _, err = run(c, argv)
         if code != 0:
-            audit(panel_user, request.client.host, "fs_" + op, target=c.user, path=src, to=target, ok=False)
+            audit(panel_user, request.client.host, "fs_" + op, target=who(c), path=src, to=target, ok=False)
             raise HTTPException(400, err.strip()[:300] or f"The {op} failed")
-    audit(panel_user, request.client.host, "fs_" + op, target=c.user, paths=body.paths[:20], to=dest, ok=True)
+    audit(panel_user, request.client.host, "fs_" + op, target=who(c), paths=body.paths[:20], to=dest, ok=True)
     return {"ok": True}
 
 
@@ -930,7 +1060,7 @@ def delete(body: PathsBody, request: Request,
         if p == "/" or p == home:
             raise HTTPException(400, f"Refusing to delete {p}")
     code, _, err = run(c, ["rm", "-rf", "--", *paths])
-    audit(panel_user, request.client.host, "fs_delete", target=c.user, paths=paths[:20], ok=(code == 0))
+    audit(panel_user, request.client.host, "fs_delete", target=who(c), paths=paths[:20], ok=(code == 0))
     if code != 0:
         raise HTTPException(400, err.strip()[:300] or "The delete failed")
     return {"ok": True}
@@ -945,5 +1075,5 @@ def chmod(body: ChmodBody, request: Request,
             s.chmod(p, int(body.mode, 8))
     except Exception as e:
         fail(e)
-    audit(panel_user, request.client.host, "fs_chmod", target=c.user, path=p, mode=body.mode)
+    audit(panel_user, request.client.host, "fs_chmod", target=who(c), path=p, mode=body.mode)
     return {"ok": True}

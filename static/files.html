@@ -57,7 +57,7 @@
      (an extension, or a browser that does it after a reopen), it must still sit in the middle of the window
      instead of falling to the bottom of the page. */
   dialog { position: fixed; inset: 0; margin: auto; z-index: 300;
-           background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 94vw; }
+           background: var(--panel-solid, var(--panel)); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; max-width: 94vw; }
   dialog::backdrop { background: var(--backdrop); }
   /* display belongs on [open] only: a closed <dialog> must keep the browser's own display:none, or it stays
      rendered at the bottom of the page and the browser will not treat the next showModal() as modal. */
@@ -72,11 +72,15 @@
   #ehost { flex: 1; min-height: 0; }
   .edfoot { min-height: 20px; font-size: 13px; }
   #pdlg { width: min(520px, 94vw); }
+  .sudobadge { background: var(--warn); color: #fff; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 700; }
+  .sudobar { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; font-size: 13px; }
+  #sudodlg { width: min(500px, 94vw); }
+  #sudodlg label { display: flex; flex-direction: column; gap: 4px; }
   @media (max-width: 900px) { .fx { grid-template-columns: 1fr; } #tree { display: none; } #filter { width: 120px; } }
 </style>
 
 <h1>File manager</h1>
-<p class="muted">Browse this server as a Linux account. You see exactly what that account can see, and never anything that needs root.</p>
+<p class="muted">Browse this server as a Linux account. You see exactly what that account can see. To open files that need root, turn on <strong>sudo</strong> (only for an account allowed to use sudo).</p>
 
 <div id="loginbox" class="card" hidden>
   <h3>Sign in to an account</h3>
@@ -95,7 +99,10 @@
     <label>Account <select id="acct"></select></label>
     <button id="addacct">Connect another&hellip;</button>
     <button id="disc">Disconnect</button>
+    <button id="sudobtn" title="Open and change files that need root, with this account's sudo rights">Use sudo&hellip;</button>
+    <span id="sudobadge" class="sudobadge" hidden></span>
   </div>
+  <div id="sudobar" class="sudobar" hidden>As root (sudo): you can open and change anything on this server, and new files and folders belong to root. Every change is in the audit log.</div>
 
   <div class="navrow">
     <button id="back" title="Back (Alt+Left)">&larr;</button>
@@ -155,6 +162,17 @@
   </div>
   <div id="ehost"></div>
   <div class="edfoot"><span id="emsg" class="muted"></span></div>
+</dialog>
+
+<dialog id="sudodlg" aria-label="Use sudo">
+  <h2 style="margin-top:0">Use sudo as <span id="sudouser"></span></h2>
+  <p class="muted" style="max-width:440px">The file manager then works as root, through this account's sudo rights, for up to 30 minutes. The password is checked by sudo on the server, kept only in the panel's memory for this connection, and forgotten when you turn sudo off or disconnect.</p>
+  <form id="sudoform">
+    <label><span>Password of <span id="sudouser2"></span></span> <input id="sudopass" type="password" autocomplete="off"></label>
+    <p class="muted">An account whose sudo asks no password can leave this empty.</p>
+    <p id="sudomsg" class="crit"></p>
+    <p><button class="primary" id="sudogo">Turn on sudo</button> <button type="button" id="sudocancel">Cancel</button></p>
+  </form>
 </dialog>
 
 <dialog id="pdlg">
