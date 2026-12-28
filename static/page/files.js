@@ -664,21 +664,105 @@ async function props(name) {
     sizeCell.appendChild(b);
   }
   row("Modified", fmtDate(d.mtime));
-  row("Owner", d.owner + (d.group ? " : " + d.group : ""));
-  const permCell = row("Permissions", "");
-  const inp = document.createElement("input");
-  inp.value = d.mode_octal; inp.size = 5; inp.maxLength = 4;
-  const apply = document.createElement("button");
-  apply.textContent = "Apply";
-  apply.onclick = async () => {
-    if (!/^[0-7]{3,4}$/.test(inp.value)) { alert("Use octal digits, for example 644 or 755"); return; }
-    const rr = await post("chmod", { path, mode: inp.value });
-    if (await ok(rr)) { apply.textContent = "Applied"; refresh(); }
-  };
-  permCell.append(inp, " ", document.createTextNode(d.mode + "  "), apply);
+  ownerRows(d, path, row);
   $("pdlg").showModal();
 }
 $("pclose").onclick = () => $("pdlg").close();
+
+/* 7.9.111: owner, group and permissions, for one item or a folder and everything in it (with a preview first) */
+const OWNERS = {};                                   // per account: {users, groups, sudo}
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function pickList(id, names) {
+  let dl = $(id);
+  if (!dl) { dl = el("datalist"); dl.id = id; document.body.append(dl); }
+  dl.replaceChildren(...names.map((n) => { const o = el("option"); o.value = n; return o; }));
+}
+async function previewText(path) {
+  const r = await A(U("ownership", { path }));
+  if (!r.ok) return { text: await errText(r), n: 0 };
+  const p = await r.json();
+  const n = p.folders + p.files + p.links + p.other;
+  const parts = [`${p.files.toLocaleString()} file${p.files === 1 ? "" : "s"}`, `${p.folders.toLocaleString()} folder${p.folders === 1 ? "" : "s"}`];
+  if (p.links) parts.push(`${p.links.toLocaleString()} link${p.links === 1 ? "" : "s"}`);
+  const now = p.owners.map((o) => `${o.count.toLocaleString()} ${o.owner}:${o.group}`).join(", ") + (p.owners_more ? `, and ${p.owners_more} more owners` : "");
+  return { n, more: p.more, system: p.system,
+    text: `${p.more ? "More than " : ""}${n.toLocaleString()} items (${parts.join(", ")}, counting the folder itself). Now: ${now}.` };
+}
+function ownerRows(d, path, row) {
+  const isDir = d.type === "dir";
+  // owner and group
+  const cell = row("Owner", "");
+  const ou = el("input"); ou.value = d.owner; ou.size = 12; ou.setAttribute("list", "fsusers"); ou.setAttribute("aria-label", "Owner"); ou.autocomplete = "off"; ou.style.width = "9em";
+  const og = el("input"); og.value = d.group; og.size = 12; og.setAttribute("list", "fsgroups"); og.setAttribute("aria-label", "Group"); og.autocomplete = "off"; og.style.width = "9em";
+  const ob = el("button", "Change owner");
+  const orec = el("label", undefined, "prec"); const orecBox = el("input"); orecBox.type = "checkbox"; orec.append(orecBox, " And everything inside");
+  const onote = el("div", "", "muted pnote");
+  cell.append(ou, " : ", og, " ", ob);
+  if (isDir) cell.append(el("br"), orec);
+  cell.append(onote);
+  (async () => {
+    if (!OWNERS[S.user]) {
+      const r = await A(U("owners"));
+      if (r.ok) OWNERS[S.user] = await r.json();
+    }
+    const o = OWNERS[S.user];
+    if (!o) return;
+    pickList("fsusers", o.users.map((x) => x.name)); pickList("fsgroups", o.groups.map((x) => x.name));
+    const a = S.accounts.find((x) => x.user === S.user);
+    if (!(a && a.sudo)) onote.textContent = "Giving a file to another account needs sudo. Without it you can change the group to one of yours.";
+  })();
+  orecBox.onchange = async () => {
+    if (!orecBox.checked) { onote.textContent = ""; return; }
+    onote.textContent = "Counting what is inside\u2026";
+    const p = await previewText(path);
+    onote.textContent = p.system ? "This is a system folder: its whole content is not changed here. Choose a folder inside it." : p.text + " Links are changed themselves, never what they point to.";
+  };
+  ob.onclick = async () => {
+    const owner = ou.value.trim() === d.owner ? "" : ou.value.trim(), group = og.value.trim() === d.group ? "" : og.value.trim();
+    if (!owner && !group) { alert("Choose a new owner or group first."); return; }
+    const to = (owner || d.owner) + ":" + (group || d.group);
+    if (orecBox.checked) {
+      const p = await previewText(path);
+      if (!confirm(`Give ${d.name} and everything inside to ${to}?\n\n${p.text}`)) return;
+    }
+    ob.disabled = true; ob.textContent = orecBox.checked ? "Changing\u2026" : "Change owner";
+    try {
+      const rr = await post("chown", { path, owner, group, recursive: orecBox.checked });
+      if (await ok(rr)) { ob.textContent = "Changed"; d.owner = owner || d.owner; d.group = group || d.group; refresh(); }
+      else ob.textContent = "Change owner";
+    } finally { ob.disabled = false; }
+  };
+  // permissions
+  const permCell = row("Permissions", "");
+  const inp = el("input"); inp.value = d.mode_octal; inp.size = 5; inp.maxLength = 4; inp.setAttribute("aria-label", isDir ? "Folder permissions" : "Permissions"); inp.style.width = "5.5em";
+  const apply = el("button", "Apply");
+  const prec = el("label", undefined, "prec"); const precBox = el("input"); precBox.type = "checkbox"; prec.append(precBox, " And everything inside: folders get this, files get ");
+  const fin = el("input"); fin.value = "644"; fin.size = 5; fin.maxLength = 4; fin.disabled = true; fin.setAttribute("aria-label", "Permissions of the files inside"); fin.style.width = "5em";
+  prec.append(fin);
+  const pnote = el("div", "", "muted pnote");
+  permCell.append(inp, " ", document.createTextNode(d.mode + "  "), apply);
+  if (isDir) permCell.append(el("br"), prec);
+  permCell.append(pnote);
+  precBox.onchange = async () => {
+    fin.disabled = !precBox.checked;
+    if (!precBox.checked) { pnote.textContent = ""; return; }
+    pnote.textContent = "Counting what is inside\u2026";
+    const p = await previewText(path);
+    pnote.textContent = p.system ? "This is a system folder: its whole content is not changed here. Choose a folder inside it." : p.text + " Links are left alone.";
+  };
+  apply.onclick = async () => {
+    if (!/^[0-7]{3,4}$/.test(inp.value) || (precBox.checked && !/^[0-7]{3,4}$/.test(fin.value))) { alert("Use octal digits, for example 644 or 755"); return; }
+    if (precBox.checked) {
+      const p = await previewText(path);
+      if (!confirm(`Set folders in ${d.name} to ${inp.value} and files to ${fin.value}?\n\n${p.text}`)) return;
+    }
+    apply.disabled = true;
+    try {
+      const rr = await post("chmod", precBox.checked ? { path, mode: inp.value, recursive: true, file_mode: fin.value } : { path, mode: inp.value });
+      if (await ok(rr)) { apply.textContent = "Applied"; refresh(); }
+    } finally { apply.disabled = false; }
+  };
+}
 
 /* toolbar */
 $("bfolder").onclick = () => newItem("folder");

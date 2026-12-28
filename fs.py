@@ -942,6 +942,42 @@ class MoveBody(PathsBody):
 
 class ChmodBody(PathBody):
     mode: str = Field(pattern=r"^[0-7]{3,4}$")
+    recursive: bool = False                          # 7.9.111: a folder and everything in it: folders get mode,
+    file_mode: str = Field(default="", pattern=r"^([0-7]{3,4})?$")   # files get file_mode
+
+
+# 7.9.111: changing a file's owner and group (chown), on its own or for a folder and everything in it, with a preview.
+NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,31}\$?$")
+# a folder whose whole content changing owner or permissions would break the server
+SYSTEM_DIRS = {"/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/libx32", "/media", "/mnt", "/opt", "/proc",
+               "/root", "/run", "/sbin", "/snap", "/srv", "/sys", "/tmp", "/usr", "/var", "/usr/bin", "/usr/lib", "/usr/local",  # nosec B108: a list of folders to refuse, not a temp file
+               "/usr/sbin", "/usr/share", "/var/lib", "/var/log"}
+PREVIEW_MOST = 200000
+
+
+class ChownBody(PathBody):
+    owner: str = Field(default="", max_length=33)
+    group: str = Field(default="", max_length=33)
+    recursive: bool = False
+
+
+def _account(name, kind):
+    """A user or group name of this server, or "" for unchanged."""
+    if not name:
+        return ""
+    if not NAME_RE.match(name):
+        raise HTTPException(400, f"Not a {kind} name: {name}")
+    try:
+        (pwd.getpwnam if kind == "user" else grp.getgrnam)(name)
+    except KeyError:
+        raise HTTPException(400, f"There is no {kind} called {name} on this server")
+    return name
+
+
+def _not_system(p, what):
+    if p in SYSTEM_DIRS:
+        raise HTTPException(400, f"Changing the {what} of everything in {p} would break this server, so it is not done here. "
+                                 "Choose a folder inside it.")
 
 
 @router.post("/mkdir")
@@ -1070,10 +1106,91 @@ def delete(body: PathsBody, request: Request,
 def chmod(body: ChmodBody, request: Request,
           c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
     p = clean(body.path)
-    try:
-        with sftp_for(c) as s:
-            s.chmod(p, int(body.mode, 8))
-    except Exception as e:
-        fail(e)
-    audit(panel_user, request.client.host, "fs_chmod", target=who(c), path=p, mode=body.mode)
+    if not body.recursive:
+        try:
+            with sftp_for(c) as s:
+                s.chmod(p, int(body.mode, 8))
+        except Exception as e:
+            fail(e)
+        audit(panel_user, request.client.host, "fs_chmod", target=who(c), path=p, mode=body.mode)
+        return {"ok": True}
+    # 7.9.111: a folder and everything in it. Links are left alone (find -P, never followed); folders get mode, files file_mode.
+    if not body.file_mode:
+        raise HTTPException(400, "Say what the files inside get (for example 644)")
+    _not_system(p, "permissions")
+    code, _, err = run(c, ["find", "-P", p, "(", "-type", "d", "-exec", "chmod", body.mode, "{}", "+", ")", "-o",
+                           "(", "-type", "f", "-exec", "chmod", body.file_mode, "{}", "+", ")"], timeout=900)
+    audit(panel_user, request.client.host, "fs_chmod", target=who(c), path=p, mode=body.mode, file_mode=body.file_mode, recursive=True, ok=(code == 0))
+    if code != 0:
+        raise HTTPException(400, _why(err) or "Some permissions could not be changed")
+    return {"ok": True}
+
+
+def _why(err):
+    """The first lines of a command's errors, without repeating the same kind of line."""
+    lines = [x.strip() for x in err.splitlines() if x.strip()]
+    if not lines:
+        return ""
+    more = f" (and {len(lines) - 3} more)" if len(lines) > 3 else ""
+    return "; ".join(lines[:3])[:400] + more
+
+
+@router.get("/owners")
+def owners(c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """7.9.111: the users and groups of this server, for Properties: people (uid 1000 and up) and root first."""
+    def order(name, n):
+        return (0 if n == 0 else 1 if 1000 <= n < 60000 else 2, name)
+    users = sorted(((u.pw_name, u.pw_uid) for u in pwd.getpwall()), key=lambda x: order(*x))[:3000]
+    groups = sorted(((g.gr_name, g.gr_gid) for g in grp.getgrall()), key=lambda x: order(*x))[:3000]
+    return {"users": [{"name": n, "id": i} for n, i in users], "groups": [{"name": n, "id": i} for n, i in groups], "sudo": sudo_on(c)}
+
+
+@router.get("/ownership")
+def ownership(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """7.9.111: before changing a folder and everything in it: how many folders, files and links it holds, and who owns
+    them now ({owners: [{owner, group, count}]}, the most first). Counts stop at PREVIEW_MOST."""
+    p = clean(path)
+    script = ('find -P "$1" -printf "%y %u:%g\\n" 2>/dev/null | head -n ' + str(PREVIEW_MOST + 1) +
+              " | awk '{t[$1]++; o[$2]++; n++} END {for (x in t) print \"T\", x, t[x]; for (x in o) print \"O\", x, o[x]; print \"N\", n+0}'")
+    code, out, err = run(c, ["/bin/sh", "-c", script, "sh", p], timeout=120)
+    kinds, by, n = {}, {}, 0
+    for ln in out.splitlines():
+        f = ln.split(" ")
+        if len(f) == 3 and f[0] in ("T", "O") and f[2].isdigit():
+            (kinds if f[0] == "T" else by)[f[1]] = int(f[2])
+        elif len(f) == 2 and f[0] == "N" and f[1].isdigit():
+            n = int(f[1])
+    if not n:
+        raise HTTPException(400, _why(err) or "That folder could not be read")
+    more = n > PREVIEW_MOST
+    folders, files, links = kinds.get("d", 0), kinds.get("f", 0), kinds.get("l", 0)
+    other = sum(kinds.values()) - folders - files - links
+    top = sorted(by.items(), key=lambda x: -x[1])
+    return {"path": p, "folders": folders, "files": files, "links": links, "other": other, "more": more,
+            "owners": [{"owner": k.partition(":")[0], "group": k.partition(":")[2], "count": n} for k, n in top[:8]],
+            "owners_more": max(0, len(top) - 8), "system": p in SYSTEM_DIRS}
+
+
+@router.post("/chown")
+def chown(body: ChownBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """7.9.111: a new owner, group, or both. Giving a file to another account needs sudo; changing the group to one of the
+    account's own groups does not. A link itself is changed, never what it points to (-h, and -P for a folder)."""
+    p = clean(body.path)
+    owner, group = _account(body.owner, "user"), _account(body.group, "group")
+    if not owner and not group:
+        raise HTTPException(400, "Choose a new owner, a new group, or both")
+    if body.recursive:
+        _not_system(p, "owner")
+    if p == "/":
+        raise HTTPException(400, "The owner of / is not changed here")
+    spec = owner + (":" + group if group else "")
+    argv = (["chown", "-h"] + (["-R", "-P"] if body.recursive else []) + ["--", spec, p]) if owner else \
+           (["chgrp", "-h"] + (["-R", "-P"] if body.recursive else []) + ["--", group, p])
+    code, _, err = run(c, argv, timeout=900 if body.recursive else 60)
+    audit(panel_user, request.client.host, "fs_chown", target=who(c), path=p, owner=owner, group=group, recursive=body.recursive, ok=(code == 0))
+    if code != 0:
+        why = _why(err) or "The owner could not be changed"
+        if "not permitted" in why.lower() and not sudo_on(c):
+            why += ". Giving files to another account needs sudo: turn it on first."
+        raise HTTPException(403 if "not permitted" in why.lower() else 400, why)
     return {"ok": True}
