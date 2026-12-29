@@ -878,6 +878,67 @@ $("bdelete").onclick = deleteSel;
 $("bprops").onclick = () => { const [e] = selected(); props(e ? e.name : null); };
 
 /* context menu */
+/* ---------------- 7.9.114: find ---------------- */
+function openFind() {
+  $("fwhere").textContent = S.path;
+  $("fmsg").textContent = "";
+  $("finddlg").showModal();
+  $("fname").focus(); $("fname").select();
+}
+$("findbtn").onclick = openFind;
+$("fclose").onclick = () => $("finddlg").close();
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f" && !$("editor").open) { e.preventDefault(); openFind(); }
+});
+async function atResult(x, then) {                      // go to the result's folder, select it, then do something with it
+  $("finddlg").close();
+  if (!(await go(x.dir))) return;
+  S.sel = new Set([x.name]); paintSel();
+  const tr = [...document.querySelectorAll("#rows tr")].find((t) => S.view[+t.dataset.i].name === x.name);
+  if (tr) tr.scrollIntoView({ block: "center" });
+  if (then) then(x.name);
+}
+$("findform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = { path: S.path, name: $("fname").value.trim(), kind: $("fkind").value, hidden: $("fhidden").checked, other_disks: $("fdisks").checked };
+  const sz = $("fsize").value;
+  if (sz === "empty") body.empty = true;
+  else if (sz) { const [lo, hi] = sz.split("-"); if (lo) body.min_size = +lo; if (hi) body.max_size = +hi; }
+  const age = $("fage").value;
+  if (age) body[age[0] === "n" ? "newer_days" : "older_days"] = +age.slice(1);
+  $("fgo").disabled = true; $("fmsg").textContent = "Looking\u2026"; $("ftable").hidden = true;
+  try {
+    const r = await A(U("find"), { method: "POST", headers: JSON_H, body: JSON.stringify(body) });
+    if (!r.ok) { $("fmsg").textContent = await errText(r); return; }
+    const d = await r.json();
+    const n = d.items.length;
+    const notes = [];
+    if (d.more) notes.push(`only the first ${n.toLocaleString()} are shown: narrow the search`);
+    if (d.timed_out) notes.push("it stopped after a minute, so not everything was looked at");
+    if (d.denied) { const a = S.accounts.find((x) => x.user === S.user); notes.push(`${d.denied.toLocaleString()} folder${d.denied === 1 ? "" : "s"} could not be read` + (a && a.sudo ? "" : " (turn on sudo to look in them)")); }
+    $("fmsg").textContent = (n ? `${n.toLocaleString()} found in ${d.seconds} s` : `Nothing found (${d.seconds} s)`) + (notes.length ? ". " + notes.join("; ") + "." : ".");
+    const frag = document.createDocumentFragment();
+    for (const x of d.items) {
+      const tr = el("tr"), nm = el("td"), act = el("td", undefined, "fact");
+      nm.append(icon(x.type === "dir" ? "folder" : kindOf({ name: x.name, type: x.type })), x.name);
+      const dirTd = el("td", x.dir, "fdir"); dirTd.title = x.dir;
+      const btn = (label, title, fn) => { const b = el("button", label); b.type = "button"; b.title = title; b.onclick = fn; return b; };
+      act.append(btn("Show", "Go to its folder", () => atResult(x)));
+      if (x.type === "dir") act.append(" ", btn("Open", "Open this folder", () => { $("finddlg").close(); go(x.path); }));
+      else if (x.type === "file") {
+        act.append(" ", btn("Open", "Open it", () => atResult(x, () => openEntry(entryOf(x.name) || x))));
+        act.append(" ", btn("Download", "Download it", () => atResult(x, download)));
+      }
+      act.append(" ", btn("Properties", "Owner, permissions and more", () => atResult(x, props)));
+      tr.append(nm, dirTd, el("td", x.type === "dir" ? "" : fmtSize(x.size)), el("td", fmtDate(x.mtime)), el("td", x.owner), act);
+      tr.ondblclick = () => (x.type === "dir" ? ($("finddlg").close(), go(x.path)) : atResult(x, () => openEntry(entryOf(x.name) || x)));
+      frag.append(tr);
+    }
+    $("frows").replaceChildren(frag);
+    $("ftable").hidden = !n;
+  } finally { $("fgo").disabled = false; }
+});
+
 function hideMenu() { $("ctx").hidden = true; }
 function showMenu(x, y, items) {
   const m = $("ctx");

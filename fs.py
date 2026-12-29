@@ -283,7 +283,7 @@ def exists(s, p):
         return False
 
 
-def run(c, argv, timeout=840):     # 7.9.16: under the 900 s nginx gives copy, move and delete
+def run(c, argv, timeout=840, limit=20000):     # 7.9.16: under the 900 s nginx gives copy, move and delete
     # ssh hands this line to the account's LOGIN shell, which may not be a POSIX shell (fish, csh and
     # tcsh quote differently). Base64 uses only letters, digits, + / =, which every shell passes
     # through untouched, and /bin/sh then reads the real, shlex-quoted command from the pipe.
@@ -303,7 +303,7 @@ def run(c, argv, timeout=840):     # 7.9.16: under the 900 s nginx gives copy, m
             stdin.flush()
             chan.shutdown_write()
         stdin.close()
-        out_t = out.read().decode("utf-8", "replace")[:20000]
+        out_t = out.read().decode("utf-8", "replace")[:limit]
         err_t = err.read().decode("utf-8", "replace")[:20000]
         code = chan.recv_exit_status()
     except Exception as e:
@@ -1077,6 +1077,99 @@ def history_diff(path: str, id: str, c: Conn = Depends(conn_dep), panel_user: st
         if sum(len(h) for h in hunks) > 4000:
             break
     return {"path": p, "id": id, "same": not hunks, "added": added, "removed": removed, "hunks": hunks}
+
+
+# ---------------- 7.9.114: finding files ----------------
+# find below a folder, by name, kind, size and age, as the connected account (or root, with sudo). It stays on the
+# folder's own disk unless asked, never looks in /proc, /sys, /dev or /run, skips hidden files and folders unless asked,
+# never follows links, gives up after FIND_SECONDS, and shows the first FIND_MOST matches. Folders it may not read are
+# counted, not listed.
+FIND_MOST = 1000
+FIND_SECONDS = 60
+FIND_BYTES = 600000
+
+
+class FindBody(BaseModel):
+    path: str
+    name: str = Field(default="", max_length=200)
+    kind: str = Field(default="any", pattern=r"^(any|file|dir)$")
+    min_size: int = Field(default=0, ge=0, le=2**50)
+    max_size: int = Field(default=0, ge=0, le=2**50)      # 0: no limit
+    newer_days: float = Field(default=0, ge=0, le=36500)  # changed in the last ... days (0: any time)
+    older_days: float = Field(default=0, ge=0, le=36500)  # not changed for ... days
+    hidden: bool = False
+    other_disks: bool = False
+    empty: bool = False                                  # empty files and folders only
+
+
+def find_argv(p, b):
+    """The find command for a search: a list, run without a shell of its own."""
+    if "/" in b.name or "\0" in b.name:
+        raise HTTPException(400, "The name can't contain /. Search a folder, then narrow by name.")
+    if b.max_size and b.min_size > b.max_size:
+        raise HTTPException(400, "The smallest size is bigger than the largest")
+    if b.newer_days and b.older_days and b.older_days >= b.newer_days:
+        raise HTTPException(400, "Nothing can be both changed in the last and not changed for those days")
+    argv = ["timeout", str(FIND_SECONDS), "find", "-P", p]
+    if not b.other_disks:
+        argv.append("-xdev")
+    prune = ["(", "-path", "/proc", "-o", "-path", "/sys", "-o", "-path", "/dev", "-o", "-path", "/run"]
+    if not b.hidden:
+        prune += ["-o", "(", "-name", ".*", "!", "-path", p, ")"]
+    argv += prune + [")", "-prune", "-o"]
+    tests = []
+    if b.name:
+        glob = b.name if any(ch in b.name for ch in "*?[") else f"*{b.name}*"
+        tests += ["-iname", glob]
+    if b.kind == "file":
+        tests += ["-type", "f"]
+    elif b.kind == "dir":
+        tests += ["-type", "d"]
+    if b.empty:
+        tests += ["-empty"]
+    if b.min_size:
+        tests += ["-size", f"+{b.min_size - 1}c"]
+    if b.max_size:
+        tests += ["-size", f"-{b.max_size + 1}c"]
+    if b.newer_days:
+        tests += ["-mmin", f"-{max(1, int(b.newer_days * 1440))}"]
+    if b.older_days:
+        tests += ["-mmin", f"+{int(b.older_days * 1440)}"]
+    tests += ["!", "-path", p]                      # not the folder itself
+    return argv + ["("] + tests + [")", "-printf", "%y\\t%s\\t%T@\\t%u\\t%p\\0"]
+
+
+@router.post("/find")
+def find(body: FindBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """{path, items: [{path, dir, name, type, size, mtime, owner}], more, denied, timed_out, seconds}."""
+    p = clean(body.path)
+    argv = find_argv(p, body)
+    # matches on stdout (cut at FIND_BYTES), the number of folders it could not read on stderr
+    script = '{ "$@" 2>&1 1>&3 3>&- | grep -c . >&2; } 3>&1 | head -c ' + str(FIND_BYTES) + "; exit 0"
+    t0 = time.time()
+    code, out, err = run(c, ["/bin/sh", "-c", script, "sh"] + argv, timeout=FIND_SECONDS + 30, limit=FIND_BYTES + 1000)
+    took = round(time.time() - t0, 1)
+    items, more = [], False
+    recs = out.split("\0")
+    tail_cut = len(out) >= FIND_BYTES                # the last record may be cut short
+    for i, rec in enumerate(recs):
+        if not rec or (tail_cut and i == len(recs) - 1):
+            continue
+        f = rec.split("\t", 4)
+        if len(f) != 5 or not f[1].isdigit():
+            continue
+        y, size, mt, owner, path = f
+        if len(items) >= FIND_MOST:
+            more = True
+            break
+        d, _, n = path.rpartition("/")
+        items.append({"path": path, "dir": d or "/", "name": n, "type": {"d": "dir", "f": "file", "l": "link"}.get(y, "other"),
+                      "size": int(size), "mtime": int(float(mt)) if mt.replace(".", "", 1).isdigit() else 0, "owner": owner})
+    more = more or tail_cut
+    denied = int(err.strip().splitlines()[-1]) if err.strip() and err.strip().splitlines()[-1].isdigit() else 0
+    timed_out = took >= FIND_SECONDS - 1
+    audit(panel_user, request.client.host, "fs_find", target=who(c), path=p, name=body.name[:80], found=len(items))
+    return {"path": p, "items": items, "more": more, "denied": denied, "timed_out": timed_out, "seconds": took, "most": FIND_MOST}
 
 
 # ---------------- uploading ----------------

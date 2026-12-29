@@ -96,6 +96,24 @@
   .ehdiff tr.add td.b, .ehdiff tr.chg td.b { background: rgba(48, 164, 108, .2); }
   .ehdiff tr.gap td { text-align: center; color: var(--muted); padding: 4px; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
   .ehdiff .empty { padding: 16px; color: var(--muted); }
+  #finddlg { width: min(1100px, 96vw); }
+  #finddlg[open] { display: flex; flex-direction: column; max-height: 90vh; }
+  .fhead { display: flex; align-items: center; gap: 8px; }
+  .fhead h2 { margin: 0; font-size: 18px; }
+  .fhead .edgap { flex: 1; }
+  .fform { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 12px 0 4px; }
+  .fform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .fform .fname { flex: 1 1 260px; }
+  .fform .fchk { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 8px; }
+  .fmsg { min-height: 1.3em; margin: 6px 0; }
+  .fres { overflow: auto; min-height: 0; flex: 1; border: 1px solid var(--line); border-radius: 8px; }
+  #ftable { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #ftable th { position: sticky; top: 0; background: var(--panel-solid, var(--panel)); text-align: left; padding: 7px 8px; font-weight: 600; }
+  #ftable td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: middle; }
+  #ftable td.fdir { color: var(--muted); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ftable td.fact { white-space: nowrap; text-align: right; }
+  #ftable td.fact button { padding: 3px 9px; font-size: 12px; }
+  #ftable tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .prec { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; }
   .pnote { font-size: 12.5px; margin-top: 6px; max-width: 460px; }
   #pdlg { width: min(640px, 94vw); }
@@ -134,6 +152,7 @@
     <button id="refresh" title="Refresh">&#x27f3;</button>
     <div class="addrbar" id="addr"></div>
     <input id="filter" type="text" placeholder="Filter this folder" autocomplete="off">
+    <button id="findbtn" title="Find files and folders below this folder (Ctrl+Shift+F)">Find&hellip;</button>
   </div>
 
   <div class="toolbar">
@@ -197,6 +216,25 @@
     <button type="button" id="eforce" hidden>Save anyway</button> <button type="button" id="echeckclose">Back to the text</button>
   </div>
   <div class="edfoot"><span id="emsg" class="muted"></span> <span id="esafe" class="muted"></span></div>
+</dialog>
+
+<dialog id="finddlg" aria-label="Find files">
+  <div class="fhead"><h2>Find below <span id="fwhere"></span></h2><span class="edgap"></span><button type="button" id="fclose">Close</button></div>
+  <form id="findform" class="fform">
+    <label class="fname">Name <input id="fname" type="text" placeholder="part of the name, or a pattern like *.log" autocomplete="off" maxlength="200"></label>
+    <label>Kind <select id="fkind"><option value="any">Files and folders</option><option value="file">Files</option><option value="dir">Folders</option></select></label>
+    <label>Size <select id="fsize">
+      <option value="">Any size</option><option value="empty">Empty</option><option value="1048576-">Over 1 MB</option><option value="104857600-">Over 100 MB</option>
+      <option value="1073741824-">Over 1 GB</option><option value="-102400">Under 100 KB</option></select></label>
+    <label>Changed <select id="fage">
+      <option value="">Any time</option><option value="n1">In the last day</option><option value="n7">In the last 7 days</option><option value="n30">In the last 30 days</option>
+      <option value="o30">Not for 30 days</option><option value="o365">Not for a year</option></select></label>
+    <label class="fchk"><input id="fhidden" type="checkbox"> Hidden too</label>
+    <label class="fchk" title="Also look in disks and shares mounted below this folder"><input id="fdisks" type="checkbox"> Other disks too</label>
+    <button class="primary" id="fgo">Find</button>
+  </form>
+  <p id="fmsg" class="muted fmsg"></p>
+  <div class="fres"><table id="ftable" hidden><thead><tr><th>Name</th><th>Folder</th><th>Size</th><th>Changed</th><th>Owner</th><th></th></tr></thead><tbody id="frows"></tbody></table></div>
 </dialog>
 
 <dialog id="sudodlg" aria-label="Use sudo">
