@@ -591,6 +591,7 @@ async function openEditor(name) {
   $("etitle").textContent = path;
   $("emsg").textContent = "";
   $("echeck").hidden = true;
+  $("ereload").hidden = true; offerReload(null);
   // 7.9.112: with sudo, what saving does: keeps a copy of the old version, and checks it first
   const safe = [];
   if (d.check) safe.push(`Checked with ${d.check} when you save` + (d.check_when === "post" ? " (the old text is put back if it fails)" : ""));
@@ -643,8 +644,40 @@ async function saveEditor(force) {
   $("edirty").hidden = true;
   $("emsg").textContent = "Saved " + new Date().toLocaleTimeString() + (d.checked ? `, checked with ${d.checked}` : "") +
     (d.backup ? `. The old version is in ${d.backup}` : "") + (d.note ? ". " + d.note : "");
+  offerReload(d.reload);
   refresh();
 }
+
+/* 7.9.116: after a checked save of a service's settings, make the service use them: checked once more, reloaded (never
+   restarted), then watched for a few seconds; its last log lines if it did not stay up. */
+function offerReload(r) {
+  const b = $("erbtn");
+  b.hidden = !r;
+  if (!r) return;
+  b.textContent = r.what === "daemon-reload" ? "Tell systemd (daemon-reload)" : `Reload ${r.name} now`;
+  b.disabled = false;
+}
+$("erbtn").onclick = async () => {
+  const e = S.editing, b = $("erbtn");
+  if (!e) return;
+  b.disabled = true; const label = b.textContent; b.textContent = "Reloading\u2026";
+  $("ereload").hidden = true; $("echeck").hidden = true;
+  try {
+    const r = await A(U("reload"), { method: "POST", headers: JSON_H, body: JSON.stringify({ path: e.path }) });
+    let d;
+    if (r.status === 422) {
+      const j = ((await r.json()) || {}).detail || {};
+      d = { ok: false, message: j.message || "Not reloaded", log: j.output || "" };
+    } else if (!r.ok) d = { ok: false, message: await errText(r), log: "" };
+    else d = await r.json();
+    $("erhead").textContent = d.message;
+    $("erlog").textContent = d.log || ""; $("erlog").hidden = !d.log;
+    $("ereload").classList.toggle("bad", !d.ok);
+    $("ereload").hidden = false;
+    b.hidden = d.ok;
+  } finally { b.disabled = false; b.textContent = label; }
+};
+$("erclose").onclick = () => { $("ereload").hidden = true; editor().focus(); };
 /* 7.9.113: earlier versions. The copies kept before saves with sudo, each compared with the file as it is now; Restore
    puts one in the editor and saves it, so it is checked like any save and the version it replaces is kept too. */
 let HIST = { id: "", text: "" };

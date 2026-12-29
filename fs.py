@@ -967,7 +967,8 @@ def write_text(body: WriteBody, request: Request,
         fail(e)
     audit(panel_user, request.client.host, "fs_write", target=who(c), path=p, bytes=len(data), **({"backup": backup} if backup else {}),
           **({"check": checked} if checked else {}), **({"forced": True} if body.force else {}))
-    return {"ok": True, "version": version_of(st2), "backup": backup, "checked": checked, "note": note}
+    return {"ok": True, "version": version_of(st2), "backup": backup, "checked": checked, "note": note,
+            "reload": reload_of(p) if checked and sudo_on(c) else None}
 
 
 # ---------------- 7.9.113: earlier versions ----------------
@@ -1247,6 +1248,102 @@ def usage(path: str, request: Request, other_disks: bool = False, c: Conn = Depe
     audit(panel_user, request.client.host, "fs_usage", target=who(c), path=p)
     return {"path": p, "total": total, "items": items[:USAGE_MOST], "more": more, "denied": denied, "partial": partial,
             "seconds": took, "disk": disk, "system": sorted(x["path"] for x in items if needed_dir(x["path"], x["type"] == "dir"))}
+
+
+# ---------------- 7.9.116: reload after a safe save ----------------
+# After a checked save (7.9.112) of a service's configuration, the editor offers to make the service use it: the check
+# runs once more, then `systemctl reload` (never restart, so connections stay), then the service is watched for a few
+# seconds. If it did not stay up, or the reload failed, it says so with the service's last log lines. For fstab it is
+# `systemctl daemon-reload`, so systemd reads the new mounts (nothing is mounted or unmounted). With sudo only.
+RELOADS = {"nginx -t": ("nginx", ["nginx.service"]), "apache2ctl configtest": ("Apache", ["apache2.service"]),
+           "httpd -t": ("Apache", ["httpd.service"]), "sshd -t": ("SSH", ["ssh.service", "sshd.service"]),
+           "findmnt --verify": ("systemd", [])}
+WATCH_SECONDS = 5
+
+
+def reload_of(p):
+    """{name, what} for a file whose service can be reloaded after saving it, else None."""
+    chk = checker(p)
+    if not chk or chk[1] not in RELOADS:
+        return None
+    name, units = RELOADS[chk[1]]
+    return {"name": name, "what": "daemon-reload" if not units else "reload"}
+
+
+def _unit_state(c, unit):
+    code, out, _ = run(c, ["systemctl", "show", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "--", unit], timeout=20)
+    kv = dict(ln.split("=", 1) for ln in out.splitlines() if "=" in ln)
+    return kv.get("LoadState", ""), kv.get("ActiveState", ""), kv.get("SubState", "")
+
+
+def _log_tail(c, unit, since):
+    code, out, err = run(c, ["journalctl", "-u", unit, "--since", f"@{int(since) - 2}", "-n", "20", "--no-pager", "-o", "short-iso"], timeout=30)
+    return out.strip()[-4000:] if code == 0 else ""
+
+
+class ReloadBody(BaseModel):
+    path: str
+
+
+@router.post("/reload")
+def reload_service(body: ReloadBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """{ok, unit, state, message, log}."""
+    if not sudo_on(c):
+        raise HTTPException(403, "Reloading a service needs sudo: turn it on first.")
+    p = _resolve(c, body.path)
+    chk = checker(p)
+    if not chk or chk[1] not in RELOADS:
+        raise HTTPException(400, "Saving this file does not need a reload")
+    name, units = RELOADS[chk[1]]
+    ok, text, ran = _check(c, chk[2], p)          # once more: the file may have been saved without its check
+    if ran and not ok:
+        if chk[1] == "findmnt --verify":
+            pass                                     # fstab: the check is advice; daemon-reload reads it as it is
+        else:
+            raise HTTPException(422, {"check": chk[1], "output": text, "message": f"Not reloaded: {chk[1]} finds a problem, so {name} keeps its old settings."})
+    ip = request.client.host
+    if not units:
+        code, out, err = run(c, ["systemctl", "daemon-reload"], timeout=60)
+        audit(panel_user, ip, "fs_reload", target=who(c), path=p, unit="daemon-reload", ok=(code == 0))
+        if code != 0:
+            raise HTTPException(400, _why(err) or "systemctl daemon-reload failed")
+        return {"ok": True, "unit": "", "state": "", "log": "",
+                "message": "systemd has read the new fstab. Nothing was mounted or unmounted: that happens at the next boot, or with mount."}
+    unit = ""
+    for u in units:
+        load, active, sub = _unit_state(c, u)
+        if load == "loaded":
+            unit = u
+            break
+    if not unit:
+        raise HTTPException(400, f"{name} is not installed as a service here ({' or '.join(units)})")
+    load, active, sub = _unit_state(c, unit)
+    if active != "active":
+        if name == "SSH":
+            l2, a2, _ = _unit_state(c, "ssh.socket")
+            if a2 == "active":
+                audit(panel_user, ip, "fs_reload", target=who(c), path=p, unit=unit, ok=True, note="socket")
+                return {"ok": True, "unit": unit, "state": "socket", "log": "",
+                        "message": "SSH starts for each new connection here (ssh.socket), so new connections already use the new settings."}
+        raise HTTPException(409, f"{unit} is not running ({active}), so it was not reloaded. Start it on the Services page.")
+    t0 = time.time()
+    code, out, err = run(c, ["systemctl", "reload", "--", unit], timeout=90)
+    state = active
+    for _ in range(WATCH_SECONDS):                   # does it stay up?
+        time.sleep(1)
+        _, state, sub = _unit_state(c, unit)
+        if state not in ("active", "reloading"):
+            break
+    log = _log_tail(c, unit, t0)
+    up = state in ("active", "reloading")
+    audit(panel_user, ip, "fs_reload", target=who(c), path=p, unit=unit, ok=(code == 0 and up))
+    if code == 0 and up:
+        return {"ok": True, "unit": unit, "state": state, "log": log, "message": f"{name} reloaded and is running with the new settings."}
+    if up:
+        msg = f"The reload of {unit} failed, but {name} is still running, with its old settings."
+    else:
+        msg = f"{unit} is not running after the reload ({state}). Look at its log below, fix the file, then start it on the Services page."
+    return {"ok": False, "unit": unit, "state": state, "log": log or (err.strip()[-2000:]), "message": msg}
 
 
 # ---------------- uploading ----------------

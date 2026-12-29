@@ -78,6 +78,10 @@
   .echeck { border: 1px solid var(--crit, #d33); border-left-width: 4px; border-radius: 8px; padding: 10px 12px; margin: 8px 0; max-height: 40vh; overflow: auto; }
   .echeck pre { white-space: pre-wrap; font-size: 12.5px; margin: 6px 0; max-height: 22vh; overflow: auto; }
   #esafe { margin-left: 10px; }
+  #erbtn { padding: 3px 10px; font-size: 12.5px; margin-left: 6px; }
+  .ereload { border: 1px solid var(--ok, #30a46c); border-left-width: 4px; border-radius: 8px; padding: 10px 12px; margin: 8px 0; max-height: 40vh; overflow: auto; }
+  .ereload.bad { border-color: var(--crit, #e5484d); }
+  .ereload pre { white-space: pre-wrap; font-size: 12px; margin: 6px 0; max-height: 24vh; overflow: auto; }
   #editor [hidden] { display: none !important; }
   .ehist { display: flex; flex-direction: column; min-height: 0; flex: 1; }
   .ehhead { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; }
@@ -239,7 +243,12 @@
     <p class="muted" id="echeckhint"></p>
     <button type="button" id="eforce" hidden>Save anyway</button> <button type="button" id="echeckclose">Back to the text</button>
   </div>
-  <div class="edfoot"><span id="emsg" class="muted"></span> <span id="esafe" class="muted"></span></div>
+  <div id="ereload" class="ereload" hidden role="status">
+    <strong id="erhead"></strong>
+    <pre id="erlog" hidden></pre>
+    <button type="button" id="erclose">OK</button>
+  </div>
+  <div class="edfoot"><span id="emsg" class="muted"></span> <button type="button" id="erbtn" class="primary" hidden></button> <span id="esafe" class="muted"></span></div>
 </dialog>
 
 <dialog id="usagedlg" aria-label="What is using space">
