@@ -939,6 +939,69 @@ $("findform").addEventListener("submit", async (e) => {
   } finally { $("fgo").disabled = false; }
 });
 
+/* ---------------- 7.9.115: what is using space ---------------- */
+let USE = { path: "", busy: 0 };
+function openUsage(path) {
+  $("usagedlg").showModal();
+  measure(path || S.path);
+}
+$("usagebtn").onclick = () => openUsage();
+$("uclose").onclick = () => $("usagedlg").close();
+$("uother").onchange = () => measure(USE.path);
+function crumbs(path) {
+  const box = $("ucrumbs"), parts = path.split("/").filter(Boolean);
+  box.replaceChildren();
+  const add = (label, p) => { const b = el("button", label); b.type = "button"; b.onclick = () => measure(p); box.append(b); };
+  add("/", "/");
+  parts.forEach((x, i) => { box.append(el("span", "\u203a")); add(x, "/" + parts.slice(0, i + 1).join("/")); });
+}
+async function measure(path) {
+  const n = ++USE.busy;
+  USE.path = path;
+  crumbs(path);
+  $("umsg").textContent = "Measuring " + path + "\u2026 (a big folder can take a minute)";
+  $("utable").hidden = true;
+  const r = await A(U("usage", { path, other_disks: $("uother").checked ? "true" : "false" }));
+  if (n !== USE.busy) return;                           // another folder was asked for meanwhile
+  if (!r.ok) { $("umsg").textContent = await errText(r); return; }
+  const d = await r.json();
+  if (d.disk) {
+    const pct = d.disk.size ? Math.round(100 * d.disk.used / d.disk.size) : 0;
+    $("uused").style.width = pct + "%";
+    $("uused").parentElement.classList.toggle("full", pct >= 90);
+    $("udisktext").textContent = `The disk at ${d.disk.mount}: ${fmtSize(d.disk.used)} used of ${fmtSize(d.disk.size)} (${pct}%), ${fmtSize(d.disk.avail)} free`;
+    $("udisk").hidden = false;
+  } else $("udisk").hidden = true;
+  const notes = [];
+  if (d.partial) notes.push("it stopped after two minutes, so this is what was measured so far");
+  if (d.more) notes.push(`only the biggest ${d.items.length} are shown`);
+  if (d.denied) { const a = S.accounts.find((x) => x.user === S.user); notes.push(`${d.denied.toLocaleString()} folder${d.denied === 1 ? "" : "s"} could not be read` + (a && a.sudo ? "" : " (turn on sudo to measure them)")); }
+  $("umsg").textContent = `${fmtSize(d.total)} in ${d.path}, measured in ${d.seconds} s` + (notes.length ? ". " + notes.join("; ") + "." : ".");
+  const big = d.items.length ? Math.max(d.items[0].size, 1) : 1, sys = new Set(d.system);
+  const frag = document.createDocumentFragment();
+  for (const x of d.items) {
+    const tr = el("tr"), nm = el("td", undefined, "uname"), bar = el("td", undefined, "ubar"), act = el("td", undefined, "fact");
+    const isDir = x.type === "dir";
+    nm.append(icon(isDir ? "folder" : kindOf({ name: x.name, type: x.type })));
+    if (isDir) { const b = el("button", x.name); b.type = "button"; b.title = "What is using space in " + x.path; b.onclick = () => measure(x.path); nm.append(b); }
+    else nm.append(x.name);
+    nm.title = x.path;
+    const i = el("i"); i.style.width = Math.max(0.5, (100 * x.size) / big) + "%"; bar.append(i);
+    const btn = (label, title, fn) => { const b = el("button", label); b.type = "button"; b.title = title; b.onclick = fn; return b; };
+    act.append(btn("Show", "Go to it in the file list", () => { $("usagedlg").close(); atResult({ dir: d.path, name: x.name }); }));
+    if (isDir) act.append(" ", btn("Find\u2026", "Find files in this folder", async () => { $("usagedlg").close(); if (await go(x.path)) openFind(); }));
+    if (!sys.has(x.path)) act.append(" ", btn("Delete", "Delete it, for good", async () => {
+      if (!confirm(`Delete ${x.path}${isDir ? " and everything in it" : ""} for good? It frees about ${fmtSize(x.size)}.`)) return;
+      if (await ok(await post("delete", { paths: [x.path] }))) measure(d.path);
+    }));
+    tr.append(nm, bar, el("td", fmtSize(x.size), "usize"), el("td", d.total ? (100 * x.size / d.total).toFixed(x.size * 100 / d.total < 1 ? 1 : 0) + "%" : "", "upct"), act);
+    frag.append(tr);
+  }
+  $("urows").replaceChildren(frag);
+  $("utable").hidden = !d.items.length;
+  if (!d.items.length) $("umsg").textContent += " It is empty.";
+}
+
 function hideMenu() { $("ctx").hidden = true; }
 function showMenu(x, y, items) {
   const m = $("ctx");

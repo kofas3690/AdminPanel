@@ -1172,6 +1172,83 @@ def find(body: FindBody, request: Request, c: Conn = Depends(conn_dep), panel_us
     return {"path": p, "items": items, "more": more, "denied": denied, "timed_out": timed_out, "seconds": took, "most": FIND_MOST}
 
 
+# ---------------- 7.9.115: what is using space ----------------
+# du of a folder's direct contents (files and folders, hidden ones too), biggest first, with the disk it is on. Like Find
+# it stays on that disk unless asked, never follows links, and gives up after USAGE_SECONDS (then what was measured so far
+# is shown, marked partial). Folders it may not read are counted; with sudo it reads them too.
+# Folders Delete never takes, even with sudo: SYSTEM_DIRS, and any folder right inside one of these (/var/lib/dpkg,
+# /etc/ssh, /usr/lib/x86_64-linux-gnu, /var/cache ...). Files there, and anything deeper, can still be deleted.
+NEEDED_PARENTS = {"/", "/etc", "/usr", "/var", "/var/lib", "/boot", "/usr/lib", "/usr/share", "/usr/local", "/lib", "/lib64", "/snap"}
+
+
+def needed_dir(p, is_dir):
+    return p in SYSTEM_DIRS or (is_dir and posixpath.dirname(p) in NEEDED_PARENTS)
+
+
+def _needed_dirs(c, paths):
+    out = [p for p in paths if p in SYSTEM_DIRS]
+    rest = [p for p in paths if p not in SYSTEM_DIRS and posixpath.dirname(p) in NEEDED_PARENTS]
+    if rest and not out:
+        with sftp_for(c) as sf:
+            for p in rest:
+                try:
+                    if stat.S_ISDIR(sf.lstat(p).st_mode or 0):
+                        out.append(p)
+                except IOError:
+                    pass
+    return out
+
+
+USAGE_SECONDS = 120
+USAGE_MOST = 300
+
+
+@router.get("/usage")
+def usage(path: str, request: Request, other_disks: bool = False, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """{path, total, items: [{name, path, size, type}] biggest first, more, denied, partial, seconds, disk: {size, used, avail, mount}}."""
+    p = clean(path)
+    du = ["timeout", str(USAGE_SECONDS), "du", "-P", "-a", "-d", "1", "-B1", "-0"] + ([] if other_disks else ["-x"]) + ["--", p]
+    script = '{ "$@" 2>&1 1>&3 3>&- | grep -c . >&2; } 3>&1 | head -c 4000000; exit 0'
+    t0 = time.time()
+    code, out, err = run(c, ["/bin/sh", "-c", script, "sh"] + du, timeout=USAGE_SECONDS + 30, limit=4001000)
+    took = round(time.time() - t0, 1)
+    total, items = None, []
+    for rec in out.split("\0"):
+        size, _, q = rec.partition("\t")
+        if not size.isdigit() or not q:
+            continue
+        if q == p or q.rstrip("/") == p.rstrip("/"):
+            total = int(size)
+            continue
+        items.append({"name": q.rpartition("/")[2], "path": q, "size": int(size)})
+    if total is None and not items:
+        raise HTTPException(400, "That folder could not be measured")
+    types = {}
+    try:                                             # what each one is, from the listing (one folder, quick)
+        with sftp_for(c) as sf:
+            for a in sf.listdir_attr(p):
+                types[a.filename] = kind_of(a.st_mode or 0)
+    except Exception:
+        pass
+    for it in items:
+        it["type"] = types.get(it["name"], "other")
+    items.sort(key=lambda x: (-x["size"], x["name"]))
+    more = len(items) > USAGE_MOST
+    partial = total is None
+    if total is None:
+        total = sum(x["size"] for x in items)
+    disk = None
+    code, out, _ = run(c, ["df", "-P", "-B1", "--", p], timeout=20)
+    rows = [ln.split() for ln in out.splitlines()[1:] if ln.strip()]
+    if rows and len(rows[-1]) >= 6 and all(x.isdigit() for x in rows[-1][1:4]):
+        r = rows[-1]
+        disk = {"size": int(r[1]), "used": int(r[2]), "avail": int(r[3]), "mount": " ".join(r[5:])}
+    denied = int(err.strip().splitlines()[-1]) if err.strip() and err.strip().splitlines()[-1].isdigit() else 0
+    audit(panel_user, request.client.host, "fs_usage", target=who(c), path=p)
+    return {"path": p, "total": total, "items": items[:USAGE_MOST], "more": more, "denied": denied, "partial": partial,
+            "seconds": took, "disk": disk, "system": sorted(x["path"] for x in items if needed_dir(x["path"], x["type"] == "dir"))}
+
+
 # ---------------- uploading ----------------
 
 @router.put("/upload")
@@ -1404,6 +1481,9 @@ def delete(body: PathsBody, request: Request,
     for p in paths:
         if p == "/" or p == home:
             raise HTTPException(400, f"Refusing to delete {p}")
+    needed = _needed_dirs(c, paths)                  # 7.9.115: never a folder the server needs, even with sudo
+    if needed:
+        raise HTTPException(400, f"{needed[0]} is a folder this server needs, so it is not deleted here. Delete what is inside it instead.")
     code, _, err = run(c, ["rm", "-rf", "--", *paths])
     audit(panel_user, request.client.host, "fs_delete", target=who(c), paths=paths[:20], ok=(code == 0))
     if code != 0:

@@ -114,6 +114,29 @@
   #ftable td.fact { white-space: nowrap; text-align: right; }
   #ftable td.fact button { padding: 3px 9px; font-size: 12px; }
   #ftable tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  #usagedlg { width: min(1000px, 96vw); }
+  #usagedlg[open] { display: flex; flex-direction: column; max-height: 90vh; }
+  #usagedlg .fchk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  .ucrumbs { display: flex; flex-wrap: wrap; gap: 2px; margin: 10px 0 4px; font-size: 14px; }
+  .ucrumbs button { all: unset; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+  .ucrumbs button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .ucrumbs span { color: var(--muted); padding: 2px 0; }
+  .udisk { display: flex; align-items: center; gap: 10px; margin: 4px 0; font-size: 13px; }
+  .ubarbig { width: 260px; height: 10px; border-radius: 99px; background: color-mix(in srgb, var(--muted) 25%, transparent); overflow: hidden; }
+  .ubarbig span { display: block; height: 100%; background: var(--accent); }
+  .ubarbig.full span { background: var(--crit, #e5484d); }
+  #utable { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #utable td { padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: middle; }
+  #utable tr:first-child td { border-top: 0; }
+  #utable td.uname { width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+  #utable td.uname button { all: unset; cursor: pointer; color: var(--accent); font-weight: 600; }
+  #utable td.uname button:hover { text-decoration: underline; }
+  #utable td.ubar { width: 30%; }
+  .ubar i { display: block; height: 8px; border-radius: 99px; background: var(--accent); min-width: 2px; }
+  #utable td.usize { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+  #utable td.upct { white-space: nowrap; color: var(--muted); text-align: right; width: 4em; }
+  #utable td.fact { white-space: nowrap; text-align: right; }
+  #utable td.fact button { padding: 3px 9px; font-size: 12px; }
   .prec { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; }
   .pnote { font-size: 12.5px; margin-top: 6px; max-width: 460px; }
   #pdlg { width: min(640px, 94vw); }
@@ -153,6 +176,7 @@
     <div class="addrbar" id="addr"></div>
     <input id="filter" type="text" placeholder="Filter this folder" autocomplete="off">
     <button id="findbtn" title="Find files and folders below this folder (Ctrl+Shift+F)">Find&hellip;</button>
+    <button id="usagebtn" title="What is using space in this folder">Space&hellip;</button>
   </div>
 
   <div class="toolbar">
@@ -216,6 +240,16 @@
     <button type="button" id="eforce" hidden>Save anyway</button> <button type="button" id="echeckclose">Back to the text</button>
   </div>
   <div class="edfoot"><span id="emsg" class="muted"></span> <span id="esafe" class="muted"></span></div>
+</dialog>
+
+<dialog id="usagedlg" aria-label="What is using space">
+  <div class="fhead"><h2>What is using space</h2><span class="edgap"></span>
+    <label class="fchk" title="Also measure disks and shares mounted below this folder"><input id="uother" type="checkbox"> Other disks too</label>
+    <button type="button" id="uclose">Close</button></div>
+  <div id="ucrumbs" class="ucrumbs"></div>
+  <div id="udisk" class="udisk" hidden><div class="ubarbig"><span id="uused"></span></div><span id="udisktext" class="muted"></span></div>
+  <p id="umsg" class="muted fmsg"></p>
+  <div class="fres"><table id="utable" hidden><tbody id="urows"></tbody></table></div>
 </dialog>
 
 <dialog id="finddlg" aria-label="Find files">
