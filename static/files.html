@@ -78,6 +78,24 @@
   .echeck { border: 1px solid var(--crit, #d33); border-left-width: 4px; border-radius: 8px; padding: 10px 12px; margin: 8px 0; max-height: 40vh; overflow: auto; }
   .echeck pre { white-space: pre-wrap; font-size: 12.5px; margin: 6px 0; max-height: 22vh; overflow: auto; }
   #esafe { margin-left: 10px; }
+  #editor [hidden] { display: none !important; }
+  .ehist { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .ehhead { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; }
+  .ehhead .edgap { flex: 1; }
+  .ehbody { display: grid; grid-template-columns: 220px 1fr; gap: 10px; min-height: 0; flex: 1; height: 60vh; }
+  .ehlist { list-style: none; margin: 0; padding: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .ehlist li button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .ehlist li button:hover, .ehlist li button.on { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .ehlist small { display: block; color: var(--muted); }
+  .ehdiff { overflow: auto; border: 1px solid var(--line); border-radius: 8px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .ehdiff table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  .ehdiff th { position: sticky; top: 0; background: var(--panel-solid, var(--panel)); text-align: left; font: 600 12px system-ui, sans-serif; padding: 6px 8px; }
+  .ehdiff td { padding: 0 8px; white-space: pre-wrap; word-break: break-all; vertical-align: top; }
+  .ehdiff td.n { width: 3.2em; color: var(--muted); text-align: right; user-select: none; padding-right: 6px; }
+  .ehdiff tr.del td.a, .ehdiff tr.chg td.a { background: rgba(229, 72, 77, .18); }
+  .ehdiff tr.add td.b, .ehdiff tr.chg td.b { background: rgba(48, 164, 108, .2); }
+  .ehdiff tr.gap td { text-align: center; color: var(--muted); padding: 4px; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); }
+  .ehdiff .empty { padding: 16px; color: var(--muted); }
   .prec { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; }
   .pnote { font-size: 12.5px; margin-top: 6px; max-width: 460px; }
   #pdlg { width: min(640px, 94vw); }
@@ -160,12 +178,18 @@
   <div class="edbar">
     <span class="edname"><span id="etitle"></span><span id="edirty" hidden title="Not saved yet">●</span></span>
     <span class="edgap"></span>
+    <button id="ehistbtn" type="button" title="Earlier versions kept before saves with sudo" hidden>History</button>
     <button id="efind" type="button" title="Find and replace (Ctrl+F)">Find</button>
     <button id="ebig" type="button" title="Use the whole window">Expand</button>
     <button id="esave" type="button" class="primary" title="Save (Ctrl+S)">Save</button>
     <button id="eclose" type="button">Close</button>
   </div>
   <div id="ehost"></div>
+  <div id="ehist" class="ehist" hidden>
+    <div class="ehhead"><strong id="ehtitle">Earlier versions</strong> <span id="ehsub" class="muted"></span><span class="edgap"></span>
+      <button type="button" id="ehrestore" class="primary" hidden>Restore this version</button> <button type="button" id="ehback">Back to the text</button></div>
+    <div class="ehbody"><ul id="ehlist" class="ehlist"></ul><div id="ehdiff" class="ehdiff"></div></div>
+  </div>
   <div id="echeck" class="echeck" hidden role="alert">
     <strong id="echeckhead"></strong>
     <pre id="echeckout"></pre>

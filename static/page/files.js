@@ -596,6 +596,8 @@ async function openEditor(name) {
   if (d.check) safe.push(`Checked with ${d.check} when you save` + (d.check_when === "post" ? " (the old text is put back if it fails)" : ""));
   if (d.backup) safe.push(`a copy of the old version is kept in ${d.backups}`);
   $("esafe").textContent = safe.length ? safe.join("; ").replace(/^a/, "A") + "." : "";
+  $("ehistbtn").hidden = !d.backup;                     // 7.9.113
+  showHistory(false);
   $("edirty").hidden = true;
   openDialog();
   const ed = editor();                                     // attached while the dialog is open, so sizes are real
@@ -643,6 +645,80 @@ async function saveEditor(force) {
     (d.backup ? `. The old version is in ${d.backup}` : "") + (d.note ? ". " + d.note : "");
   refresh();
 }
+/* 7.9.113: earlier versions. The copies kept before saves with sudo, each compared with the file as it is now; Restore
+   puts one in the editor and saves it, so it is checked like any save and the version it replaces is kept too. */
+let HIST = { id: "", text: "" };
+function showHistory(on) {
+  $("ehist").hidden = !on;
+  $("ehost").hidden = on;
+  $("ehistbtn").classList.toggle("on", on);
+  if (!on) HIST = { id: "", text: "" };
+}
+function when(t) { return new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); }
+async function openHistory() {
+  const e = S.editing;
+  if (!e) return;
+  showHistory(true);
+  $("ehrestore").hidden = true;
+  $("ehlist").replaceChildren(); $("ehdiff").replaceChildren(el("div", "Loading\u2026", "empty"));
+  $("ehsub").textContent = "";
+  const r = await A(U("history", { path: e.path }));
+  if (!r.ok) { $("ehdiff").replaceChildren(el("div", await errText(r), "empty")); return; }
+  const h = await r.json();
+  $("ehsub").textContent = `the last ${h.keep} saves with sudo, kept in ${h.where}`;
+  if (!h.copies.length) { $("ehdiff").replaceChildren(el("div", "No earlier version is kept yet. One is kept each time this file is saved with sudo.", "empty")); return; }
+  for (const cp of h.copies) {
+    const li = el("li"), b = el("button");
+    b.type = "button"; b.append(document.createTextNode(when(cp.when)), el("small", fmtSize(cp.size)));
+    b.onclick = () => { for (const x of $("ehlist").querySelectorAll("button")) x.classList.toggle("on", x === b); showDiff(cp); };
+    li.append(b); $("ehlist").append(li);
+  }
+  $("ehlist").querySelector("button").click();
+}
+async function showDiff(cp) {
+  const e = S.editing;
+  HIST = { id: cp.id, text: "" };
+  $("ehrestore").hidden = true;
+  $("ehdiff").replaceChildren(el("div", "Comparing\u2026", "empty"));
+  const r = await A(U("history/diff", { path: e.path, id: cp.id }));
+  if (HIST.id !== cp.id) return;
+  if (!r.ok) { $("ehdiff").replaceChildren(el("div", await errText(r), "empty")); return; }
+  const d = await r.json();
+  $("ehrestore").hidden = d.same;
+  if (d.same) { $("ehdiff").replaceChildren(el("div", "This version is the same as the file now.", "empty")); return; }
+  const t = el("table"), head = el("tr"), cols = el("colgroup");
+  for (const w of ["3.4em", "", "3.4em", ""]) { const c = el("col"); if (w) c.style.width = w; cols.append(c); }
+  t.append(cols);
+  head.append(el("th", ""), el("th", `${when(cp.when)} (${d.removed} line${d.removed === 1 ? "" : "s"} not in now)`), el("th", ""), el("th", `Now (${d.added} line${d.added === 1 ? "" : "s"} not in that version)`));
+  const thead = el("thead"); thead.append(head); t.append(thead);
+  const body = el("tbody");
+  d.hunks.forEach((rows, i) => {
+    if (i > 0 || (rows[0] && (rows[0].an || rows[0].bn) > 1)) { const g = el("tr", undefined, "gap"); const td = el("td", "\u22ef"); td.colSpan = 4; g.append(td); body.append(g); }
+    for (const x of rows) {
+      const tr = el("tr", undefined, x.op);
+      tr.append(el("td", x.an == null ? "" : String(x.an), "n"), el("td", x.a == null ? "" : x.a, "a"), el("td", x.bn == null ? "" : String(x.bn), "n"), el("td", x.b == null ? "" : x.b, "b"));
+      body.append(tr);
+    }
+  });
+  t.append(body);
+  $("ehdiff").replaceChildren(t);
+}
+$("ehistbtn").onclick = () => ($("ehist").hidden ? openHistory() : (showHistory(false), editor().focus()));
+$("ehback").onclick = () => { showHistory(false); editor().focus(); };
+$("ehrestore").onclick = async () => {
+  const e = S.editing, id = HIST.id;
+  if (!e || !id) return;
+  if (ED && ED.dirty && !confirm("The editor has changes that are not saved. Restoring replaces them. Go on?")) return;
+  if (!confirm("Put this version back? It is saved and checked like any save, and the version it replaces is kept too.")) return;
+  const r = await A(U("history/copy", { path: e.path, id }));
+  if (!r.ok) { alert(await errText(r)); return; }
+  const c = await r.json();
+  showHistory(false);
+  editor().setText(c.text, e.path);
+  $("edirty").hidden = false;
+  await saveEditor();
+};
+
 function closeEditor() {
   if (ED && ED.dirty && !confirm("This file has changes that are not saved. Close it anyway?")) return;
   $("editor").close();

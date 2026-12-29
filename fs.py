@@ -970,6 +970,115 @@ def write_text(body: WriteBody, request: Request,
     return {"ok": True, "version": version_of(st2), "backup": backup, "checked": checked, "note": note}
 
 
+# ---------------- 7.9.113: earlier versions ----------------
+# The copies 7.9.112 keeps in BACKUPS before a system file is saved with sudo: listed for one file, compared with the file
+# as it is now (difflib, on the panel), and read so the editor can put one back. Putting one back is an ordinary save,
+# so it is checked like any other and the version it replaces is kept too. BACKUPS is root's only: sudo is needed.
+STAMP_RE = re.compile(r"^\d{8}-\d{6}$")
+
+
+def _copies_of(c, p):
+    enc = p.lstrip("/").replace("/", "%")
+    script = 'cd "$1" 2>/dev/null || exit 0; for f in "$2".*; do [ -f "$f" ] && stat -c "%s %n" -- "$f"; done; exit 0'
+    code, out, err = run(c, ["/bin/sh", "-c", script, "sh", BACKUPS, enc], timeout=30)
+    rows = []
+    for ln in out.splitlines():
+        size, _, name = ln.partition(" ")
+        stamp = name[len(enc) + 1:] if name.startswith(enc + ".") else ""
+        if size.isdigit() and STAMP_RE.match(stamp):
+            when = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S")))
+            rows.append({"id": stamp, "when": when, "size": int(size)})
+    return enc, sorted(rows, key=lambda r: r["id"], reverse=True)
+
+
+def _need_sudo(c):
+    if not sudo_on(c):
+        raise HTTPException(403, "Earlier versions are kept where only root can read them: turn on sudo first.")
+
+
+def _resolve(c, path):
+    p = clean(path)
+    try:
+        with sftp_for(c) as s:
+            return real_path(s, p)
+    except Exception as e:
+        fail(e)
+
+
+def _text_of(c, path, limit):
+    try:
+        with sftp_for(c) as s:
+            with s.open(path, "rb") as f:
+                data = f.read(limit + 1)
+    except Exception as e:
+        fail(e)
+    if len(data) > limit:
+        raise HTTPException(413, "That version is too large to show here")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(415, "That version is not UTF-8 text")
+    return text
+
+
+@router.get("/history")
+def history(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """The kept copies of a file, newest first: [{id, when, size}]."""
+    _need_sudo(c)
+    p = _resolve(c, path)
+    _, rows = _copies_of(c, p)
+    return {"path": p, "copies": rows, "where": BACKUPS, "keep": KEEP_COPIES}
+
+
+def _copy_path(c, path, cid):
+    if not STAMP_RE.match(cid or ""):
+        raise HTTPException(400, "Not a kept version")
+    p = _resolve(c, path)
+    enc, rows = _copies_of(c, p)
+    if not any(r["id"] == cid for r in rows):
+        raise HTTPException(404, "That version is no longer kept")
+    return p, f"{BACKUPS}/{enc}.{cid}"
+
+
+@router.get("/history/copy")
+def history_copy(path: str, id: str, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """The text of one kept version, to put back in the editor."""
+    _need_sudo(c)
+    p, cp = _copy_path(c, path, id)
+    text = _text_of(c, cp, MAX_EDIT)
+    audit(panel_user, request.client.host, "fs_history_read", target=who(c), path=p, version=id)
+    return {"path": p, "id": id, "text": text}
+
+
+@router.get("/history/diff")
+def history_diff(path: str, id: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """That version against the file as it is now, side by side: hunks of rows {op: same|del|add|chg, a, b, an, bn}
+    (a and an: that version; b and bn: now), with 3 lines around each change."""
+    import difflib
+    _need_sudo(c)
+    p, cp = _copy_path(c, path, id)
+    old, new = _text_of(c, cp, MAX_EDIT * 4).splitlines(), _text_of(c, p, MAX_EDIT * 4).splitlines()
+    hunks, added, removed = [], 0, 0
+    for group in difflib.SequenceMatcher(None, old, new, autojunk=False).get_grouped_opcodes(3):
+        rows = []
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                rows += [{"op": "same", "a": old[i], "b": new[j], "an": i + 1, "bn": j + 1} for i, j in zip(range(i1, i2), range(j1, j2))]
+                continue
+            removed += i2 - i1
+            added += j2 - j1
+            for k in range(max(i2 - i1, j2 - j1)):
+                i, j = i1 + k, j1 + k
+                a = old[i] if i < i2 else None
+                b = new[j] if j < j2 else None
+                rows.append({"op": "chg" if a is not None and b is not None else "del" if a is not None else "add",
+                             "a": a, "b": b, "an": i + 1 if a is not None else None, "bn": j + 1 if b is not None else None})
+        hunks.append(rows)
+        if sum(len(h) for h in hunks) > 4000:
+            break
+    return {"path": p, "id": id, "same": not hunks, "added": added, "removed": removed, "hunks": hunks}
+
+
 # ---------------- uploading ----------------
 
 @router.put("/upload")
