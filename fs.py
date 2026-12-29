@@ -797,6 +797,7 @@ def read_text(path: str, request: Request,
                 raise HTTPException(413, "File is too large to edit here (limit 256 KB)")
             with s.open(p, "rb") as f:
                 data = f.read(MAX_EDIT + 1)
+            real = real_path(s, p)
     except Exception as e:
         fail(e)
     try:
@@ -806,13 +807,77 @@ def read_text(path: str, request: Request,
     if "\x00" in text:
         raise HTTPException(415, "Not a text file")
     audit(panel_user, request.client.host, "fs_read", target=who(c), path=p)
-    return {"text": text, "version": version_of(st)}
+    safe = sudo_on(c)                                # 7.9.112: what saving it will do
+    chk = checker(real) if safe else None
+    return {"text": text, "version": version_of(st), "check": chk[1] if chk else "", "check_when": chk[0] if chk else "",
+            "backup": bool(safe and not _mine(c, st.st_uid)), "backups": BACKUPS}
 
 
 class WriteBody(BaseModel):
     path: str
     text: str = Field(max_length=MAX_EDIT)
     version: str
+    force: bool = False                              # 7.9.112: save although its check failed (never for sudoers)
+
+
+# 7.9.112: editing as root, safely. With sudo on, saving a file that is not the account's own first keeps a copy of the
+# old version in BACKUPS (outside the config folders, so nginx's sites-enabled/* or cron.d never load a copy), the last
+# KEEP_COPIES per file. And files a mistake in which can lock you out or stop a service are checked before they count:
+# - "pre": the new text is checked as a file of its own before it replaces the old one (sudoers, fstab, sshd_config);
+# - "post": the program checks its whole configuration with the new text in place, and the old text is put back when
+#   it fails (nginx, Apache, sshd_config.d). The service itself is not reloaded, so it never sees a broken file.
+# A check that already failed before the change does not block it (it is said); fstab is blocked only by more errors.
+BACKUPS = "/var/backups/adminpanel-edits"
+KEEP_COPIES = 10
+
+
+def checker(p):
+    """(when, name, argv with "{}" for the file) for a file that has a check, else None."""
+    if p == "/etc/sudoers" or p.startswith("/etc/sudoers.d/"):
+        return "pre", "visudo -c", ["visudo", "-c", "-q", "-f", "{}"]
+    if p == "/etc/fstab":
+        return "pre", "findmnt --verify", ["findmnt", "--verify", "--tab-file", "{}"]
+    if p == "/etc/ssh/sshd_config":
+        return "pre", "sshd -t", ["sshd", "-t", "-f", "{}"]
+    if p.startswith("/etc/ssh/sshd_config.d/"):
+        return "post", "sshd -t", ["sshd", "-t"]
+    if p.startswith("/etc/nginx/"):
+        return "post", "nginx -t", ["nginx", "-t"]
+    if p.startswith("/etc/apache2/"):
+        return "post", "apache2ctl configtest", ["apache2ctl", "configtest"]
+    if p.startswith("/etc/httpd/"):
+        return "post", "httpd -t", ["httpd", "-t"]
+    return None
+
+
+def _check(c, argv, f):
+    """(ok, problems text, ran): ran is False when the program is not on this server."""
+    code, out, err = run(c, [a.replace("{}", f) if a == "{}" else a for a in argv], timeout=60)
+    if code == 127 or (code != 0 and "command not found" in err):
+        return True, "", False
+    text = "\n".join(x for x in (out + "\n" + err).splitlines() if x.strip())
+    return code == 0, text[-1500:], True
+
+
+def _fstab_errors(text):
+    m = re.search(r"(\d+) parse errors?, (\d+) errors?", text)
+    return int(m.group(1)) + int(m.group(2)) if m else 1
+
+
+def _backup(c, p):
+    """A copy of the old version in BACKUPS; its path, or "" when it could not be made."""
+    name = p.lstrip("/").replace("/", "%") + "." + time.strftime("%Y%m%d-%H%M%S")
+    script = ('umask 077; mkdir -p "$1" && chmod 700 "$1" && cp -p -- "$2" "$1/$3" && chmod 600 "$1/$3" && '
+              'ls -1t "$1" | grep -F -- "$4." | tail -n +' + str(KEEP_COPIES + 1) + ' | while IFS= read -r f; do rm -f -- "$1/$f"; done')
+    code, _, _ = run(c, ["/bin/sh", "-c", script, "sh", BACKUPS, p, name, p.lstrip("/").replace("/", "%")], timeout=60)
+    return f"{BACKUPS}/{name}" if code == 0 else ""
+
+
+def _mine(c, uid):
+    try:
+        return pwd.getpwnam(c.user).pw_uid == uid
+    except KeyError:
+        return False
 
 
 @router.put("/write")
@@ -825,6 +890,7 @@ def write_text(body: WriteBody, request: Request,
         raise HTTPException(400, "Text contains invalid characters")
     if len(data) > MAX_EDIT:
         raise HTTPException(413, "Text is too large (limit 256 KB)")
+    backup, checked, note = "", "", ""
     try:
         with sftp_for(c) as s:
             p = real_path(s, p)
@@ -833,12 +899,42 @@ def write_text(body: WriteBody, request: Request,
                 raise HTTPException(400, "Not a regular file")
             if version_of(st) != body.version:
                 raise HTTPException(409, "The file changed since you opened it. Close and reopen it.")
+            safe = sudo_on(c)
+            chk = checker(p) if safe else None
+            if chk and chk[1] == "visudo -c" and body.force:
+                raise HTTPException(400, "A sudoers file is never saved unchecked: a mistake there can take away sudo.")
+            if chk and body.force:
+                chk, note = None, f"Saved without its check ({checker(p)[1]}), as asked."
+            base_ok, base_text = True, ""
+            if chk:                                  # the check as things are now
+                base_ok, base_text, ran = _check(c, chk[2], p)
+                if not ran:
+                    note, chk = f"Not checked: {chk[1].split()[0]} is not on this server.", None
+                elif not base_ok and chk[1] != "findmnt --verify":
+                    note = f"{chk[1]} already found a problem before this change, so it did not stop this save:\n{base_text}"
+                    chk = None
+            if safe and not _mine(c, st.st_uid):
+                backup = _backup(c, p)
+            old = None
+            if chk and chk[0] == "post":
+                with s.open(p, "rb") as f:
+                    old = f.read(MAX_EDIT * 4 + 1)
+                if len(old) > MAX_EDIT * 4:
+                    old, chk, note = None, None, f"Not checked with {chk[1]}: the old file is too large to put back."
             mode = (st.st_mode or 0o644) & 0o7777
             tmp = posixpath.join(posixpath.dirname(p), f".panel-{secrets.token_hex(4)}.tmp")
             try:
                 with s.open(tmp, "wb") as f:
                     f.write(data)
                 s.chmod(tmp, mode)
+                if chk and chk[0] == "pre":
+                    good, text, _ = _check(c, chk[2], tmp)
+                    if not good and chk[1] == "findmnt --verify" and not base_ok and _fstab_errors(text) <= _fstab_errors(base_text):
+                        good, note = True, "findmnt --verify found the same problems as before this change, so it did not stop this save."
+                    if not good:
+                        raise HTTPException(422, {"check": chk[1], "output": text, "force": chk[1] != "visudo -c",
+                                                  "message": f"Not saved: {chk[1]} found a problem in the new text. The file is unchanged."})
+                    checked = chk[1]
                 new_uid = s.stat(tmp).st_uid
                 if st.st_uid is not None and new_uid is not None and new_uid != st.st_uid:
                     raise PermissionError("a new file would be owned by someone else")
@@ -856,11 +952,22 @@ def write_text(body: WriteBody, request: Request,
                 except Exception:
                     pass
                 raise
+            if chk and chk[0] == "post":
+                good, text, _ = _check(c, chk[2], p)
+                if not good:
+                    with s.open(p, "wb") as f:       # put the old text back, as it was
+                        f.write(old)
+                    st_back = s.stat(p)
+                    audit(panel_user, request.client.host, "fs_write", target=who(c), path=p, bytes=len(data), ok=False, check=chk[1])
+                    raise HTTPException(422, {"check": chk[1], "output": text, "force": True, "version": version_of(st_back),
+                                              "message": f"Not saved: {chk[1]} found a problem with the new text, so the old text was put back."})
+                checked = chk[1]
             st2 = s.stat(p)
     except Exception as e:
         fail(e)
-    audit(panel_user, request.client.host, "fs_write", target=who(c), path=p, bytes=len(data))
-    return {"ok": True, "version": version_of(st2)}
+    audit(panel_user, request.client.host, "fs_write", target=who(c), path=p, bytes=len(data), **({"backup": backup} if backup else {}),
+          **({"check": checked} if checked else {}), **({"forced": True} if body.force else {}))
+    return {"ok": True, "version": version_of(st2), "backup": backup, "checked": checked, "note": note}
 
 
 # ---------------- uploading ----------------

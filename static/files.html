@@ -75,6 +75,9 @@
   .sudobar { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; font-size: 13px; }
   #sudodlg { width: min(500px, 94vw); }
   #sudodlg label { display: flex; flex-direction: column; gap: 4px; }
+  .echeck { border: 1px solid var(--crit, #d33); border-left-width: 4px; border-radius: 8px; padding: 10px 12px; margin: 8px 0; max-height: 40vh; overflow: auto; }
+  .echeck pre { white-space: pre-wrap; font-size: 12.5px; margin: 6px 0; max-height: 22vh; overflow: auto; }
+  #esafe { margin-left: 10px; }
   .prec { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; }
   .pnote { font-size: 12.5px; margin-top: 6px; max-width: 460px; }
   #pdlg { width: min(640px, 94vw); }
@@ -163,7 +166,13 @@
     <button id="eclose" type="button">Close</button>
   </div>
   <div id="ehost"></div>
-  <div class="edfoot"><span id="emsg" class="muted"></span></div>
+  <div id="echeck" class="echeck" hidden role="alert">
+    <strong id="echeckhead"></strong>
+    <pre id="echeckout"></pre>
+    <p class="muted" id="echeckhint"></p>
+    <button type="button" id="eforce" hidden>Save anyway</button> <button type="button" id="echeckclose">Back to the text</button>
+  </div>
+  <div class="edfoot"><span id="emsg" class="muted"></span> <span id="esafe" class="muted"></span></div>
 </dialog>
 
 <dialog id="sudodlg" aria-label="Use sudo">

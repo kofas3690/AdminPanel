@@ -571,7 +571,7 @@ let ED = null;                                             // made the first tim
 function editor() {
   if (!ED) {
     ED = CodeEditor.attach($("ehost"), {
-      onSave: saveEditor,
+      onSave: () => saveEditor(),
       onChange: (ed) => { $("edirty").hidden = !ed.dirty; },
     });
   }
@@ -590,6 +590,12 @@ async function openEditor(name) {
   S.editing = { path, version: d.version };
   $("etitle").textContent = path;
   $("emsg").textContent = "";
+  $("echeck").hidden = true;
+  // 7.9.112: with sudo, what saving does: keeps a copy of the old version, and checks it first
+  const safe = [];
+  if (d.check) safe.push(`Checked with ${d.check} when you save` + (d.check_when === "post" ? " (the old text is put back if it fails)" : ""));
+  if (d.backup) safe.push(`a copy of the old version is kept in ${d.backups}`);
+  $("esafe").textContent = safe.length ? safe.join("; ").replace(/^a/, "A") + "." : "";
   $("edirty").hidden = true;
   openDialog();
   const ed = editor();                                     // attached while the dialog is open, so sizes are real
@@ -606,24 +612,44 @@ function openDialog() {
   if (!d.open) { try { d.showModal(); } catch (e) { d.show(); } }
   if (scrollY !== y || scrollX !== x) scrollTo(x, y);
 }
-async function saveEditor() {
+async function saveEditor(force) {
   const e = S.editing;
   if (!e || !ED) return;
   $("emsg").textContent = "Saving\u2026";
+  $("echeck").hidden = true;
   const r = await A(U("write"), { method: "PUT", headers: JSON_H,
-    body: JSON.stringify({ path: e.path, text: ED.getText(), version: e.version }) });
+    body: JSON.stringify({ path: e.path, text: ED.getText(), version: e.version, force: force === true }) });
+  if (r.status === 422) {                                  // 7.9.112: its check found a problem: not saved
+    let j = {};
+    try { j = (await r.clone().json()).detail || {}; } catch (x) {}
+    if (j && j.check) {
+      if (j.version) e.version = j.version;
+      $("emsg").textContent = "Not saved";
+      $("echeckhead").textContent = j.message;
+      $("echeckout").textContent = j.output || "(it said nothing more)";
+      $("echeckhint").textContent = j.force ? "Fix the text and save again. Save anyway only if you are sure: the service may not start with it." :
+        "Fix the text and save again. A sudoers file is never saved unchecked, because a mistake there can take away sudo.";
+      $("eforce").hidden = !j.force;
+      $("echeck").hidden = false;
+      return;
+    }
+  }
   if (!r.ok) { $("emsg").textContent = await errText(r); return; }
-  e.version = (await r.json()).version;
+  const d = await r.json();
+  e.version = d.version;
   ED.markSaved();
   $("edirty").hidden = true;
-  $("emsg").textContent = "Saved " + new Date().toLocaleTimeString();
+  $("emsg").textContent = "Saved " + new Date().toLocaleTimeString() + (d.checked ? `, checked with ${d.checked}` : "") +
+    (d.backup ? `. The old version is in ${d.backup}` : "") + (d.note ? ". " + d.note : "");
   refresh();
 }
 function closeEditor() {
   if (ED && ED.dirty && !confirm("This file has changes that are not saved. Close it anyway?")) return;
   $("editor").close();
 }
-$("esave").onclick = saveEditor;
+$("esave").onclick = () => saveEditor();
+$("eforce").onclick = () => { if (confirm("Save this text although its check found a problem? The service may not start or reload with it.")) saveEditor(true); };
+$("echeckclose").onclick = () => { $("echeck").hidden = true; editor().focus(); };
 $("eclose").onclick = closeEditor;
 $("efind").onclick = () => editor().find(false);
 $("ebig").onclick = () => { $("editor").classList.toggle("big"); editor().focus(); };
