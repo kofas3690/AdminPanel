@@ -285,13 +285,13 @@ def exists(s, p):
         return False
 
 
-def run(c, argv, timeout=840, limit=20000):     # 7.9.16: under the 900 s nginx gives copy, move and delete
+def run(c, argv, timeout=840, limit=20000, plain=False):     # 7.9.16: under the 900 s nginx gives copy, move and delete
     # ssh hands this line to the account's LOGIN shell, which may not be a POSIX shell (fish, csh and
     # tcsh quote differently). Base64 uses only letters, digits, + / =, which every shell passes
     # through untouched, and /bin/sh then reads the real, shlex-quoted command from the pipe.
     script = " ".join(shlex.quote(a) for a in argv)
     cmd = "echo " + base64.b64encode(script.encode()).decode() + " | base64 -d | /bin/sh"
-    su = c.sudo if sudo_on(c) else None
+    su = c.sudo if sudo_on(c) and not plain else None     # plain (7.9.122): as the account itself, even with sudo on
     if su is not None:                               # 7.9.110: sudo reads the password, then /bin/sh the script, from stdin
         cmd = "sudo -S -k /bin/sh"
     chan = None

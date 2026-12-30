@@ -1248,6 +1248,161 @@ async function measure(path) {
   if (!d.items.length) $("umsg").textContent += " It is empty.";
 }
 
+/* ---------------- 7.9.122: Git ---------------- */
+// The repository this folder is in: its branch, what changed (and in what way), its history, commit and pull. git runs on
+// the server as the account itself, never through sudo.
+let GIT = null, GSEQ = 0;                            // {path, d, tab, sel: files ticked, cur: shown, log}
+const gsay = (t, bad) => { $("gmsg").textContent = t || ""; $("gmsg").className = "fmsg " + (bad ? "crit" : "muted"); };
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
+$("gitbtn").onclick = () => openGit(S.path);
+$("gclose").onclick = () => $("gitdlg").close();
+$("gitdlg").addEventListener("close", () => { GSEQ++; });
+async function openGit(path) {
+  GIT = { path, d: null, tab: "c", sel: new Set(), cur: "", log: null };
+  $("gtext").value = "";
+  if (!$("gitdlg").open) $("gitdlg").showModal();
+  await loadGit("");
+}
+async function loadGit(said) {
+  const g = GIT, n = ++GSEQ;
+  if (!g.d) {
+    for (const id of ["gbranch", "gpull", "gtabs", "gbody"]) $(id).hidden = true;
+    $("gtitle").textContent = "Git"; $("gsync").textContent = ""; gsay("Looking\u2026");
+  }
+  const r = await A(U("git", { path: g.path }));
+  if (n !== GSEQ) return;
+  if (!r.ok) { gsay(await errText(r), true); return; }
+  const d = await r.json(), first = !g.d;
+  if (n !== GSEQ) return;
+  if (!d.repo) { gsay(`${g.path} is not in a Git repository.`); return; }
+  g.d = d;
+  const there = new Set(d.files.map((f) => f.path));
+  // brand-new files start unticked, so a .env or a key is never committed by accident
+  g.sel = first ? new Set(d.files.filter((f) => f.what !== "Conflict" && f.x !== "?").map((f) => f.path)) : new Set([...g.sel].filter((p) => there.has(p)));
+  $("gtitle").textContent = d.root.split("/").pop() || "/"; $("gtitle").title = d.root;
+  $("gbranch").textContent = d.branch || (d.head ? "detached at " + d.head.slice(0, 7) : "no branch"); $("gbranch").hidden = false;
+  $("gsync").textContent = !d.upstream ? (d.branch ? "follows no remote branch" : "")
+    : d.ahead || d.behind ? [d.ahead ? `${d.ahead} to push` : "", d.behind ? `${d.behind} to pull` : ""].filter(Boolean).join(", ") : `level with ${d.upstream} as last seen`;
+  $("gpull").hidden = !d.upstream; $("gtabs").hidden = $("gbody").hidden = false;
+  $("gident").hidden = !!(d.identity.name && d.identity.email);
+  gsay(said || (d.state ? `This repository is in the middle of ${d.state}. Finish or abort it in the Terminal; until then it can't commit or pull here.`
+    : d.sudo ? `Git runs as ${d.account}, not as root, even with sudo on.` : ""), !said && !!d.state);
+  await gitTab(g.tab);
+}
+$("gtabc").onclick = () => gitTab("c");
+$("gtabh").onclick = () => gitTab("h");
+async function gitTab(tab) {
+  GIT.tab = tab;
+  $("gtabc").setAttribute("aria-selected", tab === "c"); $("gtabh").setAttribute("aria-selected", tab === "h");
+  $("gallrow").hidden = tab !== "c" || !GIT.d.files.length;
+  $("gform").hidden = tab !== "c" || !GIT.d.files.length || !!GIT.d.state;
+  $("glist").replaceChildren();
+  if (tab === "c") drawChanges(); else await drawLog(0);
+}
+function gitPick(b) { for (const x of $("glist").querySelectorAll("button")) x.classList.toggle("on", x === b); }
+function gitEmpty(t) { $("gdiff").replaceChildren(el("div", t, "empty")); }
+function gitTicks() {
+  const can = GIT.d.files.filter((f) => f.what !== "Conflict"), n = GIT.sel.size;
+  $("gall").checked = !!can.length && n === can.length; $("gall").indeterminate = n > 0 && n < can.length;
+  $("gcount").textContent = `${plural(GIT.d.count, "changed file")}, ${n} chosen` + (GIT.d.more ? ` (the first ${GIT.d.files.length.toLocaleString()} shown)` : "");
+  $("gcommit").textContent = n ? `Commit ${plural(n, "file")}` : "Commit"; $("gcommit").disabled = !n;
+}
+$("gall").onchange = () => {
+  GIT.sel = new Set($("gall").checked ? GIT.d.files.filter((f) => f.what !== "Conflict").map((f) => f.path) : []);
+  for (const x of $("glist").querySelectorAll("input:not(:disabled)")) x.checked = $("gall").checked;
+  gitTicks();
+};
+function drawChanges() {
+  const g = GIT;
+  if (!g.d.files.length) { gitEmpty("Nothing has changed since the last commit."); return; }
+  let show = null;
+  for (const f of g.d.files) {
+    const li = el("li", undefined, "grow"), t = el("input"), b = el("button");
+    t.type = "checkbox"; t.checked = g.sel.has(f.path); t.disabled = f.what === "Conflict"; t.setAttribute("aria-label", "Commit " + f.path);
+    t.onchange = () => { if (t.checked) g.sel.add(f.path); else g.sel.delete(f.path); gitTicks(); };
+    b.type = "button"; b.append(f.path, el("small", f.what + (f.orig ? ` from ${f.orig}` : "")));
+    b.onclick = () => { gitPick(b); g.cur = f.path; showGitDiff("git/diff", { path: g.path, file: f.path }, f.path); };
+    li.append(t, b); $("glist").append(li);
+    if (!show || f.path === g.cur) show = b;
+  }
+  gitTicks();
+  show.click();
+}
+async function drawLog(skip) {
+  const g = GIT, n = ++GSEQ;
+  if (!skip) gitEmpty("Loading\u2026");
+  const r = await A(U("git/log", { path: g.path, skip }));
+  if (n !== GSEQ || g.tab !== "h") return;
+  if (!r.ok) { gitEmpty(await errText(r)); return; }
+  const d = await r.json();
+  if (!skip && !d.commits.length) { gitEmpty("No commits yet."); return; }
+  let first = null;
+  for (const c of d.commits) {
+    const li = el("li"), b = el("button");
+    b.type = "button"; b.append(c.subject || "(no message)", el("small", `${c.author} \u00b7 ${when(c.when)} \u00b7 ${c.id.slice(0, 7)}${c.refs ? " \u00b7 " + c.refs : ""}`));
+    b.onclick = () => { gitPick(b); showGitDiff("git/show", { path: g.path, id: c.id }, ""); };
+    li.append(b); $("glist").append(li);
+    first = first || b;
+  }
+  if (d.more) {
+    const li = el("li"), b = el("button", "Older commits\u2026");
+    b.type = "button"; b.onclick = () => { li.remove(); drawLog(skip + d.commits.length); };
+    li.append(b); $("glist").append(li);
+  }
+  if (!skip) first.click();
+}
+async function showGitDiff(op, args, name) {
+  const n = ++GSEQ;
+  gitEmpty("Loading\u2026");
+  const r = await A(U(op, args));
+  if (n !== GSEQ) return;
+  if (!r.ok) { gitEmpty(await errText(r)); return; }
+  const d = await r.json(), box = $("gdiff"), out = document.createDocumentFragment();
+  if (n !== GSEQ) return;
+  if (d.folder) { gitEmpty(`${name} is a new folder. Committing it takes every file in it.`); return; }
+  if (d.id) out.append(el("div", `${d.message}\n\n${d.author} <${d.email}>, ${when(d.when)}\n${d.id}`, "gmeta"));
+  drawDiff(out, d.diff, name);
+  if (d.cut) out.append(el("div", "This is long, so only the first part is shown.", "empty"));
+  if (!d.diff) out.append(el("div", d.id ? "This commit changes no files." : "The text is the same (only its permissions or line endings may differ).", "empty"));
+  box.replaceChildren(out); box.scrollTop = 0;
+}
+function drawDiff(out, text, name) {                   // a unified diff, one file after another
+  let inHunk = false;
+  const lines = text.split("\n"); if (lines[lines.length - 1] === "") lines.pop();
+  for (const ln of lines) {
+    if (ln.startsWith("diff --git ") || ln.startsWith("diff --cc ")) {
+      inHunk = false;
+      const m = ln.match(/ b\/(.*?)"?$/);
+      out.append(el("div", name || (m ? m[1] : ln.slice(11)), "gfile"));
+    } else if (ln.startsWith("@@")) { inHunk = true; out.append(el("div", ln, "gl h")); }
+    else if (inHunk) out.append(el("div", ln, "gl" + (ln[0] === "+" ? " a" : ln[0] === "-" ? " d" : ln[0] === "\\" ? " h" : "")));
+    else if (/^(new file|deleted file|old mode|new mode|rename |Binary )/.test(ln)) out.append(el("div", ln, "gl h"));
+  }
+}
+$("gform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const g = GIT, message = $("gtext").value.trim();
+  if (!message) { gsay("Write a message that says what this commit changes.", true); $("gtext").focus(); return; }
+  $("gcommit").disabled = true; gsay("Committing\u2026");
+  try {
+    const r = await post("git/commit", { path: g.path, files: [...g.sel], message, name: $("gname").value.trim(), email: $("gemail").value.trim() });
+    if (!r.ok) { gsay(await errText(r), true); return; }
+    const d = await r.json();
+    $("gtext").value = "";
+    await loadGit(`Committed ${plural(d.files, "file")} as ${d.id.slice(0, 7)}.`);
+  } finally { if (GIT.d) gitTicks(); }
+});
+$("gpull").onclick = async () => {
+  $("gpull").disabled = true; gsay("Pulling\u2026");
+  try {
+    const r = await post("git/pull", { path: GIT.path });
+    if (!r.ok) { gsay(await errText(r), true); return; }
+    const d = await r.json();
+    await loadGit(d.changed ? `Pulled ${plural(d.commits, "new commit")}, now at ${d.id.slice(0, 7)}.` : "Already up to date.");
+    refresh();
+  } finally { $("gpull").disabled = false; }
+};
+
 function hideMenu() { $("ctx").hidden = true; }
 function showMenu(x, y, items) {
   const m = $("ctx");
