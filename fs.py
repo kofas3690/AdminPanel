@@ -1761,10 +1761,9 @@ def move(body: MoveBody, request: Request,
     return transfer("move", body, request, c, panel_user)
 
 
-@router.post("/delete")
-def delete(body: PathsBody, request: Request,
-           c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
-    paths = [clean(x) for x in body.paths]
+def deletable(c, given):
+    """The paths, cleaned, when all of them may be deleted or put in the recycle bin."""
+    paths = [clean(x) for x in given]
     home = posixpath.normpath(c.home)
     for p in paths:
         if p == "/" or p == home:
@@ -1772,6 +1771,13 @@ def delete(body: PathsBody, request: Request,
     needed = _needed_dirs(c, paths)                  # 7.9.115: never a folder the server needs, even with sudo
     if needed:
         raise HTTPException(400, f"{needed[0]} is a folder this server needs, so it is not deleted here. Delete what is inside it instead.")
+    return paths
+
+
+@router.post("/delete")
+def delete(body: PathsBody, request: Request,
+           c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    paths = deletable(c, body.paths)
     code, _, err = run(c, ["rm", "-rf", "--", *paths])
     audit(panel_user, request.client.host, "fs_delete", target=who(c), paths=paths[:20], ok=(code == 0))
     if code != 0:

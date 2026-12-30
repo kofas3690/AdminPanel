@@ -305,6 +305,13 @@ function buildTree() {
     row.appendChild(r);
     t.appendChild(row);
   }
+  {                                                    // 7.9.123
+    const row = document.createElement("div"), r = document.createElement("div");
+    row.className = "node"; r.className = "row";
+    r.append(icon("folder"), document.createTextNode("Recycle bin"));
+    r.onclick = () => $("binbtn").click();
+    row.appendChild(r); t.appendChild(row);
+  }
   lab("Folders");
   const root = makeNode("/", "/");
   t.appendChild(root);
@@ -498,17 +505,110 @@ async function renameSel() {
   const r = await post("rename", { path: join(S.path, e.name), new_name: nn });
   if (await ok(r)) await refresh();
 }
-async function deleteSel() {
+/* 7.9.123: Delete asks: into the recycle bin (put back from Bin), or for good. */
+let DEL = [];
+function deleteSel() {
   const sel = selected();
   if (!sel.length) return;
-  const label = sel.length === 1 ? `"${sel[0].name}"` : `${sel.length} items`;
-  if (sel.some((e) => e.type === "dir")) {
-    const t = prompt(`Permanently delete ${label}, including everything inside folders?\nThere is no recycle bin. Type DELETE to confirm:`);
-    if (t !== "DELETE") return;
-  } else if (!confirm(`Permanently delete ${label}? There is no recycle bin.`)) return;
-  const r = await post("delete", { paths: sel.map((e) => join(S.path, e.name)) });
-  await ok(r);
+  askDelete(sel.map((e) => join(S.path, e.name)), sel.length === 1 ? sel[0].name + (isDirEntry(sel[0]) ? " and everything in it" : "")
+    : `${sel.length} items: ${sel.slice(0, 4).map((e) => e.name).join(", ")}${sel.length > 4 ? "\u2026" : ""}`, "");
+}
+function askDelete(paths, what, why) {                 // why: these can't go in the bin
+  DEL = paths;
+  const a = S.accounts.find((x) => x.user === S.user), root = !!(a && a.sudo);
+  $("delwhat").textContent = what; $("delmsg").textContent = why;
+  $("delnote").textContent = why ? "Deleting them for good can't be undone."
+    : `The recycle bin keeps deleted items for 30 days, so they can be put back. They still use disk space until then.${root ? " With sudo on, this goes to root's bin, which needs sudo to open." : ""}`;
+  $("delbin").hidden = !!why;
+  $("deldlg").showModal();
+  $(why ? "delcancel" : "delbin").focus();
+}
+function delBusy(on) { for (const id of ["delbin", "delgood", "delcancel"]) $(id).disabled = on; }
+$("delcancel").onclick = () => $("deldlg").close();
+$("delbin").onclick = async () => {
+  delBusy(true);
+  try {
+    const r = await post("bin/put", { paths: DEL });
+    if (!r.ok) { $("delmsg").textContent = await errText(r); return; }
+    const d = await r.json();
+    $("deldlg").close();
+    await refresh();
+    const base = (p) => p.split("/").pop();
+    if (d.moved.length) {
+      status(`Moved ${d.moved.length === 1 ? base(d.moved[0].path) : d.moved.length + " items"} to the recycle bin. `);
+      const u = document.createElement("button");
+      u.type = "button"; u.className = "undo"; u.textContent = "Undo";
+      u.onclick = async () => { u.disabled = true; await putBack(d.moved.map((x) => ({ store: d.sudo ? "root" : "yours", bin: x.bin, name: x.name }))); };
+      $("status").append(u);
+    }
+    const disk = d.failed.filter((x) => x.disk), other = d.failed.filter((x) => !x.disk);
+    if (other.length) alert("Not moved:\n" + other.slice(0, 10).map((x) => `${base(x.path)}: ${x.why}`).join("\n"));
+    if (disk.length) askDelete(disk.map((x) => x.path), disk.slice(0, 4).map((x) => base(x.path)).join(", ") + (disk.length > 4 ? "\u2026" : ""), disk[0].why + ".");
+  } finally { delBusy(false); }
+};
+$("delgood").onclick = async () => {
+  delBusy(true);
+  try {
+    const r = await post("delete", { paths: DEL });
+    if (!r.ok) { $("delmsg").textContent = await errText(r); await refresh(); return; }
+    $("deldlg").close();
+    await refresh();
+    status(`Deleted ${DEL.length === 1 ? DEL[0].split("/").pop() : DEL.length + " items"} for good.`);
+  } finally { delBusy(false); }
+};
+async function putBack(items, rename) {                // out of the bin; true when all of them are back
+  const r = await post("bin/restore", { items, rename: !!rename });
+  if (!r.ok) { alert(await errText(r)); return false; }
+  const d = await r.json();
   await refresh();
+  if (d.restored.length) status(`Put back ${d.restored.length === 1 ? d.restored[0] : d.restored.length + " items"}.`);
+  const there = d.failed.filter((x) => x.there);
+  if (there.length && !rename && confirm(`${there.slice(0, 5).map((x) => x.why).join("\n")}\n\nPut ${there.length === 1 ? "it" : "them"} back beside that, with (restored) in the name?`)) {
+    const names = new Set(there.map((x) => x.name));
+    return putBack(items.filter((x) => names.has(x.name)), true);
+  }
+  const bad = d.failed.filter((x) => !x.there);
+  if (bad.length) alert("Not put back:\n" + bad.map((x) => `${x.name}: ${x.why}`).join("\n"));
+  return !d.failed.length;
+}
+let BINN = 0;
+$("binbtn").onclick = () => { $("bindlg").showModal(); loadBin(); };
+$("binclose").onclick = () => $("bindlg").close();
+async function loadBin() {
+  const n = ++BINN;
+  $("binmsg").textContent = "Looking\u2026";
+  const r = await A(U("bin"));
+  if (n !== BINN) return;
+  if (!r.ok) { $("binmsg").textContent = await errText(r); $("bintable").hidden = $("binempty").hidden = true; return; }
+  const d = await r.json(), some = d.items.length;
+  $("binmsg").textContent = (some ? `${d.count.toLocaleString()} item${d.count === 1 ? "" : "s"}, about ${fmtSize(d.bytes)}. ` : "The recycle bin is empty. ")
+    + `What is deleted here is kept for ${d.days} days, then removed the next time the bin is opened.` + (d.count > some ? ` The newest ${some.toLocaleString()} are shown.` : "")
+    + (d.expired ? ` ${d.expired.toLocaleString()} older than that ${d.expired === 1 ? "was" : "were"} removed now.` : "") + (d.sudo ? "" : " Turn on sudo to see what was deleted with sudo.");
+  const frag = document.createDocumentFragment();
+  for (const x of d.items) {
+    const item = { store: x.store, bin: x.bin, name: x.name }, tr = el("tr"), nm = el("td"), act = el("td", undefined, "nw");
+    const shown = x.path ? x.path.split("/").pop() : x.name;
+    nm.append(icon(x.dir ? "folder" : kindOf({ name: shown, type: "file" })), shown);
+    if (x.store === "root") nm.append(el("small", "deleted with sudo"));
+    const btn = (label, fn) => { const b = el("button", label); b.type = "button"; b.setAttribute("aria-label", `${label}: ${shown}`); b.onclick = async () => { b.disabled = true; try { await fn(); } finally { b.disabled = false; } }; return b; };
+    act.append(btn("Put back", async () => { await putBack([item]); await loadBin(); }), " ", btn("Delete for good", async () => {
+      if (!confirm(`Delete ${shown} for good? This can't be undone.`)) return;
+      await purgeBin({ items: [item] });
+    }));
+    tr.append(nm, el("td", x.path ? parentOf(x.path) : "not known"), el("td", x.when ? when(x.when) : "", "nw"), el("td", x.size == null || x.size < 0 ? "large" : fmtSize(x.size), "nw"),
+      el("td", x.days == null ? "until emptied" : x.days === 1 ? "1 day" : `${x.days} days`, "nw"), act);
+    frag.append(tr);
+  }
+  $("binrows").replaceChildren(frag);
+  $("bintable").hidden = $("binempty").hidden = !some;
+  $("binempty").onclick = async () => { if (confirm(`Delete all ${d.count.toLocaleString()} items in the recycle bin for good? This can't be undone.`)) await purgeBin({ all: true }); };
+}
+async function purgeBin(body) {
+  $("binmsg").textContent = "Deleting\u2026";
+  const r = await post("bin/purge", body);
+  if (!r.ok) alert(await errText(r));
+  else { const d = await r.json(); if (d.failed.length) alert("Not deleted:\n" + d.failed.slice(0, 10).map((x) => `${x.name}: ${x.why}`).join("\n")); }
+  await loadBin();
 }
 function clipSet(mode) {
   const sel = selected();
@@ -1162,6 +1262,10 @@ async function loadTips() {
     else t.note = "Turn on sudo to remove them";
     add(t);
   }
+  const bn = await A(U("bin")).then((r) => (r.ok ? r.json() : null)).catch(() => null);      // 7.9.123
+  if (n !== TIPS) return;
+  if (bn) add({ title: `Recycle bin (${bn.count.toLocaleString()})`, why: "Deleted in the File manager, and can still be put back until it is emptied.", bytes: bn.bytes,
+    ...act("Empty it", U("bin/purge"), { all: true }, `Delete all ${bn.count.toLocaleString()} items in the recycle bin for good?`) });
   drawTips(tips, true);
   const dk = await docker;
   if (n !== TIPS) return;

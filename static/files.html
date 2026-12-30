@@ -130,6 +130,16 @@
   .zform label { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 13px; }
   #unzipinfo ul { margin: 6px 0; padding-left: 20px; }
   #unzipinfo .bad { color: var(--crit, #e5484d); }
+  .statusbar .undo { padding: 1px 9px; font-size: 12px; margin-left: 6px; }
+  #deldlg { width: min(500px, 94vw); } #delwhat { overflow-wrap: anywhere; font-weight: 600; } #delmsg:empty { display: none; }
+  .delacts { display: flex; flex-wrap: wrap; gap: 8px; }
+  #bindlg { width: min(1040px, 96vw); }
+  #bindlg[open] { display: flex; flex-direction: column; max-height: 88vh; }
+  #bintable { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #bintable th { position: sticky; top: 0; background: var(--panel-solid, var(--panel)); text-align: left; padding: 7px 8px; font-weight: 600; }
+  #bintable td { padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+  #bintable td.nw { white-space: nowrap; overflow-wrap: normal; } #bintable td small { display: block; color: var(--muted); }
+  #bintable button { padding: 3px 9px; font-size: 12px; }
   #gitdlg { width: min(1180px, 96vw); }
   #gitdlg[open] { display: flex; flex-direction: column; height: 88vh; max-height: 88vh; }
   #gitdlg [hidden] { display: none !important; }
@@ -224,6 +234,7 @@
     <input id="filter" type="text" placeholder="Filter this folder" autocomplete="off">
     <button id="findbtn" title="Find files and folders below this folder (Ctrl+Shift+F)">Find&hellip;</button>
     <button id="usagebtn" title="What is using space in this folder">Space&hellip;</button>
+    <button id="binbtn" title="Recycle bin: put back what was deleted, or delete it for good">Bin&hellip;</button>
     <button id="gitbtn" title="Git: changes, history, commit and pull for the repository this folder is in">Git&hellip;</button>
   </div>
 
@@ -317,6 +328,22 @@
     <p><button class="primary" id="unzipgo">Extract</button> <button type="button" id="unzipcancel">Cancel</button></p>
   </form>
   <p id="unzipclose" hidden><button type="button" id="unzipclose2">Close</button></p>
+</dialog>
+
+<dialog id="deldlg" aria-labelledby="deltitle">
+  <h2 id="deltitle" style="margin-top:0">Delete</h2>
+  <p id="delwhat"></p>
+  <p class="muted" id="delnote"></p>
+  <p id="delmsg" class="crit" role="alert"></p>
+  <p class="delacts"><button type="button" class="primary" id="delbin">Move to recycle bin</button> <button type="button" id="delgood" class="danger">Delete for good</button>
+    <button type="button" id="delcancel">Cancel</button></p>
+</dialog>
+
+<dialog id="bindlg" aria-label="Recycle bin">
+  <div class="fhead"><h2>Recycle bin</h2><span class="edgap"></span><button type="button" id="binempty" class="danger" hidden>Empty it&hellip;</button>
+    <button type="button" id="binclose">Close</button></div>
+  <p id="binmsg" class="muted fmsg" role="status"></p>
+  <div class="fres"><table id="bintable" hidden><thead><tr><th>Name</th><th>Was in</th><th>Deleted</th><th>Size</th><th>Kept for</th><th></th></tr></thead><tbody id="binrows"></tbody></table></div>
 </dialog>
 
 <dialog id="gitdlg" aria-label="Git repository">

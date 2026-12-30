@@ -125,6 +125,7 @@ from apptemplates import router as apptemplates_router      # 6.83.0: ready-made
 from storeinstalled import router as storeinstalled_router      # 7.9.108: the app store's Installed tab
 from updateall import router as updateall_router      # 7.9.109: its Update all
 from gitrepo import router as gitrepo_router          # 7.9.122: Git in the File manager
+from recyclebin import router as recyclebin_router    # 7.9.123: the File manager's recycle bin
 from dockerhub import router as dockerhub_router          # 7.9.102: Docker Hub as a source for new containers
 from volumes import router as volumes_router
 from dnetworks import router as dnetworks_router
@@ -235,6 +236,7 @@ app.include_router(vpnports_router)
 app.include_router(storeinstalled_router)
 app.include_router(updateall_router)
 app.include_router(gitrepo_router)
+app.include_router(recyclebin_router)
 app.include_router(apptemplates_router)
 app.include_router(dockerhub_router)
 app.include_router(volumes_router)
