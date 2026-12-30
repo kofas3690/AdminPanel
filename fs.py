@@ -1,6 +1,8 @@
 import asyncio, base64, errno, grp, logging, posixpath, pwd, re, secrets, shlex, socket, stat, threading, time
 from contextlib import contextmanager
+import json
 from pathlib import Path
+from typing import List
 from urllib.parse import quote
 
 import paramiko
@@ -1433,6 +1435,96 @@ def rotated_clean(request: Request, c: Conn = Depends(conn_dep), panel_user: str
     if code != 0 and n2 == n:
         raise HTTPException(400, _why(err) or "The old logs could not be removed")
     return {"removed": n - n2, "freed": max(0, size - size2), "left": n2}
+
+
+# ---------------- 7.9.119: compress and extract ----------------
+# archiver.py, sent to the server's own python3 and run as the connected account (or root, with sudo): see that file for
+# what it refuses. Extracting always makes a new folder, so it never writes over anything.
+ARCHIVER = (Path(__file__).resolve().parent / "archiver.py").read_text()
+ARC_NAME_RE = re.compile(r"^[^/\0]{1,200}$")
+
+
+def _archiver(c, args, timeout):
+    code, out, err = run(c, ["python3", "-I", "-c", ARCHIVER] + args, timeout=timeout, limit=200000)
+    line = out.strip().splitlines()[-1] if out.strip() else ""
+    try:
+        d = json.loads(line) if line else None
+    except ValueError:
+        d = None
+    if isinstance(d, dict) and "error" in d:
+        raise HTTPException(400, str(d["error"])[:400])
+    if code != 0 or not isinstance(d, dict):
+        raise HTTPException(400, _why(err) or "That did not work")
+    return d
+
+
+def _plain_name(n, what):
+    n = (n or "").strip()
+    if not ARC_NAME_RE.match(n) or n in (".", ".."):
+        raise HTTPException(400, f"Not a {what} name")
+    return n
+
+
+def _stem(name):
+    for ext in (".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".tbz2", ".txz", ".tar", ".zip"):
+        if name.lower().endswith(ext) and len(name) > len(ext):
+            return name[: -len(ext)]
+    return name + " files"
+
+
+@router.get("/archive")
+def archive_info(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """What is in an archive, before extracting it: {format, files, dirs, links, size, entries, top, unsafe, suggest}."""
+    p = clean(path)
+    d = _archiver(c, ["list", p], 300)
+    d["suggest"] = _stem(posixpath.basename(p))
+    d["folder"] = posixpath.dirname(p) or "/"
+    return d
+
+
+class ExtractBody(BaseModel):
+    path: str
+    folder: str = Field(max_length=200)                  # a new folder next to the archive
+
+
+@router.post("/extract")
+def extract(body: ExtractBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    p = clean(body.path)
+    dest = posixpath.join(posixpath.dirname(p) or "/", _plain_name(body.folder, "folder"))
+    try:
+        d = _archiver(c, ["extract", p, dest], 900)
+    except HTTPException as e:
+        audit(panel_user, request.client.host, "fs_extract", target=who(c), path=p, dest=dest, ok=False, why=str(e.detail)[:120])
+        raise
+    audit(panel_user, request.client.host, "fs_extract", target=who(c), path=p, dest=dest, files=d.get("files"), ok=True)
+    return d
+
+
+class CompressBody(BaseModel):
+    path: str                                            # the folder the items are in
+    names: List[str] = Field(min_length=1, max_length=1000)
+    name: str = Field(max_length=200)                    # the archive's file name, in the same folder
+    format: str = Field(pattern=r"^(zip|tar\.gz)$")
+
+
+@router.post("/compress")
+def compress(body: CompressBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    folder = clean(body.path)
+    names = [_plain_name(n, "file") for n in body.names]
+    name = _plain_name(body.name, "file")
+    ext = ".zip" if body.format == "zip" else ".tar.gz"
+    if not name.lower().endswith(ext):
+        name += ext
+    if name in names:
+        raise HTTPException(400, "The archive can't have the name of one of the items")
+    outp = posixpath.join(folder, name)
+    try:
+        d = _archiver(c, ["compress", folder, outp, body.format] + names, 900)
+    except HTTPException as e:
+        audit(panel_user, request.client.host, "fs_compress", target=who(c), path=outp, ok=False, why=str(e.detail)[:120])
+        raise
+    audit(panel_user, request.client.host, "fs_compress", target=who(c), path=outp, items=len(names), files=d.get("files"), ok=True)
+    return d
 
 
 # ---------------- uploading ----------------

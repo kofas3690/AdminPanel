@@ -378,6 +378,8 @@ function paintSel() {
   $("bcut").disabled = !n; $("bcopy").disabled = !n;
   $("bpaste").disabled = !(S.clip && S.clip.user === S.user);
   $("brename").disabled = n !== 1; $("bdelete").disabled = !n; $("bprops").disabled = n > 1;
+  $("bzip").disabled = !n;                                  // 7.9.119
+  $("bunzip").disabled = !(n === 1 && isArchive(sel[0]));
 }
 
 function clickRow(e, i) {
@@ -908,6 +910,80 @@ $("bcopy").onclick = () => clipSet("copy");
 $("bpaste").onclick = paste;
 $("brename").onclick = renameSel;
 $("bdelete").onclick = deleteSel;
+
+/* ---------------- 7.9.119: compress and extract ---------------- */
+// Done on the server by its own python3, as the account (or root, with sudo). Extract always makes a new folder, after
+// showing what is inside; an archive with anything that would land outside it, or device files, is not extracted.
+function isArchive(e) { return e && e.type === "file" && /\.(zip|tar|tgz|tbz2|txz|tar\.(gz|xz|bz2))$/i.test(e.name); }
+function compressSel() {
+  const sel = selected();
+  if (!sel.length) return;
+  const base = sel.length === 1 ? sel[0].name.replace(/\.[^.\/]{1,5}$/, "") || sel[0].name : (S.path.split("/").filter(Boolean).pop() || "files");
+  $("zipwhat").textContent = sel.length === 1 ? `${sel[0].name}${isDirEntry(sel[0]) ? " and everything in it" : ""}` : `${sel.length} items: ${sel.slice(0, 4).map((e) => e.name).join(", ")}${sel.length > 4 ? "\u2026" : ""}`;
+  $("zipname").value = base; $("zipmsg").textContent = "";
+  $("zipdlg").showModal(); $("zipname").select();
+}
+$("bzip").onclick = compressSel;
+$("zipcancel").onclick = () => $("zipdlg").close();
+$("zipform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const names = selected().map((x) => x.name);
+  $("zipgo").disabled = true; $("zipmsg").textContent = "Compressing\u2026 (a big folder can take a few minutes)";
+  try {
+    const r = await post("compress", { path: S.path, names, name: $("zipname").value.trim(), format: $("zipfmt").value });
+    if (!r.ok) { $("zipmsg").textContent = await errText(r); return; }
+    const d = await r.json();
+    $("zipdlg").close();
+    await refresh();
+    const nm = d.path.split("/").pop();
+    S.sel = new Set([nm]); paintSel();
+    status(`Made ${nm}: ${d.files.toLocaleString()} file${d.files === 1 ? "" : "s"}, ${fmtSize(d.size)}` + (d.skipped_links ? `. ${d.skipped_links} link${d.skipped_links === 1 ? " was" : "s were"} left out (a .zip can't hold links; .tar.gz can).` : "."));
+  } finally { $("zipgo").disabled = false; }
+});
+let UNZIP = null;
+async function extractOne(ent) {
+  const path = join(S.path, ent.name);
+  UNZIP = { path };
+  $("unzipname").textContent = ent.name;
+  $("unzipinfo").textContent = "Looking inside\u2026";
+  $("unzipform").hidden = true; $("unzipclose").hidden = true;
+  $("unzipdlg").showModal();
+  const r = await A(U("archive", { path }));
+  if (UNZIP.path !== path) return;
+  if (!r.ok) { $("unzipinfo").textContent = await errText(r); $("unzipclose").hidden = false; return; }
+  const d = await r.json();
+  const box = $("unzipinfo"); box.replaceChildren();
+  box.append(el("p", `${d.files.toLocaleString()} file${d.files === 1 ? "" : "s"} and ${d.dirs.toLocaleString()} folder${d.dirs === 1 ? "" : "s"}` +
+    (d.links ? `, ${d.links} link${d.links === 1 ? "" : "s"}` : "") + `: ${fmtSize(d.size)} once extracted.`));
+  if (d.top.length) {
+    box.append(el("p", "At the top:"));
+    const ul = el("ul"); for (const t of d.top) ul.append(el("li", t)); if (d.top_count > d.top.length) ul.append(el("li", `and ${d.top_count - d.top.length} more`));
+    box.append(ul);
+  }
+  if (d.unsafe_count) {
+    box.append(el("p", `It will not be extracted: ${d.unsafe_count} entr${d.unsafe_count === 1 ? "y" : "ies"} would land outside the new folder, or are device files or links out of it (for example ${d.unsafe[0]}).`, "bad"));
+    $("unzipclose").hidden = false;
+    return;
+  }
+  $("unzipdest").value = d.suggest; $("unzipmsg").textContent = "Nothing is written over: it all goes into this new folder, next to the archive.";
+  $("unzipform").hidden = false; $("unzipdest").select();
+}
+$("bunzip").onclick = () => { const [e] = selected(); if (isArchive(e)) extractOne(e); };
+$("unzipcancel").onclick = $("unzipclose2").onclick = () => $("unzipdlg").close();
+$("unzipform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("unzipgo").disabled = true; $("unzipmsg").textContent = "Extracting\u2026";
+  try {
+    const folder = $("unzipdest").value.trim();
+    const r = await post("extract", { path: UNZIP.path, folder });
+    if (!r.ok) { $("unzipmsg").textContent = await errText(r); return; }
+    const d = await r.json();
+    $("unzipdlg").close();
+    await refresh();
+    S.sel = new Set([folder]); paintSel();
+    status(`Extracted ${d.files.toLocaleString()} file${d.files === 1 ? "" : "s"} (${fmtSize(d.size)}) into ${folder}.`);
+  } finally { $("unzipgo").disabled = false; }
+});
 $("bprops").onclick = () => { const [e] = selected(); props(e ? e.name : null); };
 
 /* context menu */
@@ -1191,6 +1267,8 @@ $("main").addEventListener("contextmenu", (e) => {
     if (S.clip && S.clip.user === S.user && one && isDirEntry(sel[0])) items.push(["Paste into folder", async () => { await go(join(S.path, sel[0].name)); paste(); }]);
     items.push("-");
     if (one) items.push(["Rename", renameSel]);
+    items.push(["Compress\u2026", compressSel]);
+    if (one && isArchive(sel[0])) items.push(["Extract\u2026", () => extractOne(sel[0])]);
     items.push(["Delete", deleteSel], "-");
     if (one) items.push(["Properties", () => props(sel[0].name)]);
     showMenu(e.clientX, e.clientY, items);

@@ -125,6 +125,10 @@
   #ftable tr.fhit:last-of-type td, #ftable tr.fhitlast td { padding-bottom: 6px; }
   #ftable td.fact button { padding: 3px 9px; font-size: 12px; }
   #ftable tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  #zipdlg, #unzipdlg { width: min(520px, 94vw); }
+  .zform label { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 13px; }
+  #unzipinfo ul { margin: 6px 0; padding-left: 20px; }
+  #unzipinfo .bad { color: var(--crit, #e5484d); }
   #usagedlg { width: min(1000px, 96vw); }
   .utips { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0 2px; }
   .utips summary { cursor: pointer; font-weight: 600; }
@@ -208,6 +212,8 @@
     <button id="bpaste">Paste</button>
     <span class="sep"></span>
     <button id="brename">Rename</button>
+    <button id="bzip" title="Make a .zip or .tar.gz of the selected items">Compress&hellip;</button>
+    <button id="bunzip" title="Extract the selected archive into a new folder">Extract&hellip;</button>
     <button id="bdelete">Delete</button>
     <button id="bprops">Properties</button>
     <span class="sep"></span>
@@ -263,6 +269,28 @@
     <button type="button" id="erclose">OK</button>
   </div>
   <div class="edfoot"><span id="emsg" class="muted"></span> <button type="button" id="erbtn" class="primary" hidden></button> <span id="esafe" class="muted"></span></div>
+</dialog>
+
+<dialog id="zipdlg" aria-label="Compress">
+  <h2 style="margin-top:0">Compress</h2>
+  <p id="zipwhat" class="muted"></p>
+  <form id="zipform" class="zform">
+    <label>Name <input id="zipname" type="text" autocomplete="off" maxlength="200"></label>
+    <label>Kind <select id="zipfmt"><option value="zip">.zip (opens anywhere)</option><option value="tar.gz">.tar.gz (keeps links and permissions)</option></select></label>
+    <p id="zipmsg" class="muted"></p>
+    <p><button class="primary" id="zipgo">Compress</button> <button type="button" id="zipcancel">Cancel</button></p>
+  </form>
+</dialog>
+
+<dialog id="unzipdlg" aria-label="Extract">
+  <h2 style="margin-top:0">Extract <span id="unzipname"></span></h2>
+  <div id="unzipinfo" class="muted">Looking inside&hellip;</div>
+  <form id="unzipform" class="zform" hidden>
+    <label>Into a new folder <input id="unzipdest" type="text" autocomplete="off" maxlength="200"></label>
+    <p id="unzipmsg" class="muted"></p>
+    <p><button class="primary" id="unzipgo">Extract</button> <button type="button" id="unzipcancel">Cancel</button></p>
+  </form>
+  <p id="unzipclose" hidden><button type="button" id="unzipclose2">Close</button></p>
 </dialog>
 
 <dialog id="usagedlg" aria-label="What is using space">
