@@ -103,7 +103,7 @@ try:
     open(f, "w").write("\n".join(lines) + "\n")
     open(other, "w").write("other\n")
     r = cl.get("/api/fs/history", params={**Q, "path": f})
-    check(r.status_code == 403 and "sudo" in r.json()["detail"], f"without sudo: refused: {r.status_code}")
+    check(r.status_code == 200 and r.json()["copies"] == [] and r.json()["sudo"] is False, f"without sudo: the account's own versions (none yet; 7.9.120): {r.status_code}")
     cl.post("/api/fs/sudo", params=Q, json={"on": True, "password": PW[U1]})
     r = cl.get("/api/fs/history", params={**Q, "path": f})
     check(r.status_code == 200 and r.json()["copies"] == [] and r.json()["keep"] == fs.KEEP_COPIES, f"none kept yet: {r.text[:200]}")
@@ -127,7 +127,7 @@ try:
     check(len(d["hunks"]) == 3 and rows[0]["an"] == 2 and sum(1 for x in rows if x["op"] == "same") < 25, f"apart changes, apart hunks, three lines around: {len(d['hunks'])}")
     r = cl.get("/api/fs/history/diff", params={**Q, "path": f, "id": cps[0]["id"]})
     check(r.json()["same"] is False, "the newest copy differs from now too (it is the version before the last save)")
-    for bad, code in (("../../etc/shadow", 400), ("20000101-000000", 404), ("", 400)):
+    for bad, code in (("../../etc/shadow", 400), ("s20000101-000000", 404), ("20000101-000000", 400), ("", 400)):
         r = cl.get("/api/fs/history/copy", params={**Q, "path": f, "id": bad})
         check(r.status_code in (code, 422), f"version {bad!r}: refused: {r.status_code}")
     r = cl.get("/api/fs/history/copy", params={**Q, "path": f, "id": first})

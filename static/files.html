@@ -86,6 +86,7 @@
   .ehist { display: flex; flex-direction: column; min-height: 0; flex: 1; }
   .ehhead { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; }
   .ehhead .edgap { flex: 1; }
+  .ehcmp { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font: 13px system-ui, sans-serif; border-bottom: 1px solid var(--line); }
   .ehbody { display: grid; grid-template-columns: 220px 1fr; gap: 10px; min-height: 0; flex: 1; height: 60vh; }
   .ehlist { list-style: none; margin: 0; padding: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .ehlist li button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
@@ -245,7 +246,7 @@
   <div class="edbar">
     <span class="edname"><span id="etitle"></span><span id="edirty" hidden title="Not saved yet">●</span></span>
     <span class="edgap"></span>
-    <button id="ehistbtn" type="button" title="Earlier versions kept before saves with sudo" hidden>History</button>
+    <button id="ehistbtn" type="button" title="Earlier versions of this file, kept each time it is saved" hidden>History</button>
     <button id="efind" type="button" title="Find and replace (Ctrl+F)">Find</button>
     <button id="ebig" type="button" title="Use the whole window">Expand</button>
     <button id="esave" type="button" class="primary" title="Save (Ctrl+S)">Save</button>

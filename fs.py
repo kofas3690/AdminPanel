@@ -307,6 +307,8 @@ def run(c, argv, timeout=840, limit=20000):     # 7.9.16: under the 900 s nginx 
         stdin.close()
         out_t = out.read().decode("utf-8", "replace")[:limit]
         err_t = err.read().decode("utf-8", "replace")[:20000]
+        if su is not None:                           # 7.9.120: not sudo's own password prompt in what is shown
+            err_t = re.sub(r"^\[sudo\] password for [^:\n]*: ?", "", err_t)
         code = chan.recv_exit_status()
     except Exception as e:
         if isinstance(e, BROKEN):
@@ -812,7 +814,7 @@ def read_text(path: str, request: Request,
     safe = sudo_on(c)                                # 7.9.112: what saving it will do
     chk = checker(real) if safe else None
     return {"text": text, "version": version_of(st), "check": chk[1] if chk else "", "check_when": chk[0] if chk else "",
-            "backup": bool(safe and not _mine(c, st.st_uid)), "backups": BACKUPS}
+            "backup": True, "backups": store_of(c)[1]}
 
 
 class WriteBody(BaseModel):
@@ -866,20 +868,28 @@ def _fstab_errors(text):
     return int(m.group(1)) + int(m.group(2)) if m else 1
 
 
+# 7.9.120: versions of every file saved in the editor, not only system files saved with sudo. With sudo on they go to
+# BACKUPS (root's); without, to the account's own VERSIONS folder in its home (0700, the account's only), so it can list,
+# compare and restore them itself. The last KEEP_COPIES of each file are kept in each place.
+VERSIONS = ".local/share/adminpanel-versions"
+
+
+def store_of(c):
+    """(letter, folder) of where a save now keeps the old version: s (system, with sudo) or p (personal)."""
+    return ("s", BACKUPS) if sudo_on(c) else ("p", posixpath.join(c.home, VERSIONS))
+
+
 def _backup(c, p):
-    """A copy of the old version in BACKUPS; its path, or "" when it could not be made."""
+    """A copy of the old version; its path, or "" when it could not be made."""
+    _, where = store_of(c)
+    if p.startswith(where + "/") or p.startswith(BACKUPS + "/"):
+        return ""                                    # a kept version itself is not kept again
     name = p.lstrip("/").replace("/", "%") + "." + time.strftime("%Y%m%d-%H%M%S")
     script = ('umask 077; mkdir -p "$1" && chmod 700 "$1" && cp -p -- "$2" "$1/$3" && chmod 600 "$1/$3" && '
               'ls -1t "$1" | grep -F -- "$4." | tail -n +' + str(KEEP_COPIES + 1) + ' | while IFS= read -r f; do rm -f -- "$1/$f"; done')
-    code, _, _ = run(c, ["/bin/sh", "-c", script, "sh", BACKUPS, p, name, p.lstrip("/").replace("/", "%")], timeout=60)
-    return f"{BACKUPS}/{name}" if code == 0 else ""
+    code, _, _ = run(c, ["/bin/sh", "-c", script, "sh", where, p, name, p.lstrip("/").replace("/", "%")], timeout=60)
+    return f"{where}/{name}" if code == 0 else ""
 
-
-def _mine(c, uid):
-    try:
-        return pwd.getpwnam(c.user).pw_uid == uid
-    except KeyError:
-        return False
 
 
 @router.put("/write")
@@ -915,8 +925,7 @@ def write_text(body: WriteBody, request: Request,
                 elif not base_ok and chk[1] != "findmnt --verify":
                     note = f"{chk[1]} already found a problem before this change, so it did not stop this save:\n{base_text}"
                     chk = None
-            if safe and not _mine(c, st.st_uid):
-                backup = _backup(c, p)
+            backup = _backup(c, p)                   # 7.9.120: every save keeps the old version
             old = None
             if chk and chk[0] == "post":
                 with s.open(p, "rb") as f:
@@ -978,25 +987,27 @@ def write_text(body: WriteBody, request: Request,
 # as it is now (difflib, on the panel), and read so the editor can put one back. Putting one back is an ordinary save,
 # so it is checked like any other and the version it replaces is kept too. BACKUPS is root's only: sudo is needed.
 STAMP_RE = re.compile(r"^\d{8}-\d{6}$")
+VID_RE = re.compile(r"^[sp]\d{8}-\d{6}$")             # 7.9.120: s (with sudo, BACKUPS) or p (the account's own) + stamp
 
 
 def _copies_of(c, p):
+    """Both places (the system one only with sudo), newest first: [{id, when, size, where}]."""
     enc = p.lstrip("/").replace("/", "%")
-    script = 'cd "$1" 2>/dev/null || exit 0; for f in "$2".*; do [ -f "$f" ] && stat -c "%s %n" -- "$f"; done; exit 0'
-    code, out, err = run(c, ["/bin/sh", "-c", script, "sh", BACKUPS, enc], timeout=30)
+    script = 'for d in "$@"; do (cd "$d" 2>/dev/null && for f in "$0".*; do [ -f "$f" ] && echo "$d $(stat -c "%s" -- "$f") $f"; done); done; exit 0'
+    places = [("p", posixpath.join(c.home, VERSIONS))] + ([("s", BACKUPS)] if sudo_on(c) else [])
+    code, out, err = run(c, ["/bin/sh", "-c", script, enc] + [d for _, d in places], timeout=30)
+    letter = {d: k for k, d in places}
     rows = []
     for ln in out.splitlines():
-        size, _, name = ln.partition(" ")
-        stamp = name[len(enc) + 1:] if name.startswith(enc + ".") else ""
-        if size.isdigit() and STAMP_RE.match(stamp):
-            when = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S")))
-            rows.append({"id": stamp, "when": when, "size": int(size)})
-    return enc, sorted(rows, key=lambda r: r["id"], reverse=True)
-
-
-def _need_sudo(c):
-    if not sudo_on(c):
-        raise HTTPException(403, "Earlier versions are kept where only root can read them: turn on sudo first.")
+        for d, k in letter.items():
+            if ln.startswith(d + " "):
+                size, _, name = ln[len(d) + 1:].partition(" ")
+                stamp = name[len(enc) + 1:] if name.startswith(enc + ".") else ""
+                if size.isdigit() and STAMP_RE.match(stamp):
+                    when = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S")))
+                    rows.append({"id": k + stamp, "when": when, "size": int(size), "where": "system" if k == "s" else "yours"})
+                break
+    return enc, sorted(rows, key=lambda r: (r["id"][1:], r["id"][0]), reverse=True)
 
 
 def _resolve(c, path):
@@ -1026,27 +1037,26 @@ def _text_of(c, path, limit):
 
 @router.get("/history")
 def history(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
-    """The kept copies of a file, newest first: [{id, when, size}]."""
-    _need_sudo(c)
+    """The kept versions of a file, newest first: [{id, when, size, where}] (where: yours, or system with sudo)."""
     p = _resolve(c, path)
     _, rows = _copies_of(c, p)
-    return {"path": p, "copies": rows, "where": BACKUPS, "keep": KEEP_COPIES}
+    return {"path": p, "copies": rows, "where": store_of(c)[1], "yours": posixpath.join(c.home, VERSIONS), "system": BACKUPS,
+            "sudo": sudo_on(c), "keep": KEEP_COPIES}
 
 
 def _copy_path(c, path, cid):
-    if not STAMP_RE.match(cid or ""):
+    if not VID_RE.match(cid or ""):
         raise HTTPException(400, "Not a kept version")
     p = _resolve(c, path)
     enc, rows = _copies_of(c, p)
     if not any(r["id"] == cid for r in rows):
-        raise HTTPException(404, "That version is no longer kept")
-    return p, f"{BACKUPS}/{enc}.{cid}"
+        raise HTTPException(404, "That version is no longer kept" + ("" if sudo_on(c) or cid[0] == "p" else " (versions kept with sudo need sudo)"))
+    return p, f"{BACKUPS if cid[0] == 's' else posixpath.join(c.home, VERSIONS)}/{enc}.{cid[1:]}"
 
 
 @router.get("/history/copy")
 def history_copy(path: str, id: str, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
     """The text of one kept version, to put back in the editor."""
-    _need_sudo(c)
     p, cp = _copy_path(c, path, id)
     text = _text_of(c, cp, MAX_EDIT)
     audit(panel_user, request.client.host, "fs_history_read", target=who(c), path=p, version=id)
@@ -1054,13 +1064,13 @@ def history_copy(path: str, id: str, request: Request, c: Conn = Depends(conn_de
 
 
 @router.get("/history/diff")
-def history_diff(path: str, id: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
-    """That version against the file as it is now, side by side: hunks of rows {op: same|del|add|chg, a, b, an, bn}
-    (a and an: that version; b and bn: now), with 3 lines around each change."""
+def history_diff(path: str, id: str, against: str = "", c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """That version against the file as it is now (or, 7.9.120, against another kept version), side by side: hunks of rows
+    {op: same|del|add|chg, a, b, an, bn} (a and an: that version; b and bn: now, or the other one), 3 lines around each change."""
     import difflib
-    _need_sudo(c)
     p, cp = _copy_path(c, path, id)
-    old, new = _text_of(c, cp, MAX_EDIT * 4).splitlines(), _text_of(c, p, MAX_EDIT * 4).splitlines()
+    other = _copy_path(c, path, against)[1] if against else p
+    old, new = _text_of(c, cp, MAX_EDIT * 4).splitlines(), _text_of(c, other, MAX_EDIT * 4).splitlines()
     hunks, added, removed = [], 0, 0
     for group in difflib.SequenceMatcher(None, old, new, autojunk=False).get_grouped_opcodes(3):
         rows = []
@@ -1079,7 +1089,7 @@ def history_diff(path: str, id: str, c: Conn = Depends(conn_dep), panel_user: st
         hunks.append(rows)
         if sum(len(h) for h in hunks) > 4000:
             break
-    return {"path": p, "id": id, "same": not hunks, "added": added, "removed": removed, "hunks": hunks}
+    return {"path": p, "id": id, "against": against, "same": not hunks, "added": added, "removed": removed, "hunks": hunks}
 
 
 # ---------------- 7.9.114: finding files ----------------

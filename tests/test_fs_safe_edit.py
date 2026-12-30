@@ -112,12 +112,13 @@ try:
     mine = f"/home/{U1}/notes.txt"
     open(mine, "w").write("one\n"); shutil.chown(mine, U1, U1)
     r = wr(mine, "two\n")
-    check(r.status_code == 200 and r.json()["backup"] == "" and r.json()["checked"] == "", f"without sudo: as before: {r.text[:200]}")
+    check(r.status_code == 200 and r.json()["backup"].startswith(f"/home/{U1}/" + fs.VERSIONS + "/") and r.json()["checked"] == "",
+          f"without sudo: not checked, the old version kept in the account's own folder (7.9.120): {r.text[:200]}")
     shutil.rmtree(fs.BACKUPS, ignore_errors=True)
 
     cl.post("/api/fs/sudo", params=Q, json={"on": True, "password": PW[U1]})
     r = wr(mine, "three\n")
-    check(r.status_code == 200 and r.json()["backup"] == "", "with sudo, the account's own file: no copy")
+    check(r.status_code == 200 and r.json()["backup"].startswith(fs.BACKUPS + "/"), "with sudo, its own file too: kept in the system place (7.9.120)")
     plain = "/etc/ap-safe-test.conf"
     open(plain, "w").write("old text\n")
     d = rd(plain)

@@ -690,6 +690,7 @@ function showHistory(on) {
   if (!on) HIST = { id: "", text: "" };
 }
 function when(t) { return new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); }
+let HCOPIES = [];
 async function openHistory() {
   const e = S.editing;
   if (!e) return;
@@ -700,31 +701,40 @@ async function openHistory() {
   const r = await A(U("history", { path: e.path }));
   if (!r.ok) { $("ehdiff").replaceChildren(el("div", await errText(r), "empty")); return; }
   const h = await r.json();
-  $("ehsub").textContent = `the last ${h.keep} saves with sudo, kept in ${h.where}`;
-  if (!h.copies.length) { $("ehdiff").replaceChildren(el("div", "No earlier version is kept yet. One is kept each time this file is saved with sudo.", "empty")); return; }
+  HCOPIES = h.copies;
+  $("ehsub").textContent = `the last ${h.keep} saves are kept, in ${h.yours} (yours)` + (h.sudo ? ` and ${h.system} (saves with sudo)` : "; turn on sudo to see versions saved with sudo too");
+  if (!h.copies.length) { $("ehdiff").replaceChildren(el("div", "No earlier version is kept yet. One is kept each time this file is saved here.", "empty")); return; }
   for (const cp of h.copies) {
     const li = el("li"), b = el("button");
-    b.type = "button"; b.append(document.createTextNode(when(cp.when)), el("small", fmtSize(cp.size)));
-    b.onclick = () => { for (const x of $("ehlist").querySelectorAll("button")) x.classList.toggle("on", x === b); showDiff(cp); };
+    b.type = "button"; b.append(document.createTextNode(when(cp.when)), el("small", fmtSize(cp.size) + (cp.where === "system" ? " \u00b7 saved with sudo" : "")));
+    b.onclick = () => { for (const x of $("ehlist").querySelectorAll("button")) x.classList.toggle("on", x === b); showDiff(cp, ""); };
     li.append(b); $("ehlist").append(li);
   }
   $("ehlist").querySelector("button").click();
 }
-async function showDiff(cp) {
+async function showDiff(cp, against) {
   const e = S.editing;
   HIST = { id: cp.id, text: "" };
   $("ehrestore").hidden = true;
   $("ehdiff").replaceChildren(el("div", "Comparing\u2026", "empty"));
-  const r = await A(U("history/diff", { path: e.path, id: cp.id }));
+  const r = await A(U("history/diff", against ? { path: e.path, id: cp.id, against } : { path: e.path, id: cp.id }));
   if (HIST.id !== cp.id) return;
   if (!r.ok) { $("ehdiff").replaceChildren(el("div", await errText(r), "empty")); return; }
   const d = await r.json();
-  $("ehrestore").hidden = d.same;
-  if (d.same) { $("ehdiff").replaceChildren(el("div", "This version is the same as the file now.", "empty")); return; }
+  $("ehrestore").hidden = d.same && !against;
+  // 7.9.120: compare with the file now, or with another kept version
+  const pick = el("select"); pick.setAttribute("aria-label", "Compare with");
+  const o0 = el("option", "the file now"); o0.value = ""; pick.append(o0);
+  for (const x of HCOPIES) if (x.id !== cp.id) { const o = el("option", when(x.when)); o.value = x.id; pick.append(o); }
+  pick.value = against;
+  pick.onchange = () => showDiff(cp, pick.value);
+  const other = against ? when(HCOPIES.find((x) => x.id === against).when) : "Now";
+  const bar = el("div", undefined, "ehcmp"); bar.append("Compare with ", pick);
+  if (d.same) { $("ehdiff").replaceChildren(bar, el("div", against ? "These two versions are the same." : "This version is the same as the file now.", "empty")); return; }
   const t = el("table"), head = el("tr"), cols = el("colgroup");
   for (const w of ["3.4em", "", "3.4em", ""]) { const c = el("col"); if (w) c.style.width = w; cols.append(c); }
   t.append(cols);
-  head.append(el("th", ""), el("th", `${when(cp.when)} (${d.removed} line${d.removed === 1 ? "" : "s"} not in now)`), el("th", ""), el("th", `Now (${d.added} line${d.added === 1 ? "" : "s"} not in that version)`));
+  head.append(el("th", ""), el("th", `${when(cp.when)} (${d.removed} line${d.removed === 1 ? "" : "s"} not in the other)`), el("th", ""), el("th", `${other} (${d.added} line${d.added === 1 ? "" : "s"} not in this version)`));
   const thead = el("thead"); thead.append(head); t.append(thead);
   const body = el("tbody");
   d.hunks.forEach((rows, i) => {
@@ -736,7 +746,7 @@ async function showDiff(cp) {
     }
   });
   t.append(body);
-  $("ehdiff").replaceChildren(t);
+  $("ehdiff").replaceChildren(bar, t);
 }
 $("ehistbtn").onclick = () => ($("ehist").hidden ? openHistory() : (showHistory(false), editor().focus()));
 $("ehback").onclick = () => { showHistory(false); editor().focus(); };
@@ -1263,6 +1273,7 @@ $("main").addEventListener("contextmenu", (e) => {
     const items = [];
     if (one) items.push(["Open", () => openEntry(sel[0])]);
     if (one && sel[0].type === "file") items.push(["Edit", () => openEditor(sel[0].name)], ["Download", () => download(sel[0].name)], ["Copy download link", () => copyLink(sel[0].name)]);
+    if (one && sel[0].type === "file") items.push(["Versions\u2026", async () => { await openEditor(sel[0].name); if ($("editor").open && !$("ehistbtn").hidden) openHistory(); }]);
     items.push("-", ["Cut", () => clipSet("cut")], ["Copy", () => clipSet("copy")]);
     if (S.clip && S.clip.user === S.user && one && isDirEntry(sel[0])) items.push(["Paste into folder", async () => { await go(join(S.path, sel[0].name)); paste(); }]);
     items.push("-");
