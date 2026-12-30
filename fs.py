@@ -1346,6 +1346,45 @@ def reload_service(body: ReloadBody, request: Request, c: Conn = Depends(conn_de
     return {"ok": False, "unit": unit, "state": state, "log": log or (err.strip()[-2000:]), "message": msg}
 
 
+# ---------------- 7.9.117: old rotated logs ----------------
+# Copies logrotate has already set aside in /var/log: compressed (.gz, .xz, .bz2, .zst) and numbered (syslog.1, auth.log.2.gz)
+# ones, and .old. The logs being written are never touched. Measured as the account (or root, with sudo); removing them
+# needs sudo. The other ways to free space (package cache, journal, old kernels, Docker ...) have their own pages and tools,
+# and the Space dialog uses those.
+ROTATED_EXPR = ["(", "-name", "*.gz", "-o", "-name", "*.xz", "-o", "-name", "*.bz2", "-o", "-name", "*.zst", "-o",
+                "-regex", r".*\.[0-9]+", "-o", "-name", "*.old", ")"]
+
+
+def _rotated(c):
+    script = '{ "$@" 2>&1 1>&3 3>&- | grep -c . >&2; } 3>&1 | head -c 200000; exit 0'
+    argv = ["timeout", "60", "find", "-P", "/var/log", "-xdev", "-type", "f"] + ROTATED_EXPR + ["-printf", "%s\\n"]
+    code, out, err = run(c, ["/bin/sh", "-c", script, "sh"] + argv, timeout=90, limit=210000)
+    sizes = [int(x) for x in out.split() if x.isdigit()]
+    denied = int(err.strip().splitlines()[-1]) if err.strip() and err.strip().splitlines()[-1].isdigit() else 0
+    return len(sizes), sum(sizes), denied
+
+
+@router.get("/rotated")
+def rotated(c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """{count, bytes, denied, sudo}: the old rotated logs in /var/log."""
+    n, size, denied = _rotated(c)
+    return {"count": n, "bytes": size, "denied": denied, "sudo": sudo_on(c)}
+
+
+@router.post("/rotated/clean")
+def rotated_clean(request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """Removes them (with sudo): {removed, freed}."""
+    if not sudo_on(c):
+        raise HTTPException(403, "Old logs in /var/log are root's: turn on sudo first.")
+    n, size, _ = _rotated(c)
+    code, _, err = run(c, ["find", "-P", "/var/log", "-xdev", "-type", "f"] + ROTATED_EXPR + ["-delete"], timeout=300)
+    n2, size2, _ = _rotated(c)
+    audit(panel_user, request.client.host, "fs_rotated_clean", target=who(c), removed=n - n2, freed=size - size2, ok=(code == 0))
+    if code != 0 and n2 == n:
+        raise HTTPException(400, _why(err) or "The old logs could not be removed")
+    return {"removed": n - n2, "freed": max(0, size - size2), "left": n2}
+
+
 # ---------------- uploading ----------------
 
 @router.put("/upload")

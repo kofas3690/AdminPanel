@@ -977,6 +977,83 @@ let USE = { path: "", busy: 0 };
 function openUsage(path) {
   $("usagedlg").showModal();
   measure(path || S.path);
+  loadTips();
+}
+
+/* 7.9.117: ways to free space. Each uses the panel's own tool for it (Free up space, Journal, Docker clean-up), so it is
+   done the same careful way as on those pages; old rotated logs are removed here, with sudo. Only those worth 1 MB. */
+let TIPS = 0;
+async function loadTips() {
+  const n = ++TIPS, box = $("utiprows");
+  $("utips").hidden = false; $("utipsum").textContent = "(looking\u2026)";
+  box.replaceChildren();
+  const tips = [];
+  const MB = 1024 * 1024;
+  const a = S.accounts.find((x) => x.user === S.user), sudo = !!(a && a.sudo);
+  const add = (t) => { if (t.bytes >= MB || t.always) tips.push(t); };
+  const act = (label, path, body, confirmText) => ({ label, run: async () => {
+    if (!confirm(confirmText)) return false;
+    const r = await A(path, { method: "POST", headers: JSON_H, body: JSON.stringify(body || {}) });
+    if (!r.ok) { alert(await errText(r)); return false; }
+    return true;
+  } });
+  const docker = A("/api/docker/cleanup").then((r) => (r.ok ? r.json() : null)).catch(() => null);   // can take long: added when it comes
+  const [fsr, rot] = await Promise.all([
+    A("/api/freespace").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    A(U("rotated")).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  if (n !== TIPS) return;
+  if (fsr) {
+    add({ title: "Package cache", why: "Downloaded packages already installed. They are downloaded again if ever needed.", bytes: fsr.apt_cache_bytes || 0,
+      ...act("Empty it", "/api/freespace/apt-clean", null, "Empty the package cache?") });
+    const rem = fsr.removable || [];
+    add({ title: `Packages nothing needs (${rem.length})`, why: "Usually old kernels: the one running and the newest stay.", bytes: rem.reduce((x, p) => x + (p.bytes || 0), 0),
+      ...act("Remove them", "/api/freespace/autoremove", null, `Remove ${rem.length} package${rem.length === 1 ? "" : "s"} nothing needs (${rem.slice(0, 6).map((p) => p.name).join(", ")}${rem.length > 6 ? "\u2026" : ""})?`) });
+    add({ title: "System journal", why: "Keep the last two weeks of logs, remove older ones.", bytes: fsr.journal_bytes || 0,
+      ...act("Keep 2 weeks", "/api/logclean/vacuum", { mode: "time", value: 14 }, "Remove journal entries older than two weeks?") });
+    add({ title: "Update kit folders", why: "Unpacked panel update kits, already applied.", bytes: fsr.kits_bytes || 0,
+      ...act("Empty them", "/api/freespace/kits-clean", null, "Empty the update kit folders?") });
+    add({ title: `Crash reports (${fsr.crash_count || 0})`, why: "Kept in /var/crash after a program crashed. Not needed once read or sent.", bytes: fsr.crash_bytes || 0,
+      ...act("Remove them", "/api/freespace/crash-clean", null, "Remove the crash reports?") });
+    const snaps = fsr.old_snaps || [];
+    add({ title: `Old snap versions (${snaps.length})`, why: "snapd keeps the previous version of each snap. The versions in use stay.", bytes: snaps.reduce((x, p) => x + (p.bytes || 0), 0),
+      ...act("Remove them", "/api/freespace/snap-old", null, "Remove the old snap versions?") });
+  }
+  if (rot) {
+    const t = { title: `Old rotated logs in /var/log (${rot.count.toLocaleString()})`, why: "Copies logrotate already set aside (.gz, .1, .old). The logs being written stay." +
+      (rot.denied && !sudo ? ` ${rot.denied} folders could not be read: turn on sudo to count them too.` : ""), bytes: rot.bytes };
+    if (sudo) Object.assign(t, act("Remove them", U("rotated/clean"), null, `Remove ${rot.count.toLocaleString()} old rotated logs from /var/log?`));
+    else t.note = "Turn on sudo to remove them";
+    add(t);
+  }
+  drawTips(tips, true);
+  const dk = await docker;
+  if (n !== TIPS) return;
+  if (dk && !dk.daemon_error) {
+    const imgs = dk.images || [], cache = (dk.build_cache && dk.build_cache.entries) ? dk.build_cache.size : 0;
+    add({ title: `Unused Docker images (${imgs.length})` + (cache ? " and build cache" : ""), why: "Not used by any container. Choose what goes on the Docker clean-up page.",
+      bytes: imgs.reduce((x, i) => x + (i.size || 0), 0) + cache, link: "/dockerclean.html" });
+  }
+  drawTips(tips, false);
+}
+function drawTips(tips, more) {
+  const box = $("utiprows");
+  box.replaceChildren();
+  tips.sort((x, y) => y.bytes - x.bytes);
+  const total = tips.reduce((x, t) => x + t.bytes, 0);
+  $("utipsum").textContent = (tips.length ? `(about ${fmtSize(total)})` : more ? "" : "(nothing worth cleaning)") + (more ? " (still measuring Docker\u2026)" : "");
+  for (const t of tips) {
+    const row = el("div", undefined, "utip"), txt = el("div");
+    txt.append(el("span", t.title), el("small", t.why));
+    let b;
+    if (t.link) { b = el("a", "Open"); b.href = t.link; b.className = "btn"; }
+    else if (t.run) {
+      b = el("button", t.label); b.type = "button";
+      b.onclick = async () => { b.disabled = true; b.textContent = "Working\u2026"; try { if (await t.run()) { loadTips(); measure(USE.path); } } finally { b.disabled = false; b.textContent = t.label; } };
+    } else b = el("span", t.note || "", "muted");
+    row.append(txt, el("b", fmtSize(t.bytes), "sz"), b);
+    box.append(row);
+  }
 }
 $("usagebtn").onclick = () => openUsage();
 $("uclose").onclick = () => $("usagedlg").close();
