@@ -623,7 +623,10 @@ function attach(host, opts) {
 
   function gotoLine() {
     const n = (d.defaultView || window).prompt("Go to line (1 to " + lines + ")", "");
-    const v = parseInt(n, 10);
+    goLine(parseInt(n, 10));
+  }
+
+  function goLine(v) {                     // 7.9.118: also for Find's "Open at line"
     if (!v || v < 1) return;
     const t = text();
     let i = 0;
@@ -825,6 +828,7 @@ function attach(host, opts) {
       paint();
       sync();
     },
+    goLine,
     markSaved() { saved = ta.value; if (ready && o.onChange) o.onChange(api); },
     focus() { focusText(); },
     find: openFind,

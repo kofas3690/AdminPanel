@@ -1101,6 +1101,8 @@ class FindBody(BaseModel):
     hidden: bool = False
     other_disks: bool = False
     empty: bool = False                                  # empty files and folders only
+    contains: str = Field(default="", max_length=200)    # 7.9.118: text inside the file (files only, not binary ones)
+    match_case: bool = False
 
 
 def find_argv(p, b):
@@ -1137,13 +1139,61 @@ def find_argv(p, b):
     if b.older_days:
         tests += ["-mmin", f"+{int(b.older_days * 1440)}"]
     tests += ["!", "-path", p]                      # not the folder itself
+    if b.contains:                                   # 7.9.118: files only, and not the very big ones
+        if b.kind == "dir":
+            raise HTTPException(400, "Folders have no text inside: choose Files")
+        tests += ["-type", "f", "-size", f"-{GREP_MAX_FILE + 1}c"]
+        return argv + ["("] + tests + [")", "-print0"]
     return argv + ["("] + tests + [")", "-printf", "%y\\t%s\\t%T@\\t%u\\t%p\\0"]
+
+
+# 7.9.118: searching inside files. find picks the files (as above, files only, at most GREP_MAX_FILE each), grep looks in
+# them for the text as it is (never a pattern), skips binary files, and gives at most GREP_PER_FILE lines of each.
+GREP_MAX_FILE = 10 * 1024 * 1024
+GREP_PER_FILE = 5
+GREP_FILES = 500
+
+
+def _grep(c, p, body, request, panel_user):
+    find = find_argv(p, body)[2:]                  # find ... -print0, without its own timeout (added below)
+    grep = ["grep", "-I", "-Z", "-n", "-H", "-F", "-m", str(GREP_PER_FILE)] + ([] if body.match_case else ["-i"])
+    script = ('p="$1"; shift; { { timeout ' + str(FIND_SECONDS) + ' "$@" | xargs -0 -r ' + " ".join(grep) + ' -e "$p" --; } 2>&1 1>&3 3>&- '
+              '| grep -c . >&2; } 3>&1 | head -c ' + str(FIND_BYTES) + "; exit 0")
+    t0 = time.time()
+    code, out, err = run(c, ["/bin/sh", "-c", script, "sh", body.contains] + find, timeout=FIND_SECONDS + 30, limit=FIND_BYTES + 1000)
+    took = round(time.time() - t0, 1)
+    files, order, matches, more = {}, [], 0, len(out) >= FIND_BYTES
+    for ln in out.split("\n"):
+        path, z, rest = ln.partition("\0")
+        if not z:
+            continue
+        num, _, text = rest.partition(":")
+        if not num.isdigit():
+            continue
+        if path not in files:
+            if len(order) >= GREP_FILES:
+                more = True
+                break
+            d, _, n = path.rpartition("/")
+            files[path] = {"path": path, "dir": d or "/", "name": n, "type": "file", "matches": []}
+            order.append(path)
+        files[path]["matches"].append({"line": int(num), "text": text[:300]})
+        matches += 1
+    denied = int(err.strip().splitlines()[-1]) if err.strip() and err.strip().splitlines()[-1].isdigit() else 0
+    audit(panel_user, request.client.host, "fs_find", target=who(c), path=p, contains=len(body.contains), found=len(order))
+    return {"path": p, "items": [files[x] for x in order], "matches": matches, "more": more, "denied": denied, "contains": body.contains,
+            "timed_out": took >= FIND_SECONDS - 1, "seconds": took, "most": GREP_FILES, "per_file": GREP_PER_FILE}
 
 
 @router.post("/find")
 def find(body: FindBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
-    """{path, items: [{path, dir, name, type, size, mtime, owner}], more, denied, timed_out, seconds}."""
+    """{path, items: [{path, dir, name, type, size, mtime, owner}], more, denied, timed_out, seconds}; with contains (7.9.118):
+    items are [{path, dir, name, type, matches: [{line, text}]}], plus matches and per_file."""
     p = clean(body.path)
+    if body.contains:
+        if "\n" in body.contains or "\0" in body.contains:
+            raise HTTPException(400, "Search for text on one line")
+        return _grep(c, p, body, request, panel_user)
     argv = find_argv(p, body)
     # matches on stdout (cut at FIND_BYTES), the number of folders it could not read on stderr
     script = '{ "$@" 2>&1 1>&3 3>&- | grep -c . >&2; } 3>&1 | head -c ' + str(FIND_BYTES) + "; exit 0"

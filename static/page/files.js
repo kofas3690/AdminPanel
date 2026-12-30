@@ -933,7 +933,9 @@ async function atResult(x, then) {                      // go to the result's fo
 }
 $("findform").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const body = { path: S.path, name: $("fname").value.trim(), kind: $("fkind").value, hidden: $("fhidden").checked, other_disks: $("fdisks").checked };
+  const body = { path: S.path, name: $("fname").value.trim(), kind: $("fkind").value, hidden: $("fhidden").checked, other_disks: $("fdisks").checked,
+    contains: $("fcontains").value, match_case: $("fcase").checked };
+  if (body.contains && body.kind === "any") body.kind = "file";
   const sz = $("fsize").value;
   if (sz === "empty") body.empty = true;
   else if (sz) { const [lo, hi] = sz.split("-"); if (lo) body.min_size = +lo; if (hi) body.max_size = +hi; }
@@ -949,7 +951,15 @@ $("findform").addEventListener("submit", async (e) => {
     if (d.more) notes.push(`only the first ${n.toLocaleString()} are shown: narrow the search`);
     if (d.timed_out) notes.push("it stopped after a minute, so not everything was looked at");
     if (d.denied) { const a = S.accounts.find((x) => x.user === S.user); notes.push(`${d.denied.toLocaleString()} folder${d.denied === 1 ? "" : "s"} could not be read` + (a && a.sudo ? "" : " (turn on sudo to look in them)")); }
+    if (d.contains) {                                   // 7.9.118: files with the text, and their lines
+      if (d.more) notes[0] = `only the first ${n.toLocaleString()} files are shown: narrow the search`;
+      $("fmsg").textContent = (n ? `"${d.contains}" in ${n.toLocaleString()} file${n === 1 ? "" : "s"} (${d.matches.toLocaleString()} line${d.matches === 1 ? "" : "s"}, at most ${d.per_file} per file), ${d.seconds} s`
+        : `"${d.contains}" was not found (${d.seconds} s)`) + (notes.length ? ". " + notes.join("; ") + "." : ". Binary files and files over 10 MB are not searched.");
+      drawGrep(d, body.match_case);
+      return;
+    }
     $("fmsg").textContent = (n ? `${n.toLocaleString()} found in ${d.seconds} s` : `Nothing found (${d.seconds} s)`) + (notes.length ? ". " + notes.join("; ") + "." : ".");
+    head(["Name", "Folder", "Size", "Changed", "Owner", ""]);
     const frag = document.createDocumentFragment();
     for (const x of d.items) {
       const tr = el("tr"), nm = el("td"), act = el("td", undefined, "fact");
@@ -971,6 +981,46 @@ $("findform").addEventListener("submit", async (e) => {
     $("ftable").hidden = !n;
   } finally { $("fgo").disabled = false; }
 });
+
+function marked(text, q, matchCase) {                  // the line, with the text found marked
+  const td = el("td", undefined, "ftext"), hay = matchCase ? text : text.toLowerCase(), needle = matchCase ? q : q.toLowerCase();
+  let i = 0;
+  for (;;) {
+    const j = needle ? hay.indexOf(needle, i) : -1;
+    if (j < 0) { td.append(text.slice(i)); break; }
+    td.append(text.slice(i, j), el("mark", text.slice(j, j + q.length)));
+    i = j + q.length;
+  }
+  return td;
+}
+async function openAtLine(x, line) {
+  await atResult(x, async () => { await openEditor(x.name); if (ED && $("editor").open) ED.goLine(line); });
+}
+function head(cols) { $("fhead").replaceChildren(...cols.map((c, i) => { const th = el("th", c); if (i === 2 && cols.length === 4) th.colSpan = 3; return th; })); }
+function drawGrep(d, matchCase) {
+  head(["Name", "Folder", "Found", ""]);
+  const frag = document.createDocumentFragment();
+  for (const x of d.items) {
+    const tr = el("tr"), nm = el("td"), act = el("td", undefined, "fact");
+    nm.append(icon(kindOf({ name: x.name, type: "file" })), x.name);
+    const dirTd = el("td", x.dir, "fdir"); dirTd.title = x.dir;
+    const btn = (label, title, fn) => { const b = el("button", label); b.type = "button"; b.title = title; b.onclick = fn; return b; };
+    act.append(btn("Show", "Go to its folder", () => atResult(x)), " ", btn("Open", "Open it at the first line found", () => openAtLine(x, x.matches[0].line)));
+    const info = el("td", `${x.matches.length}${x.matches.length >= d.per_file ? "+" : ""} line${x.matches.length === 1 ? "" : "s"}`); info.colSpan = 3; info.className = "muted";
+    tr.append(nm, dirTd, info, act);
+    frag.append(tr);
+    x.matches.forEach((m, k) => {
+      const h = el("tr", undefined, "fhit" + (k === x.matches.length - 1 ? " fhitlast" : ""));
+      h.title = "Open at line " + m.line;
+      h.onclick = () => openAtLine(x, m.line);
+      const t = marked(m.text, d.contains, matchCase); t.colSpan = 5;
+      h.append(el("td", String(m.line), "fln"), t);
+      frag.append(h);
+    });
+  }
+  $("frows").replaceChildren(frag);
+  $("ftable").hidden = !d.items.length;
+}
 
 /* ---------------- 7.9.115: what is using space ---------------- */
 let USE = { path: "", busy: 0 };

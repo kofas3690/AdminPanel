@@ -116,6 +116,13 @@
   #ftable td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: middle; }
   #ftable td.fdir { color: var(--muted); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #ftable td.fact { white-space: nowrap; text-align: right; }
+  #ftable tr:not(.fhit) > td:first-child { white-space: nowrap; }
+  #ftable tr.fhit td { border-top: 0; padding: 1px 8px 1px 34px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #ftable tr.fhit td.fln { padding-left: 34px; color: var(--muted); white-space: nowrap; width: 1%; }
+  #ftable tr.fhit td.ftext { white-space: pre-wrap; word-break: break-all; padding-left: 8px; }
+  #ftable tr.fhit mark { background: color-mix(in srgb, var(--accent) 40%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+  #ftable tr.fhit { cursor: pointer; }
+  #ftable tr.fhit:last-of-type td, #ftable tr.fhitlast td { padding-bottom: 6px; }
   #ftable td.fact button { padding: 3px 9px; font-size: 12px; }
   #ftable tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   #usagedlg { width: min(1000px, 96vw); }
@@ -273,6 +280,7 @@
   <div class="fhead"><h2>Find below <span id="fwhere"></span></h2><span class="edgap"></span><button type="button" id="fclose">Close</button></div>
   <form id="findform" class="fform">
     <label class="fname">Name <input id="fname" type="text" placeholder="part of the name, or a pattern like *.log" autocomplete="off" maxlength="200"></label>
+    <label class="fname">Containing <input id="fcontains" type="text" placeholder="text inside the file (optional)" autocomplete="off" maxlength="200"></label>
     <label>Kind <select id="fkind"><option value="any">Files and folders</option><option value="file">Files</option><option value="dir">Folders</option></select></label>
     <label>Size <select id="fsize">
       <option value="">Any size</option><option value="empty">Empty</option><option value="1048576-">Over 1 MB</option><option value="104857600-">Over 100 MB</option>
@@ -280,12 +288,13 @@
     <label>Changed <select id="fage">
       <option value="">Any time</option><option value="n1">In the last day</option><option value="n7">In the last 7 days</option><option value="n30">In the last 30 days</option>
       <option value="o30">Not for 30 days</option><option value="o365">Not for a year</option></select></label>
+    <label class="fchk" title="Containing: upper and lower case must match"><input id="fcase" type="checkbox"> Match case</label>
     <label class="fchk"><input id="fhidden" type="checkbox"> Hidden too</label>
     <label class="fchk" title="Also look in disks and shares mounted below this folder"><input id="fdisks" type="checkbox"> Other disks too</label>
     <button class="primary" id="fgo">Find</button>
   </form>
   <p id="fmsg" class="muted fmsg"></p>
-  <div class="fres"><table id="ftable" hidden><thead><tr><th>Name</th><th>Folder</th><th>Size</th><th>Changed</th><th>Owner</th><th></th></tr></thead><tbody id="frows"></tbody></table></div>
+  <div class="fres"><table id="ftable" hidden><thead><tr id="fhead"><th>Name</th><th>Folder</th><th>Size</th><th>Changed</th><th>Owner</th><th></th></tr></thead><tbody id="frows"></tbody></table></div>
 </dialog>
 
 <dialog id="sudodlg" aria-label="Use sudo">
