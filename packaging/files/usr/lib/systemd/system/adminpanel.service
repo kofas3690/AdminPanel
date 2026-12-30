@@ -19,7 +19,8 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
-ProtectHostname=yes
+# 7.9.121: no ProtectHostname here. It gives the panel, and the sudo helpers it starts, a copy of the server's name taken
+# at start, so after a rename every page kept the old name until a restart. The panel's account can't set the name anyway.
 RestrictNamespaces=yes
 SystemCallArchitectures=native
 UMask=0077

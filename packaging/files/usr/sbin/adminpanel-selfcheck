@@ -300,6 +300,12 @@ if [ -n "$appid" ] && [ "$appid" != 0 ] && [ -r "/proc/$appid/status" ]; then
     else
         ok "the panel can use sudo (\"no new privileges\" is not set)"
     fi
+    # 7.9.121: a panel with its own copy of the server's name (ProtectHostname=yes) shows the old name after a rename
+    uts1=$(readlink /proc/1/ns/uts 2>/dev/null || true); utsp=$(readlink "/proc/$appid/ns/uts" 2>/dev/null || true)
+    if [ -n "$uts1" ] && [ -n "$utsp" ]; then
+        if [ "$uts1" = "$utsp" ]; then ok "the panel sees the server's name as it is ($(hostname 2>/dev/null || cat /etc/hostname))"
+        else note "the panel has its own copy of the server's name, so a rename shows only after: sudo systemctl restart adminpanel. If this stays after a restart, look for ProtectHostname=yes in: systemctl cat adminpanel"; fi
+    fi
 fi
 
 # Another program using apt (6.56.0; dnf on Fedora, 7.3.0): which one, in which terminal, and what to do. Only reads /proc.

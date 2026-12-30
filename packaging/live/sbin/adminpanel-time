@@ -14,6 +14,7 @@ SYSTEMD_RUN = "/usr/bin/systemd-run"
 DATE = "/usr/bin/date"
 TIME_SERVICES = ("chrony", "systemd-timesyncd", "ntpsec", "ntp", "openntpd")
 HOSTS = "/etc/hosts"
+HOSTNAME_FILE = "/etc/hostname"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 ZONE_RE = re.compile(r"[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}")
 LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
@@ -75,10 +76,26 @@ def fix_hosts(old, new):
     return True
 
 
+def current_name():
+    """The server's name as set (/etc/hostname), else the kernel's. 7.9.121: a panel started with ProtectHostname=yes gave
+    this helper the name from its own start, so a second rename left the first new name in /etc/hosts."""
+    try:
+        with open(HOSTNAME_FILE) as f:
+            for line in f:
+                n = line.split("#", 1)[0].strip().lower()
+                if n:
+                    if HOST_RE.fullmatch(n):
+                        return n
+                    break
+    except OSError:
+        pass
+    return socket.gethostname()
+
+
 def cmd_hostname(name):
     if len(name) > 253 or not HOST_RE.fullmatch(name):
         die("A hostname uses lower-case letters, digits and hyphens, in parts of up to 63 characters")
-    old = socket.gethostname()
+    old = current_name()
     run([HOSTNAMECTL, "set-hostname", name])
     print(json.dumps({"ok": True, "hostname": name, "hosts_updated": fix_hosts(old, name) if old != name else False}))
 
