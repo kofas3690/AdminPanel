@@ -6,19 +6,32 @@ shows it. It holds no password and has no root helper for this: what a push can 
 
 Restarting a service is the one step that needs root. It takes sudo to be on in the File manager when it is chosen, and
 adds one sudo rule, for this account and exactly `systemctl restart THAT.service`, checked by visudo before it is used.
-Administrators only, as all of /api/fs."""
-import base64, json, os, re
+Administrators only, as all of /api/fs.
+
+7.9.127: alerts. The panel can't read the account's files without a connection, but it can read the journal, where the
+program writes each result. It believes a line only from the user id of the account whose deploy it is (the journal records
+that itself), and only for a deploy this panel knows: one that was saved, or shown, here."""
+import base64, hashlib, json, os, re, subprocess, threading, time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 import fs, gitrepo
 from auth import current_user
 from audit import audit
 from fs import Conn, conn_dep
+from store import PersistentDict
 
 router = APIRouter(prefix="/api/fs/git/deploy")
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "deployer.py"), encoding="utf-8") as _f:
     SRC = _f.read()
 SELF = base64.b64encode(SRC.encode()).decode()
+PROG = hashlib.sha256(SRC.encode()).hexdigest()
+known = PersistentDict("deploys")                    # 7.9.127: id -> {root, account, uid, on, branch, run: {ok, step, why, to, t}, away: why or ""}
+marks = PersistentDict("deploys_seen")               # "journal": the time read up to
+JOURNALCTL = "/usr/bin/journalctl"
+LINE = re.compile(r"^(.*) \[([0-9a-f]{16}) (ok|pull|command|service|away|back) ([0-9a-f]{7,12}|-)\]$")
+READ_EVERY = 45
+_read = {"t": 0.0}
+_read_lock = threading.Lock()
 SERVICE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._-]{0,120}\.service$")
 ACCOUNT = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
@@ -62,11 +75,96 @@ def need_sudo(c, what):
         raise HTTPException(409, f"Turn on Use sudo in the File manager first: {what}")
 
 
+# ---------------- 7.9.127: alerts ----------------
+def remember(c, d):
+    """What the account's own files say of a deploy, for the alerts; one that is not there is forgotten."""
+    cfg = d["deploy"]
+    if not cfg:
+        if d["id"] in dict(known.items()):
+            del known[d["id"]]
+        return
+    r = (d["runs"] or [None])[0]
+    known[d["id"]] = {"root": cfg["root"], "account": c.user, "uid": d["uid"], "on": bool(cfg.get("on")), "branch": cfg["branch"],
+                      "run": {"ok": bool(r["ok"] or r.get("cleared")), "step": r["step"], "why": r["why"], "to": r["to"][:12], "t": r["t"]} if r else None,
+                      "away": (d["fetch"] or "no reason given") if d["away"] else ""}
+
+
+def take(entries, rows):
+    """Journal entries (json objects, oldest first) into the known deploys (changed in place); the ids that changed."""
+    changed = set()
+    for e in entries:
+        msg = e.get("MESSAGE")
+        m = LINE.match(msg) if isinstance(msg, str) else None
+        k = rows.get(m[2]) if m else None
+        if not k or str(e.get("_UID", "")) != str(k["uid"]):
+            continue
+        t, text = int(e.get("__REALTIME_TIMESTAMP", 0)) // 1000000, m[1].split(": ", 1)[-1]
+        if m[3] == "away":
+            k["away"] = text.split(": ", 1)[-1][:300] or "no reason given"
+        elif m[3] == "back":
+            k["away"] = ""
+        elif not k["run"] or t >= k["run"]["t"]:
+            ok = m[3] == "ok"
+            k["run"] = {"ok": ok, "step": "" if ok else m[3], "why": "" if ok else text.removeprefix("failed: ")[:300], "to": "" if m[4] == "-" else m[4], "t": t}
+        changed.add(m[2])
+    return changed
+
+
+def read_journal():
+    rows = dict(known.items())
+    if not rows:
+        return rows
+    with _read_lock:
+        now = time.time()
+        if now - _read["t"] < READ_EVERY:
+            return dict(known.items())
+        _read["t"] = now
+        since = marks.get("journal") or now - 86400
+        r = subprocess.run([JOURNALCTL, "-q", "--no-pager", "-o", "json", "--output-fields=MESSAGE,_UID", "-t", "adminpanel-deploy", "-n", "2000", f"--since=@{int(since) - 5}"],
+                           capture_output=True, text=True, errors="replace", timeout=20, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            return rows
+        entries = []
+        for ln in r.stdout.splitlines():
+            try:
+                entries.append(json.loads(ln))
+            except ValueError:
+                continue
+        rows = dict(known.items())                   # as it is now: a deploy may have been removed meanwhile
+        for i in take([e for e in entries if isinstance(e, dict)], rows):
+            known[i] = rows[i]
+        marks["journal"] = int(now)
+    return rows
+
+
+def alerts():
+    """For alerts.py: each deploy that is on and whose last run failed, or whose remote can't be reached for an hour."""
+    out = []
+    for i, k in sorted(read_journal().items()):
+        if not k["on"]:
+            continue
+        name = k["root"].rstrip("/").split("/")[-1] or "/"
+        where = f" It is in {k['root']}, of the account {k['account']}: Files, Git\u2026, Deploy."
+        r = k["run"]
+        if r and not r["ok"]:
+            what = {"pull": "The new commits were not pulled, and it runs as before.", "service": "The new files are there and the command ran."}.get(
+                r["step"], "The new files are there, but the command did not finish well. It is not tried again until there is another commit or you press Run again.")
+            out.append({"id": "deploy:" + i, "severity": "warning", "kind": "deploy", "repo": name, "title": f"The deploy of {name} failed",
+                        "detail": f"{r['why'].rstrip('.')}. {what}{where}", "link": "/files.html"})
+        if k["away"]:
+            out.append({"id": "deploy-away:" + i, "severity": "warning", "kind": "deploy", "repo": name, "title": f"{name} can't look for new commits",
+                        "detail": f"The remote could not be reached for an hour or more, so nothing new is deployed: {k['away'].rstrip('.')}.{where}", "link": "/files.html"})
+    return out
+
+
 @router.get("")
 def get(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
     root, _ = gitrepo.need_root(c, path)
     b, _ = gitrepo.status(c, root)
     d = ask(c, "get", root)
+    remember(c, d)
+    if d["deploy"] and d["prog"] != PROG:            # 7.9.127: set up by an earlier version: its program as it is now
+        ask(c, "refresh", SELF)
     return {**d, "branch": b["branch"], "upstream": b["upstream"], "sudo": fs.sudo_on(c) or c.user == "root", "account": c.user}
 
 
@@ -119,6 +217,7 @@ def put(body: DeployBody, request: Request, c: Conn = Depends(conn_dep), panel_u
         drop_rule(c, now["id"])
     audit(panel_user, request.client.host, "fs_git_deploy_set", target=c.user, path=root, branch=b["branch"], on=body.on, every=body.every,
           command=bool(command), service=service, ok=True)
+    remember(c, ask(c, "get", root))
     return {"ok": True}
 
 
@@ -129,7 +228,11 @@ class PathBody(BaseModel):
 
 @router.post("/remove")
 def remove(body: PathBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
-    root, _ = gitrepo.need_root(c, body.path)
+    path = fs.clean(body.path)
+    if any(x["root"] == path for x in ask(c, "gone")["gone"]):       # 7.9.127: its folder is gone, so there is no repository to ask
+        root = path
+    else:
+        root, _ = gitrepo.need_root(c, path)
     d = ask(c, "get", root)
     service = (d["deploy"] or {}).get("service", "")
     if service:
@@ -137,6 +240,8 @@ def remove(body: PathBody, request: Request, c: Conn = Depends(conn_dep), panel_
     ask(c, "remove", root)
     if service:
         drop_rule(c, d["id"])
+    if d["id"] in dict(known.items()):
+        del known[d["id"]]
     audit(panel_user, request.client.host, "fs_git_deploy_remove", target=c.user, path=root, ok=True)
     return {"ok": True}
 
@@ -152,6 +257,12 @@ def run(body: RunBody, request: Request, c: Conn = Depends(conn_dep), panel_user
     ask(c, "start", SELF, root, "again" if body.again else "now")
     audit(panel_user, request.client.host, "fs_git_deploy_run", target=c.user, path=root, again=body.again, ok=True)
     return {"ok": True}
+
+
+@router.get("/gone")
+def gone(c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """7.9.127: this account's deploys whose folder is not there any more: {gone: [{root, service}]}."""
+    return ask(c, "gone")
 
 
 @router.get("/log")

@@ -12,11 +12,14 @@ a sudo rule for exactly that command, which an administrator adds (deploys.py).
 - A command that fails, or is stopped at its time limit, is recorded with its output, and not tried again until there is
   another commit (or someone presses Run again). The files stay at the new commit.
 - One that was cut off (a restart of the server) runs again at the next check.
-The last KEEP runs are kept, with up to LOG_MOST of output each."""
+The last KEEP runs are kept, with up to LOG_MOST of output each.
+7.9.127: each result also goes to the journal, ending in [ID STEP COMMIT] (STEP is "ok" for one that worked); the panel reads
+them there for its alerts. So does a remote that can't be reached for AWAY seconds, and when it answers again."""
 import base64, fcntl, hashlib, json, os, re, shlex, signal, subprocess, sys, time
 
 KEEP = 20
 LOG_MOST = 200000
+AWAY = 3600
 MARK = "# AdminPanel deploy on push"
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, ".local/share/adminpanel-deploy")
@@ -124,11 +127,30 @@ def note(i, st, run):
     st.pop("pending", None)
     st.pop("now", None)
     save(path(i, ".state"), json.dumps(st))
+    tell(i, run["root"], "deployed " + run["to"][:7] if run["ok"] else "failed: " + run["why"], "ok" if run["ok"] else run["step"], run["to"])
+
+
+def tell(i, root, text, step, to=""):
+    """One line in the journal."""
+    line = " ".join(f"{root[:300]}: {text[:300]}".split()) + f" [{i} {step} {to[:12] or '-'}]"
     try:
-        subprocess.run(["logger", "-t", "adminpanel-deploy", "--", f"{run['root']}: " + ("deployed " + run["to"][:7] if run["ok"] else "failed: " + run["why"])[:300]],
-                       env=ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        subprocess.run(["logger", "-t", "adminpanel-deploy", "--", line], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def reached(i, st, root, ok):
+    """Whether the remote answered: told once when it has not for AWAY seconds, and once when it does again."""
+    if ok:
+        st["reached"] = int(time.time())
+        st.pop("away", None)
+        if st.pop("away_told", None):
+            tell(i, root, "the remote can be reached again", "back")
+        return
+    st.setdefault("away", int(time.time()))
+    if time.time() - st["away"] >= AWAY and not st.get("away_told"):
+        st["away_told"] = True
+        tell(i, root, "the remote can't be reached: " + st["fetch"], "away")
 
 
 def blocked(i, st, root, to, why):
@@ -245,9 +267,8 @@ def check(i, by="check", again=False):
     code, _, err = git(root, "fetch", "--quiet", "--no-recurse-submodules")
     said = "; ".join(re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@", r"\1", x) for x in err.splitlines() if x.strip())[:300]
     st["fetch"] = "" if code == 0 else said or "no reason given"
-    if code == 0:
-        st["reached"] = int(time.time())
-    elif not again:                                  # the remote can't be reached: shown as such, not a failed run each time
+    reached(i, st, root, code == 0)
+    if code and not again:                                  # the remote can't be reached: shown as such, not a failed run each time
         return save(path(i, ".state"), json.dumps(st))
     code, new, _ = git(root, "rev-parse", "--verify", "--quiet", "@{upstream}")
     if code:
@@ -267,6 +288,10 @@ def check(i, by="check", again=False):
     if again:
         st["pending"], st["pending_from"] = head, head
         return deploy(i, cfg, st, head, head, by)
+    last = (st.get("runs") or [{}])[0]
+    if last.get("step") == "pull" and not last.get("ok") and not last.get("cleared"):       # 7.9.127: what was in the way is gone
+        last["cleared"] = True
+        tell(i, root, "nothing is in the way of pulling any more", "ok", head)
     save(path(i, ".state"), json.dumps(st))
 
 
@@ -312,8 +337,18 @@ def main():
         r = subprocess.run(["crontab", "-l"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30) if cfg else None
         cron = bool(r) and any(x.endswith(MARK) and not x.lstrip().startswith("#") for x in r.stdout.splitlines())
         daemon = subprocess.run(["pgrep", "-x", "cron|crond"], capture_output=True).returncode == 0
-        return out({"id": i, "deploy": cfg, "runs": st.get("runs", []), "checked": st.get("checked", 0), "reached": st.get("reached", 0), "fetch": st.get("fetch", ""),
+        try:
+            with open(os.path.join(BASE, "run.py"), "rb") as f:
+                prog = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            prog = ""
+        return out({"id": i, "uid": os.getuid(), "prog": prog, "away": bool(st.get("away_told")), "deploy": cfg, "runs": st.get("runs", []), "checked": st.get("checked", 0), "reached": st.get("reached", 0), "fetch": st.get("fetch", ""),
                     "busy": busy, "now": st.get("now") if busy else None, "cron": cron and daemon, "daemon": daemon})
+    if a[:1] == ["refresh"]:                         # 7.9.127: the kept program as this panel has it
+        write_self(a[1])
+        return out({"ok": True})
+    if a[:1] == ["gone"]:                            # deploys whose folder is not there any more
+        return out({"gone": [{"root": c["root"], "service": c.get("service", "")} for c in configs() if not os.path.isdir(c["root"])]})
     if a[:1] == ["set"]:
         cfg = json.loads(a[2])
         i = id_of(cfg["root"])

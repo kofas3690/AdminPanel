@@ -1379,7 +1379,7 @@ async function loadGit(said) {
   const d = await r.json(), first = !g.d;
   if (n !== GSEQ) return;
   $("gclone").hidden = d.repo;                                                          // 7.9.125
-  if (!d.repo) { gsay(`${g.path} is not in a Git repository.`); return; }
+  if (!d.repo) { gsay(`${g.path} is not in a Git repository.`); deploysGone(); return; }
   g.d = d;
   const there = new Set(d.files.map((f) => f.path));
   // brand-new files start unticked, so a .env or a key is never committed by accident
@@ -1507,6 +1507,28 @@ $("gform").addEventListener("submit", async (e) => {
     await loadGit(`Committed ${plural(d.files, "file")} as ${d.id.slice(0, 7)}.`);
   } finally { if (GIT.d) gitTicks(); }
 });
+/* 7.9.127: deploys whose repository is not there any more, below Clone */
+async function deploysGone() {
+  $("gdgone").replaceChildren();
+  const g = GIT, r = await A(U("git/deploy/gone"));
+  if (!r.ok || GIT !== g) return;
+  const d = await r.json();
+  if (d.gone.length) $("gdgone").append(el("h3", "Deploys whose folder is gone"), el("p", "They still look for new commits, and fail. Remove them if the folder is not coming back.", "muted"));
+  for (const x of d.gone) {
+    const p = el("p", undefined, "ghrow"), b = el("button", "Remove\u2026", "danger");
+    b.type = "button";
+    b.onclick = async () => {
+      if (!confirm(`Remove the deploy of ${x.root}? Its settings, its history and its sudo rule go.`)) return;
+      b.disabled = true;
+      const q = await post("git/deploy/remove", { path: x.root });
+      b.disabled = false;
+      if (!q.ok) { gsay(await errText(q), true); return; }
+      gsay("Removed."); deploysGone();
+    };
+    p.append(el("span", x.root), b); $("gdgone").append(p);
+  }
+}
+
 /* 7.9.126: deploy on push */
 async function drawDeploy(show) {                    // show: the run to open (its time), "s": the settings, "new": the newest run
   const g = GIT, n = ++GSEQ;
@@ -1527,7 +1549,7 @@ async function drawDeploy(show) {                    // show: the run to open (i
   let want = null;
   if (d.busy) first = add(d.now ? d.now.subject || d.now.to.slice(0, 7) : "Looking at the remote", "Running now", () => d.now ? deployLog(d, d.now) : gitEmpty("Looking for new commits\u2026"));
   for (const x of d.runs) {
-    const b = add(x.subject || (x.step === "pull" ? "Not pulled" : x.to.slice(0, 7)), `${x.ok ? "Worked" : "Failed"} \u00b7 ${when(x.t)}`, () => deployLog(d, x));
+    const b = add(x.subject || (x.step === "pull" ? "Not pulled" : x.to.slice(0, 7)), `${x.ok ? "Worked" : x.cleared ? "Was in the way" : "Failed"} \u00b7 ${when(x.t)}`, () => deployLog(d, x));
     if (!first) first = b;
     if (show === x.t) want = b;
   }
@@ -1543,7 +1565,7 @@ async function deployLog(d, x) {
   const g = GIT, n = ++GSEQ, box = $("gdiff"), acts = el("div", undefined, "gacts"), again = el("button", "Run again"), out = el("div", undefined, "gl");
   again.type = "button"; again.onclick = () => deployRun(true, again);
   const live = d.busy && d.now && d.now.t === x.t;
-  box.replaceChildren(el("div", live ? "Running now" : x.ok ? "Worked" : "Failed", "gfile"),
+  box.replaceChildren(el("div", live ? "Running now" : x.ok ? "Worked" : x.cleared ? "Failed, and out of the way since" : "Failed", "gfile"),
     el("div", [live ? "" : x.why, x.to ? `Commit ${x.to.slice(0, 7)}${x.subject ? ": " + x.subject : ""}` : "", `${when(x.t)}${live ? "" : `, ${plural(x.seconds, "second")}`}${x.by && x.by !== "check" ? " (" + x.by + ")" : ""}`].filter(Boolean).join("\n"), "gmeta"));
   if (!d.busy && d.deploy) { acts.append(again); box.append(acts); }
   if (!live && !x.log) return;

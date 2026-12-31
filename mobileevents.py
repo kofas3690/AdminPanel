@@ -109,6 +109,8 @@ def classify(a):
             return t, "container", a.get("container"), "containers", None
     if kind == "auto-update":                 # 6.88.0: an automatic update was rolled back; opens the phone's Containers screen
         return "container_update_rolled_back", "container", a.get("container"), "containers", None
+    if kind == "deploy":                      # 7.9.127: a deploy on push failed, or can't reach its remote; web panel only
+        return ("deploy_remote_away" if aid.startswith("deploy-away:") else "deploy_failed"), "host", a.get("repo"), None, None
     if kind == "offsite":                     # 6.99.0: the copy of the backups to another server failed, or is 2 days old
         if aid == "offsite:restore-key":      # 7.1.0: the key that reads the backups back was kept over a day
             return "backup_restore_key_kept", "backup", None, "backups", None

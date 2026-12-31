@@ -274,6 +274,15 @@ def auto_update_alerts(cfg):
         return []
 
 
+def deploy_alerts(cfg):
+    """7.9.127: a deploy on push whose last run failed, or that can't reach its remote (deploys.py)."""
+    try:
+        import deploys
+        return deploys.alerts()
+    except Exception:
+        return []
+
+
 def container_backup_alerts(cfg):
     """6.94.0: a chosen container or stack whose scheduled backup failed (cbackups.py), until its next backup works."""
     try:
@@ -331,7 +340,7 @@ def service_memory_alerts(cfg):
 
 def scan():
     cfg = settings()
-    found = disk_alerts(cfg) + fill_alerts(cfg) + memory_alerts(cfg) + service_memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg) + container_backup_alerts(cfg) + offsite_alerts(cfg) + approval_alerts(cfg) + uptime_alerts(cfg) + hang_alerts(cfg)
+    found = disk_alerts(cfg) + fill_alerts(cfg) + memory_alerts(cfg) + service_memory_alerts(cfg) + failed_alerts(cfg) + smart_alerts(cfg) + cert_alerts(cfg) + reboot_alerts(cfg) + backup_alerts(cfg) + vpn_alerts(cfg) + clock_alerts(cfg) + fleet_clock_alerts(cfg) + image_update_alerts(cfg) + container_alerts(cfg) + auto_update_alerts(cfg) + container_backup_alerts(cfg) + offsite_alerts(cfg) + approval_alerts(cfg) + uptime_alerts(cfg) + hang_alerts(cfg) + deploy_alerts(cfg)
     active = [a for a in found if not a.get("muted")]
     active.sort(key=lambda a: (ORDER[a["severity"]], a["title"]))
     return cfg, active, [a for a in found if a.get("muted")]

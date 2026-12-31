@@ -14,12 +14,42 @@ def check(c, m):
         fails.append(m)
 
 import json
-import gitrepo, deploys
+import gitrepo, deploys, alerts, mobileevents
 js, html = open("static/page/files.js").read(), open("static/files.html").read()
 check('post("git/deploy"' in js and 'post("git/deploy/run"' in js and 'post("git/deploy/remove"' in js and 'id="gtabd"' in html, "the page has it")
 check(" deployer deploys " in open("packaging/build.sh").read() and "cron | cron-daemon" in open("packaging/build.sh").read() and "cronie" in open("packaging/rpm/build-rpm.sh").read(), "packaged, with cron")
 for a, want in (("myapp.service", 1), ("a@b.service", 1), ("x", 0), ("-x.service", 0), ("a b.service", 0), ("a,b.service", 0), ("a.service, ALL", 0), ("*.service", 0), ("a.service\n", 0)):
     check(bool(deploys.SERVICE.fullmatch(a)) == bool(want), f"a service: {a!r}")
+# 7.9.127: the journal's lines, and the alerts they make
+ID = "0123456789abcdef"
+def known(**k):
+    deploys.known[ID] = {"root": "/home/ama/my app", "account": "ama", "uid": 1001, "on": True, "branch": "main", "run": None, "away": "", **k}
+def says(msg, t, uid="1001", i=ID):
+    return {"MESSAGE": msg.replace("ID", i), "_UID": uid, "__REALTIME_TIMESTAMP": str(t * 1000000)}
+def after(*entries):
+    rows = dict(deploys.known.items())
+    deploys.take(list(entries), rows)
+    return rows[ID]
+known()
+fail = says("/home/ama/my app: failed: The command ended with status 7 [ID command 4f1c9a2b3c4d]", 100)
+check(after(fail)["run"] == {"ok": False, "step": "command", "why": "The command ended with status 7", "to": "4f1c9a2b3c4d", "t": 100}, "a failure read from the journal")
+check(after(fail, says("/home/ama/my app: deployed 4f1c9a2 [ID ok 4f1c9a2b3c4d]", 200))["run"]["ok"], "a later one that worked")
+check(after({**fail, "_UID": "1002"})["run"] is None and after({k: v for k, v in fail.items() if k != "_UID"})["run"] is None, "written by another account: not believed")
+check(deploys.take([says("x: failed: y [ID command -]", 1, i="f" * 16), says("no shape", 1), {"MESSAGE": [1, 2]}, {}], dict(deploys.known.items())) == set(), "unknown deploys and other lines: left out")
+a = after(says("/home/ama/my app: the remote can't be reached: ssh: no route [ID away -]", 5))
+check(a["away"] == "ssh: no route" and after(says("r: the remote can't be reached: x [ID away -]", 5), says("r: the remote can be reached again [ID back -]", 6))["away"] == "", "away, and back")
+deploys.read_journal, was_read = (lambda: dict(deploys.known.items())), deploys.read_journal
+known(run={"ok": False, "step": "command", "why": "The command ended with status 7", "to": "4f1c9a2b3c4d", "t": 100}, away="no route")
+al = alerts.deploy_alerts({})
+check([x["id"] for x in al] == ["deploy:" + ID, "deploy-away:" + ID] and al[0]["title"] == "The deploy of my app failed" and "status 7. The new files are there" in al[0]["detail"] and "account ama" in al[0]["detail"] and al[0]["severity"] == "warning", f"the alerts: {al}")
+check([mobileevents.classify(x)[:3] for x in al] == [("deploy_failed", "host", "my app"), ("deploy_remote_away", "host", "my app")] and "`deploy_failed`" in open("docs/mobile-api-v1.md").read(), "on the phone too")
+check(any(x["id"] == "deploy:" + ID for x in alerts.scan()[1]), "on the Alerts page")
+known(on=False, run={"ok": False, "step": "command", "why": "x", "to": "", "t": 1})
+check(alerts.deploy_alerts({}) == [], "none while it is off")
+del deploys.known[ID]
+deploys.read_journal = was_read
+check('U("git/deploy/gone")' in js and 'id="gdgone"' in html, "the page lists deploys whose folder is gone")
+
 check("/usr/sbin/nologin" not in deploys.SRC and "sudo" in deploys.SRC and deploys.SRC.count('"sudo"') == 1, "sudo in one place only")
 
 SSHD = shutil.which("sshd") or next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd") if os.path.exists(p)), "")
@@ -158,6 +188,22 @@ esac
                 return code, d
             time.sleep(0.2)
         return 0, d
+    # stand-ins for the journal: logger writes what journald would record, with the real user id
+    J = "/srv/ap-git-journal"
+    open(J, "w").close(); os.chmod(J, 0o666)
+    os.makedirs(f"{HOME}/.local/bin", exist_ok=True)
+    open(f"{HOME}/.local/bin/logger", "w").write(f"""#!/usr/bin/python3
+import json, os, sys, time
+assert sys.argv[1:4] == ["-t", "adminpanel-deploy", "--"]
+open("{J}", "a").write(json.dumps({{"MESSAGE": sys.argv[4], "_UID": str(os.getuid()), "__REALTIME_TIMESTAMP": str(int(time.time() * 1000000))}}) + "\\n")
+""")
+    os.chmod(f"{HOME}/.local/bin/logger", 0o755); subprocess.run(["chown", "-R", f"{U1}:{U1}", f"{HOME}/.local"], check=True)
+    open("/srv/ap-git-journalctl", "w").write(f"#!/bin/sh\ncat {J}\n"); os.chmod("/srv/ap-git-journalctl", 0o755)
+    deploys.JOURNALCTL = "/srv/ap-git-journalctl"
+    def alarm():
+        """The alerts from the journal alone, as the panel finds them with no connection."""
+        deploys._read["t"] = 0
+        return [x["id"].split(":")[0] + " " + x["detail"] for x in alerts.deploy_alerts({})]
     crontab = lambda: subprocess.run(["crontab", "-u", U1, "-l"], capture_output=True, text=True).stdout
     mine = "# my own\n5 4 * * * /bin/true 100%\n"
     subprocess.run(["crontab", "-u", U1, "-"], input=mine, text=True, check=True)
@@ -202,6 +248,14 @@ esac
     check(not d["runs"][0]["ok"] and d["runs"][0]["step"] == "command" and "status 7" in d["runs"][0]["why"] and open(f"{R}/a.txt").read() == "three\n", f"a command that fails: {d['runs'][0]}")
     code, d = look()
     check(len(d["runs"]) == 3, "not tried over and over")
+    # the panel hears of it from the journal alone
+    K = dict(deploys.known.items())[d["id"]]
+    deploys.known[d["id"]] = {**K, "run": None}
+    al = alarm()
+    check(len(al) == 1 and "status 7" in al[0] and U1 in al[0], f"an alert, from the journal: {al}")
+    g("config", "x.y", "z")                      # (keeps the repository as it was)
+    save(command="true"); look(again=True); deploys.known[d["id"]] = {**K, "run": {**K["run"], "ok": False}} if K["run"] else K
+    check(alarm() == [], "gone once a run works")
     # one that hangs, with a child; and a lot of output; and one that leaves something in the background
     cfgf = f"{B}/{d['id']}.json"
     save(command="(sleep 300; echo late > ../late) & sleep 300")
@@ -224,6 +278,10 @@ esac
     check(len(d["runs"]) == n + 1 and "not committed" in d["runs"][0]["why"] and open(f"{R}/a.txt").read() == "mine\n", f"changes not committed: said once, kept: {d['runs'][0]}")
     g("checkout", "-q", "--", "a.txt"); code, d = look()
     check(d["runs"][0]["ok"] and open(f"{R}/a.txt").read() == "four\n", "out of the way: deployed")
+    put("a.txt", "mine\n"); push("a.txt", "four b\n"); look()
+    check(any("not pulled" in x for x in alarm()), "in the way: an alert")
+    g("checkout", "-q", "--", "a.txt"); g("pull", "-q"); code, d = look()
+    check(d["runs"][0].get("cleared") and alarm() == [], f"pulled by hand instead: cleared: {d['runs'][0]}")
     put("b.txt", "b\n"); g("add", "-A"); g("commit", "-qm", "here"); push("c.txt", "c\n")
     h = g("rev-parse", "HEAD"); code, d = look()
     check("need a merge" in d["runs"][0]["why"] and g("rev-parse", "HEAD") == h, f"both sides moved: {d['runs'][0]['why']}")
@@ -235,10 +293,14 @@ esac
     os.rename(REM, REM + "x"); n = len(d["runs"])
     code, d = look()
     check(len(d["runs"]) == n and d["fetch"], f"the remote is away: shown, not a failed run each time: {d['fetch'][:80]}")
+    check(alarm() == [], "away for a moment: no alert")
+    stf = f"{B}/{d['id']}.state"; st = json.load(open(stf)); st["away"] -= 4000; open(stf, "w").write(json.dumps(st)); look(); look()
+    al = alarm()
+    check(len(al) == 1 and al[0].startswith("deploy-away ") and open(J).read().count(" away ") == 1, f"away for an hour: one alert: {al}")
     code, j = save(command="echo x", every=7)
     check(code == 400 and dep()["deploy"]["every"] == 1, f"and settings are not saved while it is: {j}")
     os.rename(REM + "x", REM); code, d = look()
-    check(d["fetch"] == "", "back again")
+    check(d["fetch"] == "" and alarm() == [], "back again")
     # cut off between the pull and the command
     stf = f"{B}/{d['id']}.state"; st = json.load(open(stf)); st["pending"] = g("rev-parse", "HEAD").strip(); st["pending_from"] = "0" * 40; open(stf, "w").write(json.dumps(st))
     code, d = look()
@@ -296,6 +358,17 @@ esac
     check(len(d["runs"]) == 20 and len([x for x in files if x.endswith(".log")]) <= 20, f"20 runs kept, and their output: {len(d['runs'])} {len(files)}")
     code, j = do("deploy/remove")
     check(code == 200 and os.listdir(B) == ["run.py"] and crontab() == mine and dep()["deploy"] is None, f"removed: nothing left but the program: {j} {os.listdir(B)}")
+    check(dict(deploys.known.items()) == {}, "and the panel forgets it")
+    # set up by an earlier version: its program is brought up to date when it is looked at
+    save(); open(f"{B}/run.py", "a").write("# old\n"); dep()
+    check(open(f"{B}/run.py").read() == deploys.SRC, "an older program is replaced")
+    # the repository's folder is gone
+    check(cl.get("/api/fs/git/deploy/gone", params=Q).json() == {"gone": []}, "none is gone")
+    os.rename(R, R + "-x")
+    check(cl.get("/api/fs/git/deploy/gone", params=Q).json()["gone"] == [{"root": R, "service": ""}], "its folder is gone: listed")
+    code, j = do("deploy/remove")
+    check(code == 200 and crontab() == mine and os.listdir(B) == ["run.py"], f"and can be removed: {code} {j}")
+    os.rename(R + "-x", R)
     check({a[2] for a, k in logged} >= {"fs_git_deploy_set", "fs_git_deploy_run", "fs_git_deploy_remove"} and "no good" not in str(logged), "audited, without the command")
     sshd.kill()
 finally:
