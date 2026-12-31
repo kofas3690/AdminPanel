@@ -28,7 +28,7 @@ PROG = hashlib.sha256(SRC.encode()).hexdigest()
 known = PersistentDict("deploys")                    # 7.9.127: id -> {root, account, uid, on, branch, run: {ok, step, why, to, t}, away: why or ""}
 marks = PersistentDict("deploys_seen")               # "journal": the time read up to
 JOURNALCTL = "/usr/bin/journalctl"
-LINE = re.compile(r"^(.*) \[([0-9a-f]{16}) (ok|pull|command|service|away|back) ([0-9a-f]{7,12}|-)\]$")
+LINE = re.compile(r"^(.*) \[([0-9a-f]{16}) (ok|pull|command|service|undone|away|back) ([0-9a-f]{7,12}|-)\]$")
 READ_EVERY = 45
 _read = {"t": 0.0}
 _read_lock = threading.Lock()
@@ -84,8 +84,10 @@ def remember(c, d):
             del known[d["id"]]
         return
     r = (d["runs"] or [None])[0]
+    b = (r or {}).get("back")
     known[d["id"]] = {"root": cfg["root"], "account": c.user, "uid": d["uid"], "on": bool(cfg.get("on")), "branch": cfg["branch"],
-                      "run": {"ok": bool(r["ok"] or r.get("cleared")), "step": r["step"], "why": r["why"], "to": r["to"][:12], "t": r["t"]} if r else None,
+                      "run": {"ok": bool(r["ok"] or r.get("cleared")), "step": "undone" if b and b["ok"] else r["step"],
+                              "why": r["why"] + (f" -- went back to {b['to'][:7]}" if b and b["ok"] else f" -- did not go back: {b['why']}" if b else ""), "to": r["to"][:12], "t": r["t"]} if r else None,
                       "away": (d["fetch"] or "no reason given") if d["away"] else ""}
 
 
@@ -147,10 +149,13 @@ def alerts():
         where = f" It is in {k['root']}, of the account {k['account']}: Files, Git\u2026, Deploy."
         r = k["run"]
         if r and not r["ok"]:
-            what = {"pull": "The new commits were not pulled, and it runs as before.", "service": "The new files are there and the command ran."}.get(
+            why, _, went = r["why"].partition(" -- ")         # 7.9.128: what became of going back
+            why = why.rstrip(".") + (f". It {went.rstrip('.')}" if went else "")
+            what = {"undone": "It runs as before. That commit is held until there is another one.",
+                    "pull": "The new commits were not pulled, and it runs as before.", "service": "The new files are there and the command ran."}.get(
                 r["step"], "The new files are there, but the command did not finish well. It is not tried again until there is another commit or you press Run again.")
-            out.append({"id": "deploy:" + i, "severity": "warning", "kind": "deploy", "repo": name, "title": f"The deploy of {name} failed",
-                        "detail": f"{r['why'].rstrip('.')}. {what}{where}", "link": "/files.html"})
+            out.append({"id": "deploy:" + i, "severity": "warning", "kind": "deploy", "repo": name, "title": f"The deploy of {name} failed" + (", and was undone" if r["step"] == "undone" else ""),
+                        "detail": f"{why}. {what}{where}", "link": "/files.html"})
         if k["away"]:
             out.append({"id": "deploy-away:" + i, "severity": "warning", "kind": "deploy", "repo": name, "title": f"{name} can't look for new commits",
                         "detail": f"The remote could not be reached for an hour or more, so nothing new is deployed: {k['away'].rstrip('.')}.{where}", "link": "/files.html"})
@@ -165,7 +170,7 @@ def get(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(curren
     remember(c, d)
     if d["deploy"] and d["prog"] != PROG:            # 7.9.127: set up by an earlier version: its program as it is now
         ask(c, "refresh", SELF)
-    return {**d, "branch": b["branch"], "upstream": b["upstream"], "sudo": fs.sudo_on(c) or c.user == "root", "account": c.user}
+    return {**d, "branch": b["branch"], "upstream": b["upstream"], "head": b["head"], "sudo": fs.sudo_on(c) or c.user == "root", "account": c.user}
 
 
 class DeployBody(BaseModel):
@@ -176,6 +181,7 @@ class DeployBody(BaseModel):
     command: str = Field(default="", max_length=5000)
     service: str = Field(default="", max_length=130)
     minutes: int = Field(default=10, ge=1, le=120)   # the command's time limit
+    undo: bool = False                               # 7.9.128: go back when the command or the restart fails
 
 
 @router.post("")
@@ -205,7 +211,7 @@ def put(body: DeployBody, request: Request, c: Conn = Depends(conn_dep), panel_u
         need_sudo(c, "restarting a service needs one sudo rule, and choosing another one changes it" if service else "it takes away the sudo rule for " + old["service"])
         if service:
             sc = add_rule(c, now["id"], service)
-    cfg = {"root": root, "branch": b["branch"], "on": body.on, "every": body.every, "command": command, "service": service, "minutes": body.minutes,
+    cfg = {"root": root, "branch": b["branch"], "on": body.on, "every": body.every, "command": command, "service": service, "minutes": body.minutes, "undo": body.undo,
            "systemctl": sc if service else ""}
     try:
         ask(c, "set", SELF, json.dumps(cfg))
@@ -248,14 +254,19 @@ def remove(body: PathBody, request: Request, c: Conn = Depends(conn_dep), panel_
 
 class RunBody(PathBody):
     again: bool = False
+    back: str = Field(default="", pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})?$")     # 7.9.128: the commit to go back to
+    release: bool = False                                                       # the held commit after all
 
 
 @router.post("/run")
 def run(body: RunBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
-    """Look now; again: run the command and the restart even without new commits."""
+    """Look now; again: run the command and the restart even without new commits; back: go back to an earlier commit;
+    release: pull the commit that is held."""
     root, _ = gitrepo.need_root(c, body.path)
-    ask(c, "start", SELF, root, "again" if body.again else "now")
-    audit(panel_user, request.client.host, "fs_git_deploy_run", target=c.user, path=root, again=body.again, ok=True)
+    if body.again + bool(body.back) + body.release > 1:
+        raise HTTPException(400, "One of these at a time")
+    ask(c, "start", SELF, root, *(["back", body.back] if body.back else ["again" if body.again else "release" if body.release else "now"]))
+    audit(panel_user, request.client.host, "fs_git_deploy_run", target=c.user, path=root, again=body.again, back=body.back[:12], release=body.release, ok=True)
     return {"ok": True}
 
 

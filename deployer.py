@@ -14,7 +14,10 @@ a sudo rule for exactly that command, which an administrator adds (deploys.py).
 - One that was cut off (a restart of the server) runs again at the next check.
 The last KEEP runs are kept, with up to LOG_MOST of output each.
 7.9.127: each result also goes to the journal, ending in [ID STEP COMMIT] (STEP is "ok" for one that worked); the panel reads
-them there for its alerts. So does a remote that can't be reached for AWAY seconds, and when it answers again."""
+them there for its alerts. So does a remote that can't be reached for AWAY seconds, and when it answers again.
+7.9.128: going back, by itself when a command or a restart fails (when chosen), or to an earlier run when asked. The branch is
+moved with `git reset --keep`, which never touches changes that are not committed (it refuses instead), then the command and
+the restart run again. The commit it went back from is held: it is not pulled again until the remote has yet another one."""
 import base64, fcntl, hashlib, json, os, re, shlex, signal, subprocess, sys, time
 
 KEEP = 20
@@ -124,10 +127,13 @@ def note(i, st, run):
             except OSError:
                 pass
     st["runs"] = st["runs"][:KEEP]
-    st.pop("pending", None)
-    st.pop("now", None)
+    for k in ("pending", "now", "back_to", "back_from"):
+        st.pop(k, None)
     save(path(i, ".state"), json.dumps(st))
-    tell(i, run["root"], "deployed " + run["to"][:7] if run["ok"] else "failed: " + run["why"], "ok" if run["ok"] else run["step"], run["to"])
+    b = run.get("back")
+    more = "" if not b else f" -- went back to {b['to'][:7]}" if b["ok"] else f" -- did not go back: {b['why']}"
+    tell(i, run["root"], "deployed " + run["to"][:7] if run["ok"] else "failed: " + run["why"][:180 if b else 300] + more[:110],
+         "ok" if run["ok"] else "undone" if b and b["ok"] else run["step"], run["to"])
 
 
 def tell(i, root, text, step, to=""):
@@ -198,6 +204,83 @@ def command(cfg, f, extra):
     return p.wait(), stopped
 
 
+def steps(cfg, f, old, new):
+    """The command, then the restart: ("", "") when both worked, or (which one did not, why)."""
+    say = lambda x: f.write((x + "\n").encode())
+    if cfg["command"]:
+        say("$ " + cfg["command"])
+        code, stopped = command(cfg, f, {"DEPLOY_OLD": old, "DEPLOY_NEW": new, "DEPLOY_BRANCH": cfg["branch"]})
+        if code or stopped:
+            why = stopped or f"The command ended with status {code}"
+            say("\n" + why)
+            return "command", why
+    if cfg["service"]:
+        say(f"$ systemctl restart {cfg['service']}")
+        sc = cfg.get("systemctl") or "/usr/bin/systemctl"
+        try:
+            r = subprocess.run(["sudo", "-n", sc, "restart", cfg["service"]], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=180)
+            why = r.stderr.strip()[:300] if r.returncode else ""
+            if r.returncode:
+                why = f"{cfg['service']} did not restart: " + (why or f"status {r.returncode}")
+            else:
+                time.sleep(5)
+                r = subprocess.run([sc, "is-active", cfg["service"]], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                if r.returncode:
+                    why = f"{cfg['service']} was restarted but is {r.stdout.strip() or 'not running'} 5 seconds later. Its log is on the Logs page."
+        except (OSError, subprocess.SubprocessError) as e:
+            why = f"{cfg['service']} did not restart: {str(e)[:200]}"
+        say(why or f"{cfg['service']} is running")
+        if why:
+            return "service", why
+    return "", ""
+
+
+def ancestor(root, a, b):
+    return bool(a) and git(root, "merge-base", "--is-ancestor", a, b)[0] == 0
+
+
+def last_good(st, root, old, new):
+    """The commit to go back to from new: the last one a run worked with, else the one before the pull."""
+    for r in st.get("runs", []):
+        if r.get("ok") and r.get("to") and r["to"] != new and ancestor(root, r["to"], new):
+            return r["to"]
+    return old
+
+
+def move_back(i, st, root, head, to, hold):
+    """The branch, and the files that differ, from head to an earlier commit; hold: the commit not to pull again. "" or why
+    not. Changes not committed are never touched. What is going on is saved first, so a cut-off one is finished later."""
+    before = st.get("held")
+    st.update(held=hold, back_to=to, back_from=head)
+    save(path(i, ".state"), json.dumps(st))
+    code, _, err = git(root, "-c", "submodule.recurse=false", "reset", "--quiet", "--keep", to)
+    if code == 0:
+        return ""
+    for k in ("held", "back_to", "back_from"):
+        st.pop(k, None)
+    if before:
+        st["held"] = before
+    if "not uptodate" in err.lower() or "would be overwritten" in err.lower():
+        return "it would write over changes that are not committed"
+    return "; ".join(err.splitlines())[:300] or "Git did not say why"
+
+
+def undo(i, cfg, st, f, new, old):
+    """After a run of new that failed: back to the last commit that worked: {to, ok, why}."""
+    root = cfg["root"]
+    to = last_good(st, root, old, new)
+    f.write(f"\nGoing back to {to[:7]}\n".encode())
+    if git(root, "rev-parse", "HEAD")[1] != new:
+        why = "the branch was moved during the run"
+    else:
+        why = move_back(i, st, root, new, to, new)
+    if not why:
+        _, why = steps(cfg, f, new, to)
+        why = why and f"the files are back at {to[:7]}, but: " + why
+    f.write((f"\nIt did not go back well: {why}\n" if why else f"\nBack at {to[:7]}\n").encode())
+    return {"to": to, "ok": not why, "why": why}
+
+
 def deploy(i, cfg, st, old, new, by):
     t = int(time.time())
     while os.path.exists(path(i, f"-{t}.log")):
@@ -209,40 +292,40 @@ def deploy(i, cfg, st, old, new, by):
     begin = time.time()
     fd = os.open(path(i, f"-{t}.log"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb", buffering=0) as f:
-        say = lambda x: f.write((x + "\n").encode())
+        forward = old != new and ancestor(cfg["root"], old, new)
         if old != new:
             _, names, _ = git(cfg["root"], "diff", "--stat=100", old, new)
-            say(f"Pulled {old[:7]} to {new[:7]}\n{names[-4000:]}\n")
-        if cfg["command"]:
-            say("$ " + cfg["command"])
-            code, stopped = command(cfg, f, {"DEPLOY_OLD": old, "DEPLOY_NEW": new, "DEPLOY_BRANCH": cfg["branch"]})
-            if code or stopped:
-                run.update(ok=False, step="command", why=stopped or f"The command ended with status {code}")
-                say("\n" + run["why"])
-        if run["ok"] and cfg["service"]:
-            say(f"$ systemctl restart {cfg['service']}")
-            sc = cfg.get("systemctl") or "/usr/bin/systemctl"
-            try:
-                r = subprocess.run(["sudo", "-n", sc, "restart", cfg["service"]], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=180)
-                why = r.stderr.strip()[:300] if r.returncode else ""
-                if r.returncode:
-                    why = f"{cfg['service']} did not restart: " + (why or f"status {r.returncode}")
-                else:
-                    time.sleep(5)
-                    r = subprocess.run([sc, "is-active", cfg["service"]], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
-                    if r.returncode:
-                        why = f"{cfg['service']} was restarted but is {r.stdout.strip() or 'not running'} 5 seconds later. Its log is on the Logs page."
-            except (OSError, subprocess.SubprocessError) as e:
-                why = f"{cfg['service']} did not restart: {str(e)[:200]}"
-            if why:
-                run.update(ok=False, step="service", why=why)
-            say(why or f"{cfg['service']} is running")
+            f.write(f"{'Pulled' if forward else 'Went back from'} {old[:7]} to {new[:7]}\n{names[-4000:]}\n\n".encode())
+        step, why = steps(cfg, f, old, new)
+        if step:
+            run.update(ok=False, step=step, why=why)
+            if cfg.get("undo") and forward:
+                run["back"] = undo(i, cfg, st, f, new, old)
     run["seconds"] = int(time.time() - begin)
     note(i, st, run)
 
 
-def check(i, by="check", again=False):
-    """Looks for new commits and deploys them; again: the command and the restart, also without any."""
+def cant_go_back(cfg, st, to):
+    """Why this repository can't go back to a commit when asked, or ""."""
+    root = cfg["root"]
+    if to not in [r.get("to") for r in st.get("runs", []) if r.get("ok")]:
+        return "Only to a commit that an earlier run here worked with"
+    if git(root, "symbolic-ref", "--quiet", "--short", "HEAD")[1] != cfg["branch"]:
+        return f"Another branch than {cfg['branch']} is checked out"
+    head = git(root, "rev-parse", "HEAD")[1]
+    if head == to:
+        return "It is at that commit now. Use Run again."
+    if not ancestor(root, to, head):
+        return "That commit is not an earlier one of this branch any more"
+    code, n, _ = git(root, "rev-list", "--count", "@{upstream}..HEAD")
+    if code or n != "0":
+        return "There are commits here that are not on the remote, and going back would lose them. Push them first."
+    return ""
+
+
+def check(i, by="check", again=False, back="", release=False):
+    """Looks for new commits and deploys them; again: the command and the restart, also without any; back: go back to this
+    commit instead; release: the held commit may be pulled after all."""
     cfg = load(path(i, ".json"), None)
     if not cfg:
         return
@@ -258,6 +341,18 @@ def check(i, by="check", again=False):
         return blocked(i, st, root, "", "Git can't read the repository: " + (err.splitlines() or ["no reason given"])[0][:200])
     if st.get("pending") == head:                    # cut off between the pull and the end of the command
         return deploy(i, cfg, st, st.get("pending_from") or head, head, "cut off, so run again")
+    if st.get("back_to") == head:                    # 7.9.128: cut off after it went back, before the end of the command
+        return deploy(i, cfg, st, st["back_from"], head, "cut off, so run again")
+    if back:
+        why = cant_go_back(cfg, st, back)
+        if not why:
+            tip = git(root, "rev-parse", "--verify", "--quiet", "@{upstream}")[1]
+            why = move_back(i, st, root, head, back, tip or head)
+        if why:
+            return blocked(i, st, root, back, "Did not go back: " + why)
+        return deploy(i, cfg, st, head, back, by)
+    if release:
+        st.pop("held", None)
     _, branch, _ = git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
     if branch != cfg["branch"]:
         return blocked(i, st, root, "", f"Not pulled: the branch checked out is {branch or 'none'}, not {cfg['branch']}")
@@ -268,13 +363,16 @@ def check(i, by="check", again=False):
     said = "; ".join(re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@", r"\1", x) for x in err.splitlines() if x.strip())[:300]
     st["fetch"] = "" if code == 0 else said or "no reason given"
     reached(i, st, root, code == 0)
-    if code and not again:                                  # the remote can't be reached: shown as such, not a failed run each time
+    if code and not again:                           # the remote can't be reached: shown as such, not a failed run each time
         return save(path(i, ".state"), json.dumps(st))
     code, new, _ = git(root, "rev-parse", "--verify", "--quiet", "@{upstream}")
     if code:
         return blocked(i, st, root, "", f"Not pulled: {branch} does not follow a branch of a remote any more")
     _, behind, _ = git(root, "rev-list", "--count", "HEAD..@{upstream}")
-    if behind not in ("", "0"):
+    if behind == "0" or st.get("held") != new:
+        st.pop("held", None)                         # it is here (pulled by hand), or the remote has another one
+    held_back = bool(st.get("held"))
+    if behind not in ("", "0") and not held_back:
         st["pending"], st["pending_from"] = new, head
         save(path(i, ".state"), json.dumps(st))
         code, _, err = git(root, "-c", "submodule.recurse=false", "merge", "--ff-only", "--quiet", "@{upstream}")
@@ -327,7 +425,9 @@ def main():
     if a[:1] == ["tick"]:
         return tick()
     if a[:1] == ["check"] and len(a) >= 2 and re.fullmatch(r"[0-9a-f]{16}", a[1]):
-        return check(a[1], "check" if len(a) == 2 else "Run now" if a[2] == "now" else "Run again", len(a) > 2 and a[2] == "again")
+        how = a[2] if len(a) > 2 else ""
+        return check(a[1], {"": "check", "now": "Run now", "again": "Run again", "back": "Go back", "release": "Deploy anyway"}.get(how, how),
+                     how == "again", a[3] if how == "back" else "", how == "release")
     if a[:1] == ["get"]:
         i = id_of(a[1])
         st = load(path(i, ".state"), {})
@@ -342,7 +442,7 @@ def main():
                 prog = hashlib.sha256(f.read()).hexdigest()
         except OSError:
             prog = ""
-        return out({"id": i, "uid": os.getuid(), "prog": prog, "away": bool(st.get("away_told")), "deploy": cfg, "runs": st.get("runs", []), "checked": st.get("checked", 0), "reached": st.get("reached", 0), "fetch": st.get("fetch", ""),
+        return out({"id": i, "uid": os.getuid(), "prog": prog, "away": bool(st.get("away_told")), "held": st.get("held", ""), "deploy": cfg, "runs": st.get("runs", []), "checked": st.get("checked", 0), "reached": st.get("reached", 0), "fetch": st.get("fetch", ""),
                     "busy": busy, "now": st.get("now") if busy else None, "cron": cron and daemon, "daemon": daemon})
     if a[:1] == ["refresh"]:                         # 7.9.127: the kept program as this panel has it
         write_self(a[1])
@@ -385,9 +485,13 @@ def main():
         held = lock(i)
         if held is None:
             refuse("A run is going on already")
+        if a[3] == "back":
+            why = cant_go_back(load(path(i, ".json"), {}), load(path(i, ".state"), {}), a[4])
+            if why:
+                refuse(why)
         held.close()
         write_self(a[1])
-        spawn("check", i, a[3])
+        spawn("check", i, *a[3:5])
         return out({"ok": True})
     if a[:1] == ["log"] and a[2].isdigit():
         try:

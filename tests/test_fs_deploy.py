@@ -44,6 +44,9 @@ al = alerts.deploy_alerts({})
 check([x["id"] for x in al] == ["deploy:" + ID, "deploy-away:" + ID] and al[0]["title"] == "The deploy of my app failed" and "status 7. The new files are there" in al[0]["detail"] and "account ama" in al[0]["detail"] and al[0]["severity"] == "warning", f"the alerts: {al}")
 check([mobileevents.classify(x)[:3] for x in al] == [("deploy_failed", "host", "my app"), ("deploy_remote_away", "host", "my app")] and "`deploy_failed`" in open("docs/mobile-api-v1.md").read(), "on the phone too")
 check(any(x["id"] == "deploy:" + ID for x in alerts.scan()[1]), "on the Alerts page")
+known(run={"ok": False, "step": "undone", "why": "The command ended with status 7 -- went back to 1111111", "to": "4f1c9a2b3c4d", "t": 100})
+al = alerts.deploy_alerts({})
+check(al[0]["title"] == "The deploy of my app failed, and was undone" and "status 7. It went back to 1111111. It runs as before." in al[0]["detail"], f"undone: {al}")
 known(on=False, run={"ok": False, "step": "command", "why": "x", "to": "", "t": 1})
 check(alerts.deploy_alerts({}) == [], "none while it is off")
 del deploys.known[ID]
@@ -175,11 +178,11 @@ esac
                 break
             time.sleep(0.2)
         return d
-    def look(again=False, wait=30):
+    def look(wait=30, **how):
         """Look now, until it has finished."""
         before = dep()["checked"]
         time.sleep(1.05)
-        code, j = do("deploy/run", again=again)
+        code, j = do("deploy/run", **how)
         if code != 200:
             return code, j
         for _ in range(wait * 5):
@@ -301,6 +304,54 @@ open("{J}", "a").write(json.dumps({{"MESSAGE": sys.argv[4], "_UID": str(os.getui
     check(code == 400 and dep()["deploy"]["every"] == 1, f"and settings are not saved while it is: {j}")
     os.rename(REM + "x", REM); code, d = look()
     check(d["fetch"] == "" and alarm() == [], "back again")
+    # 7.9.128: going back by itself. The command fails while bad.txt is there
+    HEAD = lambda: g("rev-parse", "HEAD").strip()
+    UC = "test ! -e bad.txt; r=$?; echo \"ran at $(git rev-parse HEAD) $DEPLOY_NEW\" >> ../ran; exit $r"
+    save(command=UC, undo=True)
+    push("a.txt", "good\n"); code, d = look(); good = HEAD()
+    check(d["runs"][0]["ok"] and d["held"] == "", f"a good one: {d['runs'][0]}")
+    bad = push("bad.txt", "bad\n"); put("notes.txt", "mine\n"); put("c.txt", "my change\n")
+    code, d = look(); r = d["runs"][0]
+    check(not r["ok"] and r["to"] == bad and r["back"] == {"to": good, "ok": True, "why": ""} and HEAD() == good and not os.path.exists(f"{R}/bad.txt"), f"it failed, and went back: {r}")
+    check(open(f"{HOME}/ran").read().splitlines()[-2:] == [f"ran at {bad} {bad}", f"ran at {good} {good}"], "the command ran for both")
+    check(open(f"{R}/notes.txt").read() == "mine\n" and open(f"{R}/c.txt").read() == "my change\n", "changes not committed, and new files, are as they were")
+    check(d["held"] == bad and any("went back to " + good[:7] in x and "runs as before" in x for x in alarm()), f"held, and the alert says so: {alarm()}")
+    n = len(d["runs"]); code, d = look()
+    check(len(d["runs"]) == n and HEAD() == good and d["held"] == bad and alarm(), "the held one is not pulled again, and the alert stays")
+    code, d = look(again=True)
+    check(d["runs"][0]["ok"] and HEAD() == good and alarm() == [], "Run again runs the good one")
+    code, d = look(release=True)
+    check(not d["runs"][0]["ok"] and d["runs"][0]["back"]["ok"] and HEAD() == good, "Deploy it anyway: tried again, and undone again")
+    os.remove(f"{OT}/bad.txt"); fixed = push("fix.txt", "fixed\n"); code, d = look()
+    check(d["runs"][0]["ok"] and HEAD() == fixed and d["held"] == "" and open(f"{R}/c.txt").read() == "my change\n", f"another commit: deployed: {d['runs'][0]}")
+    # it goes back past one that failed without being undone
+    save(command=UC, undo=False); put("bad.txt", "1\n", OT); push("a.txt", "b1\n"); look()
+    save(command=UC, undo=True); push("a.txt", "b2\n"); code, d = look()
+    check(d["runs"][0]["back"]["to"] == fixed and HEAD() == fixed, "to the last one that worked, not the one just before")
+    # its own command changed a file that differs: not touched, and said
+    save(command="echo made >> a.txt; exit 1", undo=True); b3 = push("a.txt", "b3\n"); code, d = look(); r = d["runs"][0]
+    check(r["back"]["ok"] is False and "not committed" in r["back"]["why"] and HEAD() == b3 and open(f"{R}/a.txt").read() == "b3\nmade\n" and d["held"] == "", f"in the way of going back: left as it is: {r}")
+    check(any("It did not go back" in x for x in alarm()), f"and the alert says so: {alarm()}")
+    g("checkout", "-q", "--", "a.txt")
+    # when asked
+    save(command="true"); os.remove(f"{OT}/bad.txt"); ok2 = push("a.txt", "ok2\n"); look()
+    for to, want in (("f" * 40, "an earlier run"), (b3, "an earlier run"), (ok2, "at that commit now")):
+        code, j = do("deploy/run", back=to)
+        check(code == 409 and want in j["detail"], f"can't go back to {to[:7]}: {j}")
+    check(do("deploy/run", back="HEAD~1")[0] == 422 and do("deploy/run", back=fixed, again=True)[0] == 400, "a commit's full name only, and one thing at a time")
+    put("here.txt", "h\n"); g("add", "here.txt"); g("commit", "-qm", "only here")
+    code, j = do("deploy/run", back=fixed)
+    check(code == 409 and "Push them first" in j["detail"], f"commits only here are not lost: {j}")
+    g("reset", "-q", "--keep", "HEAD~1")
+    code, d = look(back=fixed)
+    check(d["runs"][0]["ok"] and d["runs"][0]["by"] == "Go back" and HEAD() == fixed and d["held"] == ok2 and d["head"] == fixed, f"back to an earlier run: {d['runs'][0]}")
+    check("Went back from" in get("deploy/log", t=d["runs"][0]["t"])[1]["log"], "its output says so")
+    code, d = look(); check(HEAD() == fixed, "and it stays there")
+    # cut off after it moved back
+    stf = f"{B}/{d['id']}.state"; st = json.load(open(stf)); st.update(back_to=fixed, back_from=ok2); open(stf, "w").write(json.dumps(st))
+    code, d = look(); check(d["runs"][0]["by"].startswith("cut off") and HEAD() == fixed and d["held"] == ok2, f"cut off: finished: {d['runs'][0]}")
+    g("pull", "-q"); code, d = look(); check(d["held"] == "" and HEAD() == ok2, "pulled by hand: nothing is held any more")
+    g("checkout", "-q", "--", "c.txt"); os.remove(f"{R}/notes.txt")
     # cut off between the pull and the command
     stf = f"{B}/{d['id']}.state"; st = json.load(open(stf)); st["pending"] = g("rev-parse", "HEAD").strip(); st["pending_from"] = "0" * 40; open(stf, "w").write(json.dumps(st))
     code, d = look()
