@@ -1399,14 +1399,15 @@ async function loadGit(said) {
 $("gtabc").onclick = () => gitTab("c");
 $("gtabh").onclick = () => gitTab("h");
 $("gtabb").onclick = () => gitTab("b");
+$("gtabd").onclick = () => gitTab("d");
 async function gitTab(tab) {
   GIT.tab = tab;
-  $("gtabc").setAttribute("aria-selected", tab === "c"); $("gtabh").setAttribute("aria-selected", tab === "h"); $("gtabb").setAttribute("aria-selected", tab === "b");
+  $("gtabc").setAttribute("aria-selected", tab === "c"); $("gtabh").setAttribute("aria-selected", tab === "h"); $("gtabb").setAttribute("aria-selected", tab === "b"); $("gtabd").setAttribute("aria-selected", tab === "d");
   $("gnewform").hidden = tab !== "b" || !GIT.d.head || !!GIT.d.state;
   $("gallrow").hidden = tab !== "c" || !GIT.d.files.length;
   $("gform").hidden = tab !== "c" || !GIT.d.files.length || !!GIT.d.state;
   $("glist").replaceChildren();
-  if (tab === "c") drawChanges(); else if (tab === "h") await drawLog(0); else await drawBranches();
+  if (tab === "c") drawChanges(); else if (tab === "h") await drawLog(0); else if (tab === "b") await drawBranches(); else await drawDeploy();
 }
 function gitPick(b) { for (const x of $("glist").querySelectorAll("button")) x.classList.toggle("on", x === b); }
 function gitEmpty(t) { $("gdiff").replaceChildren(el("div", t, "empty")); }
@@ -1506,6 +1507,106 @@ $("gform").addEventListener("submit", async (e) => {
     await loadGit(`Committed ${plural(d.files, "file")} as ${d.id.slice(0, 7)}.`);
   } finally { if (GIT.d) gitTicks(); }
 });
+/* 7.9.126: deploy on push */
+async function drawDeploy(show) {                    // show: the run to open (its time), "s": the settings, "new": the newest run
+  const g = GIT, n = ++GSEQ;
+  if (!show) gitEmpty("Loading\u2026");
+  const r = await A(U("git/deploy", { path: g.path }));
+  if (n !== GSEQ || g.tab !== "d") return;
+  if (!r.ok) { gitEmpty(await errText(r)); return; }
+  const d = await r.json();
+  if (n !== GSEQ) return;
+  $("glist").replaceChildren();
+  let first = null;                                  // the newest run, or the one going on
+  const add = (title, sub, open) => {
+    const li = el("li"), b = el("button"); b.type = "button"; b.append(title, el("small", sub));
+    b.onclick = () => { g.live = d.busy && b === first; gitPick(b); open(b); };
+    li.append(b); $("glist").append(li); return b;
+  };
+  const c = d.deploy, set = add("Settings", !c ? "Not set up" : c.on ? `On: looks every ${c.every === 1 ? "minute" : c.every + " minutes"}` : "Off", () => deployForm(d));
+  let want = null;
+  if (d.busy) first = add(d.now ? d.now.subject || d.now.to.slice(0, 7) : "Looking at the remote", "Running now", () => d.now ? deployLog(d, d.now) : gitEmpty("Looking for new commits\u2026"));
+  for (const x of d.runs) {
+    const b = add(x.subject || (x.step === "pull" ? "Not pulled" : x.to.slice(0, 7)), `${x.ok ? "Worked" : "Failed"} \u00b7 ${when(x.t)}`, () => deployLog(d, x));
+    if (!first) first = b;
+    if (show === x.t) want = b;
+  }
+  (show === "new" ? first || set : want || set).click();
+  if (d.busy) setTimeout(() => { if (GIT === g && g.live && g.tab === "d" && $("gitdlg").open) drawDeploy("new"); }, 2500);
+  else if (g.asked !== undefined) {
+    const x = d.runs[0];
+    if ((x ? x.t : 0) === g.asked) gsay(d.fetch ? `The remote could not be reached: ${d.fetch}` : "Looked just now: nothing new.", !!d.fetch); else gsay(x.ok ? "Deployed." : x.why, !x.ok);
+    g.asked = undefined;
+  }
+}
+async function deployLog(d, x) {
+  const g = GIT, n = ++GSEQ, box = $("gdiff"), acts = el("div", undefined, "gacts"), again = el("button", "Run again"), out = el("div", undefined, "gl");
+  again.type = "button"; again.onclick = () => deployRun(true, again);
+  const live = d.busy && d.now && d.now.t === x.t;
+  box.replaceChildren(el("div", live ? "Running now" : x.ok ? "Worked" : "Failed", "gfile"),
+    el("div", [live ? "" : x.why, x.to ? `Commit ${x.to.slice(0, 7)}${x.subject ? ": " + x.subject : ""}` : "", `${when(x.t)}${live ? "" : `, ${plural(x.seconds, "second")}`}${x.by && x.by !== "check" ? " (" + x.by + ")" : ""}`].filter(Boolean).join("\n"), "gmeta"));
+  if (!d.busy && d.deploy) { acts.append(again); box.append(acts); }
+  if (!live && !x.log) return;
+  box.append(out); out.textContent = "Loading\u2026";
+  const r = await A(U("git/deploy/log", { path: g.path, t: x.t }));
+  if (n !== GSEQ) return;
+  out.textContent = r.ok ? (await r.json()).log : live ? "" : await errText(r);
+  if (live) box.scrollTop = box.scrollHeight;
+}
+async function deployRun(again, btn) {
+  if (again && !confirm("Run the command (and restart the service) for the commit that is here now, even if there is nothing new?")) return;
+  btn.disabled = true; gsay(again ? "Starting\u2026" : "Looking for new commits\u2026");
+  const g = GIT, was = await A(U("git/deploy", { path: g.path })), last = was.ok ? (await was.json()).runs[0] : null;
+  const r = await post("git/deploy/run", { path: g.path, again });
+  if (!r.ok) { btn.disabled = false; gsay(await errText(r), true); return; }
+  await new Promise((ok) => setTimeout(ok, 1200));
+  g.asked = last ? last.t : 0;
+  if (GIT === g && g.tab === "d") drawDeploy("new");
+}
+function deployForm(d) {
+  GSEQ++;
+  const c = d.deploy || { on: true, every: 5, command: "", service: "", minutes: 10 }, f = el("form", undefined, "gdep"), box = $("gdiff");
+  const field = (label, input, hint) => { const l = el("label", label); l.append(input); if (hint) l.append(el("small", hint)); return l; };
+  const num = (v, max) => Object.assign(el("input"), { type: "number", min: 1, max, value: v, required: true });
+  if (!d.branch || !d.upstream) { gitEmpty("This branch does not follow a branch of a remote, so there is nothing to look at. Push it first."); return; }
+  const on = Object.assign(el("input"), { type: "checkbox", checked: c.on }), onl = el("label", undefined, "row"); onl.append(on, `Deploy new commits of ${c.branch || d.branch} by itself`);
+  const every = num(c.every, 1440), cmd = Object.assign(el("textarea"), { rows: 4, maxLength: 5000, value: c.command, spellcheck: false, placeholder: "npm ci && npm run build" });
+  const mins = num(c.minutes, 120), svc = Object.assign(el("input"), { type: "text", maxLength: 130, value: c.service, placeholder: "myapp.service", autocomplete: "off", spellcheck: false });
+  const go1 = el("button", "Save", "primary"), row = el("p", undefined, "ghrow"); row.append(go1);
+  f.append(el("p", `When someone pushes to ${d.upstream}, this server pulls it, then runs your command. It looks at the remote every few minutes, so nothing has to reach this server from outside.`),
+    el("p", `Anyone who can push to that branch can then run anything here that ${d.account} may. Turn it on only for a branch whose writers you trust.`, "muted"),
+    onl, field("Look every (minutes)", every),
+    field("Command to run after pulling (optional)", cmd, `Runs in the repository as ${d.account}, never as root. DEPLOY_OLD and DEPLOY_NEW hold the commits.`),
+    field("Stop the command after (minutes)", mins),
+    field("Service to restart after that (optional)", svc, d.sudo ? "Adds one sudo rule: this account may restart this service without a password, and nothing else." : "To choose or change it, turn on Use sudo in the File manager first. It adds one sudo rule, for restarting this service only."),
+    row);
+  if (d.deploy) {
+    const now = el("button", "Look now"), rm = el("button", "Remove\u2026", "danger"); now.type = rm.type = "button"; now.disabled = rm.disabled = d.busy; go1.disabled = d.busy;
+    now.onclick = () => deployRun(false, now);
+    rm.onclick = async () => {
+      if (!confirm("Remove this deploy? Its settings, its history and its sudo rule go. The repository stays as it is.")) return;
+      rm.disabled = true;
+      const r = await post("git/deploy/remove", { path: GIT.path });
+      rm.disabled = false;
+      if (!r.ok) { gsay(await errText(r), true); return; }
+      gsay("Removed."); drawDeploy("s");
+    };
+    row.append(now, rm);
+    const say = [d.checked ? `Last looked ${when(d.checked)}.` : "", d.fetch ? `The remote could not be reached: ${d.fetch}` : "",
+      c.on && !d.cron ? (d.daemon ? "The line in this account\u2019s crontab is gone, so it does not start by itself. Save to put it back." : "cron is not running on this server, so it does not start by itself.") : "",
+      c.branch !== d.branch ? `It is for ${c.branch}, but ${d.branch} is checked out, so nothing is pulled. Save to use ${d.branch}.` : ""].filter(Boolean);
+    if (say.length) f.append(el("p", say.join(" "), d.fetch || say.length > 1 ? "crit" : "muted"));
+  }
+  f.onsubmit = async (e) => {
+    e.preventDefault(); go1.disabled = true; gsay("Saving\u2026");
+    const r = await post("git/deploy", { path: GIT.path, on: on.checked, every: +every.value, command: cmd.value, service: svc.value.trim(), minutes: +mins.value });
+    go1.disabled = false;
+    if (!r.ok) { gsay(await errText(r), true); return; }
+    gsay(on.checked ? "Saved. It looks for new commits by itself from now on." : "Saved. It is off."); drawDeploy("s");
+  };
+  box.replaceChildren(f);
+}
+
 /* 7.9.125: sign in to GitHub with an SSH key, and clone */
 $("gclone").addEventListener("submit", async (e) => {
   e.preventDefault();

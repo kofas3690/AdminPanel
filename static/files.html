@@ -143,7 +143,10 @@
   #gitdlg { width: min(1180px, 96vw); }
   #gitdlg[open] { display: flex; flex-direction: column; height: 88vh; max-height: 88vh; }
   #gitdlg [hidden] { display: none !important; }
-  #gitdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #gsync { white-space: nowrap; }
+  #gitdlg .gtabs { overflow-x: auto; overflow-y: hidden; } #gitdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #gsync { white-space: nowrap; }
+  .gdep { font: 14px/1.5 system-ui, sans-serif; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; } .gdep p { margin: 0; } .gdep [hidden] { display: none !important; }
+  .gdep label { display: flex; flex-direction: column; gap: 5px; } .gdep label.row { flex-direction: row; align-items: center; gap: 8px; } .gdep textarea { font: 13px/1.5 ui-monospace, monospace; width: 100%; box-sizing: border-box; }
+  .gdep input[type=number] { width: 90px; } .gdep small { color: var(--muted); } .gdep .ghrow button { padding: 7px 14px; }
   .gclone { display: flex; flex-direction: column; gap: 12px; max-width: 620px; } .gclone h3, #ghdlg h3 { margin: 10px 0 0; font-size: 15px; }
   .gclone label { display: flex; flex-direction: column; gap: 5px; } .gclone p, #ghdlg p { margin: 6px 0; overflow-wrap: anywhere; } .gclone button { align-self: flex-start; }
   #ghdlg { width: min(680px, 94vw); } #ghdlg [hidden] { display: none !important; }
@@ -360,7 +363,7 @@
     <button type="button" id="gpush" hidden>Push&hellip;</button> <button type="button" id="ghbtn" title="An SSH key for this account, so Git can sign in to GitHub">GitHub&hellip;</button>
     <button type="button" id="gclose">Close</button></div>
   <div id="gtabs" class="gtabs" role="tablist" hidden><button type="button" role="tab" id="gtabc" aria-selected="true">Changes</button><button
-    type="button" role="tab" id="gtabh" aria-selected="false">History</button><button type="button" role="tab" id="gtabb" aria-selected="false">Branches</button></div>
+    type="button" role="tab" id="gtabh" aria-selected="false">History</button><button type="button" role="tab" id="gtabb" aria-selected="false">Branches</button><button type="button" role="tab" id="gtabd" aria-selected="false">Deploy</button></div>
   <p id="gmsg" class="fmsg" role="status"></p>
   <form id="gclone" class="gclone" hidden>
     <h3>Clone a repository into this folder</h3>
