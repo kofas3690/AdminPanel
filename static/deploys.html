@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploys</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/shell.js" defer></script>
+<style>
+  .dlist { display: grid; gap: 12px; max-width: 1000px; }
+  .dep { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .dep.ok { border-left-color: var(--ok); } .dep.bad { border-left-color: var(--crit); } .dep.run { border-left-color: var(--accent, #7c6cf0); }
+  .dep h2 { margin: 0; font-size: 16px; display: flex; gap: 8px 10px; align-items: center; flex-wrap: wrap; }
+  .dep p { margin: 6px 0 0; overflow-wrap: anywhere; }
+  .state { font-size: 12.5px; font-weight: 600; padding: 2px 9px; border-radius: 99px; border: 1px solid currentColor; color: var(--muted); white-space: nowrap; }
+  .state.ok { color: var(--ok); } .state.bad { color: var(--crit); }
+  .where { font-size: 12.5px; color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .row button, .row a.btn { padding: 5px 12px; font-size: 13px; }
+  .runs { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+  .runs li { display: flex; gap: 6px 12px; align-items: baseline; flex-wrap: wrap; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  .runs li > span:first-child { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+  .runs button { padding: 3px 10px; font-size: 12.5px; }
+  .dep pre { max-height: 340px; overflow: auto; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #conn { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin: 0 0 14px; max-width: 1000px; }
+  #conn label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .accs { margin: 0 0 14px; }
+</style>
+<h1>Deploys</h1>
+<p class="muted">Repositories on this server that pull new commits by themselves, then run a command and can restart a service. Set one up in the File manager: open its folder, then Git&hellip;, Deploy.</p>
+<p id="err" class="crit" role="alert"></p>
+<p id="msg" class="muted" role="status"></p>
+<p id="accs" class="muted accs"></p>
+<form id="conn" class="card" hidden>
+  <label>Linux account <input id="cuser" type="text" autocomplete="off" required maxlength="32"></label>
+  <label>Password <input id="cpass" type="password" autocomplete="off" required></label>
+  <button class="primary" id="cgo">Connect</button> <button type="button" id="ccancel">Cancel</button>
+</form>
+<div id="list" class="dlist"></div>
+<script src="/page/deploys.js"></script>

@@ -420,6 +420,39 @@ def write_self(src):
     save(os.path.join(BASE, "run.py"), text)
 
 
+def info(root, more=False):
+    """One deploy as it is; more: also the commit that is here, and whether its folder is."""
+    i = id_of(root)
+    st = load(path(i, ".state"), {})
+    cfg = load(path(i, ".json"), None)
+    held = lock(i) if cfg else None
+    busy = bool(cfg) and held is None
+    if held:
+        held.close()
+    d = {"id": i, "away": bool(st.get("away_told")), "held": st.get("held", ""), "deploy": cfg, "runs": st.get("runs", []), "checked": st.get("checked", 0),
+         "reached": st.get("reached", 0), "fetch": st.get("fetch", ""), "busy": busy, "now": st.get("now") if busy else None}
+    if more:
+        there = os.path.isdir(root)
+        d.update(there=there, head=git(root, "rev-parse", "--verify", "--quiet", "HEAD", timeout=20)[1] if there else "")
+    return d
+
+
+def around():
+    """What all deploys of this account share: its crontab line, cron itself, and the program kept here."""
+    try:
+        r = subprocess.run(["crontab", "-l"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        line = any(x.endswith(MARK) and not x.lstrip().startswith("#") for x in r.stdout.splitlines())
+    except OSError:
+        line = False
+    daemon = subprocess.run(["pgrep", "-x", "cron|crond"], capture_output=True).returncode == 0
+    try:
+        with open(os.path.join(BASE, "run.py"), "rb") as f:
+            prog = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        prog = ""
+    return {"uid": os.getuid(), "prog": prog, "cron": line and daemon, "daemon": daemon}
+
+
 def main():
     a = sys.argv[1:]
     if a[:1] == ["tick"]:
@@ -429,21 +462,9 @@ def main():
         return check(a[1], {"": "check", "now": "Run now", "again": "Run again", "back": "Go back", "release": "Deploy anyway"}.get(how, how),
                      how == "again", a[3] if how == "back" else "", how == "release")
     if a[:1] == ["get"]:
-        i = id_of(a[1])
-        st = load(path(i, ".state"), {})
-        cfg = load(path(i, ".json"), None)
-        held = lock(i) if cfg else None
-        busy = bool(cfg) and held is None
-        r = subprocess.run(["crontab", "-l"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30) if cfg else None
-        cron = bool(r) and any(x.endswith(MARK) and not x.lstrip().startswith("#") for x in r.stdout.splitlines())
-        daemon = subprocess.run(["pgrep", "-x", "cron|crond"], capture_output=True).returncode == 0
-        try:
-            with open(os.path.join(BASE, "run.py"), "rb") as f:
-                prog = hashlib.sha256(f.read()).hexdigest()
-        except OSError:
-            prog = ""
-        return out({"id": i, "uid": os.getuid(), "prog": prog, "away": bool(st.get("away_told")), "held": st.get("held", ""), "deploy": cfg, "runs": st.get("runs", []), "checked": st.get("checked", 0), "reached": st.get("reached", 0), "fetch": st.get("fetch", ""),
-                    "busy": busy, "now": st.get("now") if busy else None, "cron": cron and daemon, "daemon": daemon})
+        return out({**info(a[1]), **around()})
+    if a[:1] == ["all"]:                             # 7.9.130: every deploy of this account
+        return out({"deploys": [{**info(c["root"], True), **e} for e in [around()] for c in configs()], "uid": os.getuid()})
     if a[:1] == ["refresh"]:                         # 7.9.127: the kept program as this panel has it
         write_self(a[1])
         return out({"ok": True})

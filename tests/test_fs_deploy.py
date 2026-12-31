@@ -53,6 +53,12 @@ del deploys.known[ID]
 deploys.read_journal = was_read
 check('U("git/deploy/gone")' in js and 'id="gdgone"' in html, "the page lists deploys whose folder is gone")
 
+# 7.9.130: the Deploys page
+pj, ph, shell = open("static/page/deploys.js").read(), open("static/deploys.html").read(), open("static/shell.js").read()
+check('["Deploys", "/deploys.html"' in shell and '"/files.html", "/deploys.html"].includes' in shell and "/page/deploys.js" in ph, "the page, in the menu, for administrators")
+check(all(x in pj for x in ('"/run"', '"/switch"', '"/remove"', '"/log"', "git/deploy/all")) and 'want.get("path")' in js, "its buttons; Settings opens the repository's Deploy tab")
+check(al[0]["link"] == "/deploys.html", "the alerts lead there")
+
 check("/usr/sbin/nologin" not in deploys.SRC and "sudo" in deploys.SRC and deploys.SRC.count('"sudo"') == 1, "sudo in one place only")
 
 SSHD = shutil.which("sshd") or next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd") if os.path.exists(p)), "")
@@ -208,6 +214,7 @@ open("{J}", "a").write(json.dumps({{"MESSAGE": sys.argv[4], "_UID": str(os.getui
         deploys._read["t"] = 0
         return [x["id"].split(":")[0] + " " + x["detail"] for x in alerts.deploy_alerts({})]
     crontab = lambda: subprocess.run(["crontab", "-u", U1, "-l"], capture_output=True, text=True).stdout
+    HEAD0 = lambda: g("rev-parse", "HEAD").strip()
     mine = "# my own\n5 4 * * * /bin/true 100%\n"
     subprocess.run(["crontab", "-u", U1, "-"], input=mine, text=True, check=True)
 
@@ -243,6 +250,24 @@ open("{J}", "a").write(json.dumps({{"MESSAGE": sys.argv[4], "_UID": str(os.getui
     check(len(d["runs"]) == 1, "not run again without new commits")
     code, d = look(again=True)
     check(len(d["runs"]) == 2 and d["runs"][0]["ok"] and d["runs"][0]["by"] == "Run again", f"Run again: {d['runs'][0]}")
+
+    # 7.9.130: all of them
+    every = lambda: cl.get("/api/fs/git/deploy/all").json()
+    c0 = CONN["c"]; c0.last = 12345.0
+    e = every(); x = e["deploys"][0]
+    check([a["user"] for a in e["accounts"]] == [U1] and len(e["deploys"]) == 1 and x["root"] == R and x["account"] == U1 and x["on"] and x["every"] == 1 and x["run"]["ok"], f"the one deploy: {str(x)[:300]}")
+    check(x["live"]["head"] == HEAD0() and x["live"]["there"] and len(x["live"]["runs"]) == 2 and x["live"]["cron"] is False and x["live"]["busy"] is False, "with all there is to see, as it is connected")
+    check(c0.last == 12345.0, "looking does not keep a connection open")
+    c0.last = time.time(); keep = dict(fs.pool); fs.pool.clear(); e = every(); fs.pool.update(keep)
+    check(e["accounts"] == [] and e["deploys"][0]["live"] is None and e["deploys"][0]["run"]["ok"] and e["deploys"][0]["subject"], "not connected: still listed, without the rest")
+    code, j = do("deploy/switch", on=False)
+    check(code == 200 and crontab() == mine and every()["deploys"][0]["on"] is False and dep()["deploy"]["command"] == CMD, f"turned off, its settings kept: {j}")
+    g("switch", "-q", "-c", "elsewhere"); code, j = do("deploy/switch", on=True)
+    check(code == 409 and "checked out" in j["detail"], f"on, with another branch checked out: refused: {j}")
+    g("switch", "-q", "main"); g("branch", "-q", "-D", "elsewhere"); code, j = do("deploy/switch", on=True)
+    check(code == 200 and "run.py" in crontab() and every()["deploys"][0]["on"], "on again")
+    deploys.known["f" * 16] = {**dict(deploys.known.items())[x["id"]], "root": "/home/x/removed"}
+    check(len(every()["deploys"]) == 1, "one removed behind the panel's back is forgotten")
 
     # a failure: once, until there is another commit
     save(command="echo no good; exit 7")
@@ -416,6 +441,8 @@ open("{J}", "a").write(json.dumps({{"MESSAGE": sys.argv[4], "_UID": str(os.getui
     # the repository's folder is gone
     check(cl.get("/api/fs/git/deploy/gone", params=Q).json() == {"gone": []}, "none is gone")
     os.rename(R, R + "-x")
+    x = every()["deploys"][0]
+    check(x["live"]["there"] is False and x["live"]["head"] == "", "listed as gone on the page")
     check(cl.get("/api/fs/git/deploy/gone", params=Q).json()["gone"] == [{"root": R, "service": ""}], "its folder is gone: listed")
     code, j = do("deploy/remove")
     check(code == 200 and crontab() == mine and os.listdir(B) == ["run.py"], f"and can be removed: {code} {j}")

@@ -85,6 +85,7 @@ pages = set(re.findall(r"^  ([a-z0-9]+): \[", tours, re.M))
 nav = set(re.findall(r'\["[^"]+", "/([a-z0-9]*)(?:\.html)?"', shell)) - {""} | {"index"}
 check(nav <= pages, f"every page in the menu has a tour: missing {sorted(nav - pages)}")
 check(all(os.path.exists(f"static/{p}.html") for p in pages), "and every tour is for a page that exists")
+check(not re.search(r"^    \[", tours, re.M) and len(re.findall(r"^    \{ .*title: .*text: ", tours, re.M)) == len(re.findall(r"^    \S", tours, re.M)), "every step is {el, title, text}, as tour.js reads it")
 check("<script" not in tours and not re.search(r"<(?!/?(b|code|br)>)", tours), "the tours' text uses only <b>, <code> and <br>")
 check(".tour-card.sheet" in css and ".setupcard" in css, "a sheet at the bottom on a phone; the checklist's look")
 print("\n" + ("ALL OK" if not fails else f"{len(fails)} FAILED"))

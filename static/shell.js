@@ -8,7 +8,7 @@
                 ["Uptime", "/uptime.html", "uptime kuma monitors monitoring status page website down outage http https ping tcp port response time heartbeat certificate expiry reachable"],
                 ["Logs", "/logs.html", "journal journalctl errors messages syslog log cleanup vacuum disk full big logs rotate trim explore loki grafana chart volume histogram"],
                 ["Alerts", "/alerts.html", "warnings disk full memory failed services problems notifications email telegram whatsapp"]]],
-    ["Tools", [["Software updates", "/updates.html", "apt upgrade packages automatic updates unattended upgrades security patches schedule reboot restart"], ["File manager", "/files.html"],
+    ["Tools", [["Software updates", "/updates.html", "apt upgrade packages automatic updates unattended upgrades security patches schedule reboot restart"], ["File manager", "/files.html"], ["Deploys", "/deploys.html", "deploy on push git repository pull branch commit go back undo release run command ci cd"],
                ["Command presets", "/presets.html", "phone app commands quick actions saved commands run from the phone"],
                ["Terminal", "/terminal.html"]]],
   ];
@@ -229,7 +229,7 @@
       who.textContent = "Signed in as " + d.panel_user + (d.panel_role && d.panel_role !== "admin" ? " (" + d.panel_role + ")" : "");
       if (d.panel_role && d.panel_role !== "admin") {
         bu.textContent = d.panel_user + " (" + d.panel_role + ")@";
-        for (const g of groups) for (const a of g.links) if (["/terminal.html", "/files.html"].includes(a.getAttribute("href"))) { a.hidden = true; a.dataset.denied = "1"; }
+        for (const g of groups) for (const a of g.links) if (["/terminal.html", "/files.html", "/deploys.html"].includes(a.getAttribute("href"))) { a.hidden = true; a.dataset.denied = "1"; }
         document.body.dataset.role = d.panel_role;
       }
       chip.hidden = !d.reboot_required;

@@ -10,7 +10,10 @@ Administrators only, as all of /api/fs.
 
 7.9.127: alerts. The panel can't read the account's files without a connection, but it can read the journal, where the
 program writes each result. It believes a line only from the user id of the account whose deploy it is (the journal records
-that itself), and only for a deploy this panel knows: one that was saved, or shown, here."""
+that itself), and only for a deploy this panel knows: one that was saved, or shown, here.
+
+7.9.130: the Deploys page: every deploy this panel knows, from the journal alone; and all there is to see and do for those
+of the accounts this browser session is connected as in the File manager."""
 import base64, hashlib, json, os, re, subprocess, threading, time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -85,7 +88,8 @@ def remember(c, d):
         return
     r = (d["runs"] or [None])[0]
     b = (r or {}).get("back")
-    known[d["id"]] = {"root": cfg["root"], "account": c.user, "uid": d["uid"], "on": bool(cfg.get("on")), "branch": cfg["branch"],
+    known[d["id"]] = {"every": cfg["every"], "service": cfg["service"], "subject": r["subject"] if r else "",       # 7.9.130: for the Deploys page
+                      "root": cfg["root"], "account": c.user, "uid": d["uid"], "on": bool(cfg.get("on")), "branch": cfg["branch"],
                       "run": {"ok": bool(r["ok"] or r.get("cleared")), "step": "undone" if b and b["ok"] else r["step"],
                               "why": r["why"] + (f" -- went back to {b['to'][:7]}" if b and b["ok"] else f" -- did not go back: {b['why']}" if b else ""), "to": r["to"][:12], "t": r["t"]} if r else None,
                       "away": (d["fetch"] or "no reason given") if d["away"] else ""}
@@ -106,6 +110,8 @@ def take(entries, rows):
         elif m[3] == "back":
             k["away"] = ""
         elif not k["run"] or t >= k["run"]["t"]:
+            if not k["run"] or m[4] != k["run"]["to"]:       # the journal has no subject: the page shows the commit until it is read again
+                k["subject"] = ""
             ok = m[3] == "ok"
             k["run"] = {"ok": ok, "step": "" if ok else m[3], "why": "" if ok else text.removeprefix("failed: ")[:300], "to": "" if m[4] == "-" else m[4], "t": t}
         changed.add(m[2])
@@ -146,7 +152,7 @@ def alerts():
         if not k["on"]:
             continue
         name = k["root"].rstrip("/").split("/")[-1] or "/"
-        where = f" It is in {k['root']}, of the account {k['account']}: Files, Git\u2026, Deploy."
+        where = f" It is in {k['root']}, of the account {k['account']}. See the Deploys page."
         r = k["run"]
         if r and not r["ok"]:
             why, _, went = r["why"].partition(" -- ")         # 7.9.128: what became of going back
@@ -155,10 +161,10 @@ def alerts():
                     "pull": "The new commits were not pulled, and it runs as before.", "service": "The new files are there and the command ran."}.get(
                 r["step"], "The new files are there, but the command did not finish well. It is not tried again until there is another commit or you press Run again.")
             out.append({"id": "deploy:" + i, "severity": "warning", "kind": "deploy", "repo": name, "title": f"The deploy of {name} failed" + (", and was undone" if r["step"] == "undone" else ""),
-                        "detail": f"{why}. {what}{where}", "link": "/files.html"})
+                        "detail": f"{why}. {what}{where}", "link": "/deploys.html"})
         if k["away"]:
             out.append({"id": "deploy-away:" + i, "severity": "warning", "kind": "deploy", "repo": name, "title": f"{name} can't look for new commits",
-                        "detail": f"The remote could not be reached for an hour or more, so nothing new is deployed: {k['away'].rstrip('.')}.{where}", "link": "/files.html"})
+                        "detail": f"The remote could not be reached for an hour or more, so nothing new is deployed: {k['away'].rstrip('.')}.{where}", "link": "/deploys.html"})
     return out
 
 
@@ -274,6 +280,67 @@ def run(body: RunBody, request: Request, c: Conn = Depends(conn_dep), panel_user
 def gone(c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
     """7.9.127: this account's deploys whose folder is not there any more: {gone: [{root, service}]}."""
     return ask(c, "gone")
+
+
+# ---------------- 7.9.130: the Deploys page ----------------
+@router.get("/all")
+def every_one(request: Request, panel_user: str = Depends(current_user)):
+    """{accounts: [{user, sudo, error}], deploys: [{id, root, account, on, branch, every, service, run, away, live}]}: every
+    deploy known here; live, for an account connected in this session, is what the Deploy tab gets, with `there` and `head`.
+    Looking does not count as using a connection, so a page left open does not keep one."""
+    accounts, live = [], {}
+    for a in fs.accounts(request, panel_user):
+        with fs.plock:
+            c = fs.pool.get((fs.token_of(request), a["user"]))
+        if c is None:
+            continue
+        last, why = c.last, ""
+        try:
+            got = ask(c, "all")
+            for d in got["deploys"]:
+                remember(c, d)
+                live[d["id"]] = d
+            if got["deploys"] and got["deploys"][0]["prog"] != PROG:
+                ask(c, "refresh", SELF)
+            for i, k in list(known.items()):          # removed without this panel
+                if k["uid"] == got["uid"] and i not in live:
+                    del known[i]
+        except HTTPException as e:
+            why = str(e.detail)
+        c.last = last
+        accounts.append({"user": a["user"], "sudo": a["sudo"], "error": why})
+    try:
+        rows = read_journal()
+    except (OSError, subprocess.SubprocessError):
+        rows = dict(known.items())
+    out = [{"id": i, "root": k["root"], "account": k["account"], "on": k["on"], "branch": k["branch"], "every": k.get("every", 0), "service": k.get("service", ""),
+            "run": k["run"], "subject": k.get("subject", ""), "away": k["away"], "live": live.get(i)} for i, k in rows.items()]
+    out.sort(key=lambda x: (x["root"].rstrip("/").split("/")[-1].lower(), x["root"], x["account"]))
+    return {"accounts": accounts, "deploys": out}
+
+
+class SwitchBody(PathBody):
+    on: bool
+
+
+@router.post("/switch")
+def switch(body: SwitchBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """On or off, with the other settings as they are."""
+    root = fs.clean(body.path)
+    d = ask(c, "get", root)
+    cfg = d["deploy"]
+    if not cfg:
+        raise HTTPException(404, "There is no deploy here")
+    if body.on:                                      # as Save does it: the branch and the remote are looked at first
+        b, _ = gitrepo.status(c, gitrepo.need_root(c, root)[0])
+        if b["branch"] != cfg["branch"]:
+            raise HTTPException(409, f"It is for {cfg['branch']}, but {b['branch'] or 'no branch'} is checked out. Open its settings to change that.")
+        return put(DeployBody(path=root, on=True, every=cfg["every"], command=cfg["command"], service=cfg["service"], minutes=cfg["minutes"],
+                              undo=bool(cfg.get("undo"))), request, c, panel_user)
+    ask(c, "set", SELF, json.dumps({**cfg, "on": False}))
+    audit(panel_user, request.client.host, "fs_git_deploy_set", target=c.user, path=root, on=False, ok=True)
+    remember(c, ask(c, "get", root))
+    return {"ok": True}
 
 
 @router.get("/log")

@@ -1892,6 +1892,14 @@ loadPhoneSwitch();
   S.accounts = r.ok ? await r.json() : [];
   let first = S.accounts[0];
   try { const last = localStorage.getItem("fsUser"); const m = S.accounts.find((a) => a.user === last); if (m) first = m; } catch (e) {}
+  // 7.9.130: from the Deploys page: #user=...&path=...&git=d opens that repository's Deploy tab
+  const want = new URLSearchParams(location.hash.slice(1)), wu = want.get("user") || "", wp = want.get("path") || "";
+  if (wu && wp.startsWith("/")) {
+    history.replaceState(null, "", location.pathname);
+    const a = S.accounts.find((x) => x.user === wu);
+    if (a) { await enter(a.user, wp); await openGit(wp); if (GIT.d && GIT.d.repo) gitTab("d"); return; }
+    if (!first) { showLogin(`Connect as ${wu} to open ${wp}.`); $("luser").value = wu; $("lpass").focus(); return; }
+  }
   if (first) enter(first.user, first.home);
   else showLogin("");
 })();

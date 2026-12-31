@@ -95,8 +95,13 @@ window.ADMIN_TOURS = {
     { el: "#rbox", title: "Restart needed?", text: "Some updates need a restart. It says so here, and the top bar shows a button." },
     { el: "p.subtabs|.subtabs", title: "More", text: "Single packages, <b>automatic updates</b> (security updates by themselves) and a scheduled reboot are pages in this group." },
   ],
+  deploys: [
+    { el: "#list", title: "What deploys by itself", text: "Every repository on this server that pulls new commits by itself. The coloured word says how the last run went, and a failed one says why." },
+    { el: "#accs", title: "Connect to use the buttons", text: "The list needs no connection. To look now, run again, go back or read the output, connect as the <b>Linux account</b> the deploy belongs to." },
+    { title: "Set one up", text: "In the <b>File manager</b>, open the repository's folder, then <b>Git\u2026</b> and <b>Deploy</b>." },
+  ],
   files: [
-    { el: "#loginbox", title: "File manager", text: "Browse, upload, download and edit files as a Linux account. You see exactly what that account can see, nothing that needs root." },
+    { el: "#loginbox", title: "File manager", text: "Browse, upload, download and edit files as a Linux account. You see exactly what that account can see; <b>Use sudo</b> opens files that need root." },
   ],
   presets: [
     { title: "Command presets", text: "Commands you save once and run with a tap, here or from the phone app, like restarting a service or clearing a cache." },
