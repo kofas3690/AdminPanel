@@ -1370,7 +1370,7 @@ async function openGit(path) {
 async function loadGit(said) {
   const g = GIT, n = ++GSEQ;
   if (!g.d) {
-    for (const id of ["gbranch", "gpull", "gtabs", "gbody"]) $(id).hidden = true;
+    for (const id of ["gbranch", "gfetch", "gpull", "gpush", "gtabs", "gbody"]) $(id).hidden = true;
     $("gtitle").textContent = "Git"; $("gsync").textContent = ""; gsay("Looking\u2026");
   }
   const r = await A(U("git", { path: g.path }));
@@ -1387,7 +1387,9 @@ async function loadGit(said) {
   $("gbranch").textContent = d.branch || (d.head ? "detached at " + d.head.slice(0, 7) : "no branch"); $("gbranch").hidden = false;
   $("gsync").textContent = !d.upstream ? (d.branch ? "follows no remote branch" : "")
     : d.ahead || d.behind ? [d.ahead ? `${d.ahead} to push` : "", d.behind ? `${d.behind} to pull` : ""].filter(Boolean).join(", ") : `level with ${d.upstream} as last seen`;
-  $("gpull").hidden = !d.upstream; $("gtabs").hidden = $("gbody").hidden = false;
+  $("gfetch").hidden = !d.remotes.length; $("gpull").hidden = !d.upstream;
+  $("gpush").hidden = !d.push || !d.head || !!d.state || !(d.push.new || d.ahead);       // 7.9.124
+  $("gtabs").hidden = $("gbody").hidden = false;
   $("gident").hidden = !!(d.identity.name && d.identity.email);
   gsay(said || (d.state ? `This repository is in the middle of ${d.state}. Finish or abort it in the Terminal; until then it can't commit or pull here.`
     : d.sudo ? `Git runs as ${d.account}, not as root, even with sudo on.` : ""), !said && !!d.state);
@@ -1395,13 +1397,15 @@ async function loadGit(said) {
 }
 $("gtabc").onclick = () => gitTab("c");
 $("gtabh").onclick = () => gitTab("h");
+$("gtabb").onclick = () => gitTab("b");
 async function gitTab(tab) {
   GIT.tab = tab;
-  $("gtabc").setAttribute("aria-selected", tab === "c"); $("gtabh").setAttribute("aria-selected", tab === "h");
+  $("gtabc").setAttribute("aria-selected", tab === "c"); $("gtabh").setAttribute("aria-selected", tab === "h"); $("gtabb").setAttribute("aria-selected", tab === "b");
+  $("gnewform").hidden = tab !== "b" || !GIT.d.head || !!GIT.d.state;
   $("gallrow").hidden = tab !== "c" || !GIT.d.files.length;
   $("gform").hidden = tab !== "c" || !GIT.d.files.length || !!GIT.d.state;
   $("glist").replaceChildren();
-  if (tab === "c") drawChanges(); else await drawLog(0);
+  if (tab === "c") drawChanges(); else if (tab === "h") await drawLog(0); else await drawBranches();
 }
 function gitPick(b) { for (const x of $("glist").querySelectorAll("button")) x.classList.toggle("on", x === b); }
 function gitEmpty(t) { $("gdiff").replaceChildren(el("div", t, "empty")); }
@@ -1463,8 +1467,13 @@ async function showGitDiff(op, args, name) {
   if (!r.ok) { gitEmpty(await errText(r)); return; }
   const d = await r.json(), box = $("gdiff"), out = document.createDocumentFragment();
   if (n !== GSEQ) return;
-  if (d.folder) { gitEmpty(`${name} is a new folder. Committing it takes every file in it.`); return; }
+  if (d.folder) {
+    gitEmpty(`${name} is a new folder. Committing it takes every file in it.`);
+    if (!GIT.d.state) box.prepend(discardRow(name));
+    return;
+  }
   if (d.id) out.append(el("div", `${d.message}\n\n${d.author} <${d.email}>, ${when(d.when)}\n${d.id}`, "gmeta"));
+  if (name && !GIT.d.state) out.append(discardRow(name));
   drawDiff(out, d.diff, name);
   if (d.cut) out.append(el("div", "This is long, so only the first part is shown.", "empty"));
   if (!d.diff) out.append(el("div", d.id ? "This commit changes no files." : "The text is the same (only its permissions or line endings may differ).", "empty"));
@@ -1496,6 +1505,87 @@ $("gform").addEventListener("submit", async (e) => {
     await loadGit(`Committed ${plural(d.files, "file")} as ${d.id.slice(0, 7)}.`);
   } finally { if (GIT.d) gitTicks(); }
 });
+/* 7.9.124: discard, branches, fetch and push */
+function discardRow(name) {
+  const f = GIT.d.files.find((x) => x.path === name), row = el("div", undefined, "gacts");
+  if (!f || f.what === "Conflict") return row;
+  const isNew = "?ARC".includes(f.x) && f.what !== "Deleted", b = el("button", f.what === "Deleted" ? "Bring it back" : "Discard changes\u2026", f.what === "Deleted" ? "" : "danger");
+  b.type = "button";
+  b.onclick = async () => {
+    if (f.what !== "Deleted" && !confirm(isNew ? `Discard ${name}? It is not in the last commit, so it goes to the recycle bin.` + (f.orig ? ` ${f.orig} comes back.` : "")
+      : `Put ${name} back as it is in the last commit? The text it has now is kept in its versions (History in the editor).`)) return;
+    b.disabled = true;
+    const r = await post("git/discard", { path: GIT.path, files: [name] });
+    b.disabled = false;
+    if (!r.ok) { gsay(await errText(r), true); return; }
+    const d = await r.json();
+    if (d.failed.length) { gsay(`${d.failed[0].path}: ${d.failed[0].why}.`, true); return; }
+    await loadGit(f.what === "Deleted" ? `${name} is back.` : isNew ? `${name} is in the recycle bin.` : `${name} is as in the last commit. What it was is in its versions.`);
+    refresh();
+  };
+  row.append(b);
+  return row;
+}
+async function drawBranches() {
+  const g = GIT, n = ++GSEQ;
+  gitEmpty("Loading\u2026");
+  const r = await A(U("git/branches", { path: g.path }));
+  if (n !== GSEQ || g.tab !== "b") return;
+  if (!r.ok) { gitEmpty(await errText(r)); return; }
+  const d = await r.json();
+  if (n !== GSEQ) return;
+  if (!d.branches.length) { gitEmpty("No branches yet: the first commit makes one."); return; }
+  let show = null;
+  for (const x of d.branches) {
+    const li = el("li"), b = el("button"), cur = !x.remote && x.name === g.d.branch;
+    b.type = "button"; b.append(x.name, el("small", [cur ? "you are on it" : x.remote ? "on the remote only" : "", x.when ? when(x.when) : ""].filter(Boolean).join(" \u00b7 ")));
+    b.onclick = () => {
+      gitPick(b); GSEQ++;
+      const box = $("gdiff"), acts = el("div", undefined, "gacts"), go1 = el("button", x.remote ? "Make a branch here that follows it" : "Switch to it", "primary");
+      go1.type = "button"; go1.onclick = () => switchTo(x.name, false, go1);
+      box.replaceChildren(el("div", x.name, "gfile"), el("div", `Last commit: ${x.subject || "(no message)"}${x.when ? ", " + when(x.when) : ""}\n${x.remote ? "It is on the remote, not here yet." : x.upstream ? "Follows " + x.upstream : "Follows no remote branch"}`, "gmeta"));
+      if (cur) acts.append("You are on this branch."); else if (!g.d.state) acts.append(go1);
+      box.append(acts);
+    };
+    li.append(b); $("glist").append(li);
+    if (!show || cur) show = b;
+  }
+  show.click();
+}
+async function switchTo(branch, create, btn) {
+  btn.disabled = true; gsay("Switching\u2026");
+  try {
+    const r = await post("git/switch", { path: GIT.path, branch, create });
+    if (!r.ok) { gsay(await errText(r), true); return; }
+    const d = await r.json();
+    if (create) $("gnew").value = "";
+    GIT.cur = "";
+    await loadGit(create ? `Made ${d.branch} and switched to it.` : `Now on ${d.branch}.`);
+    refresh();
+  } finally { btn.disabled = false; }
+}
+$("gnewform").addEventListener("submit", (e) => { e.preventDefault(); const v = $("gnew").value.trim(); if (v) switchTo(v, true, $("gnewgo")); });
+$("gfetch").onclick = async () => {
+  $("gfetch").disabled = true; gsay("Looking at the remote\u2026");
+  try {
+    const r = await post("git/fetch", { path: GIT.path });
+    if (!r.ok) { gsay(await errText(r), true); return; }
+    const d = await r.json();
+    await loadGit(!d.upstream ? "Fetched." : d.behind ? `${plural(d.behind, "new commit")} to pull.` : "Nothing new on the remote.");
+  } finally { $("gfetch").disabled = false; }
+};
+$("gpush").onclick = async () => {
+  const g = GIT, t = g.d.push;
+  if (!confirm(t.new ? `${g.d.branch} is not on the remote yet. Push it to ${t.remote} and follow it there?\n\n${t.address}`
+    : `Push ${plural(g.d.ahead, "commit")} to ${t.to} on ${t.remote}?\n\n${t.address}`)) return;
+  $("gpush").disabled = true; gsay("Pushing\u2026");
+  try {
+    const r = await post("git/push", { path: g.path });
+    if (!r.ok) { gsay(await errText(r), true); return; }
+    const d = await r.json();
+    await loadGit(d.new ? `Pushed ${d.branch} to ${d.remote}.` : `Pushed ${plural(d.commits, "commit")} to ${d.remote}/${d.branch}.`);
+  } finally { $("gpush").disabled = false; }
+};
 $("gpull").onclick = async () => {
   $("gpull").disabled = true; gsay("Pulling\u2026");
   try {

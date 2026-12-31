@@ -10,6 +10,11 @@ repository). git itself refuses a repository that belongs to another account, an
   for this repository.
 - Pull only ever moves the branch forward (--ff-only): when both sides have new commits it changes nothing and says so.
   There is no one to type a password, so a remote that wants one is refused, with what to do.
+- 7.9.124: Fetch and Push. Push sends the current branch to the branch it follows (or makes it on the remote and follows
+  it), never with force: when the remote has commits this one lacks, it is refused and said.
+- 7.9.124: Branches: switch to one (a remote's too) or make a new one. git refuses a switch that would write over changes.
+- 7.9.124: Discard puts files back as in the last commit. What was there is never lost: a changed file is first kept in the
+  account's versions (the editor's History), a new one goes to its recycle bin; a file that can't be kept is not touched.
 Administrators only, as the rest of /api/fs."""
 import re
 from typing import List
@@ -47,7 +52,12 @@ def git(c, root, args, timeout=60, limit=2000000, write=False):
 def _said(err, otherwise):
     """git's own first lines, without its "error:" and hints."""
     lines = [re.sub(r"^(fatal|error): ", "", x.strip()) for x in err.splitlines() if x.strip() and not x.startswith("hint:")]
-    return "; ".join(lines[:4])[:500] or otherwise
+    return scrub("; ".join(lines[:4]))[:500] or otherwise
+
+
+def scrub(text):
+    """Without the user name, password or token an address may carry."""
+    return re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@", r"\1", text)
 
 
 def find_root(c, path):
@@ -133,6 +143,28 @@ def identity(c, root):
     return out
 
 
+def remotes(c, root):
+    """{name: address it pushes to}, the address without a password."""
+    _, out, _ = git(c, root, ["remote", "-v"])
+    return {m[1]: scrub(m[2])[:300] for m in re.finditer(r"^(\S+)\t(.*) \(push\)", out, re.M)}
+
+
+def push_target(c, root, b):
+    """{remote, address, to: the branch there, new: not there yet} for the current branch, or None with nowhere to push."""
+    rem = remotes(c, root) if b["branch"] else {}
+    if not rem:
+        return None
+    if b["upstream"]:
+        _, r, _ = git(c, root, ["config", "--get", f"branch.{b['branch']}.remote"])
+        _, m, _ = git(c, root, ["config", "--get", f"branch.{b['branch']}.merge"])
+        r, m = r.strip(), m.strip()
+        if r in rem and m.startswith("refs/heads/"):
+            return {"remote": r, "address": rem[r], "to": m[11:], "new": False}
+        return None
+    r = "origin" if "origin" in rem else next(iter(rem)) if len(rem) == 1 else ""
+    return {"remote": r, "address": rem[r], "to": b["branch"], "new": True} if r else None
+
+
 @router.get("")
 def repo(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
     """{repo: false}, or {repo, root, branch, head, upstream, ahead, behind, state, files, more, identity, sudo}."""
@@ -140,7 +172,7 @@ def repo(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(curre
     if not root:
         return {"repo": False}
     b, files = status(c, root)
-    return {"repo": True, "root": root, **b, "state": state_of(c, gd), "files": files[:MOST], "more": len(files) > MOST,
+    return {"repo": True, "root": root, **b, "push": push_target(c, root, b), "remotes": sorted(remotes(c, root)), "state": state_of(c, gd), "files": files[:MOST], "more": len(files) > MOST,
             "count": len(files), "identity": identity(c, root), "sudo": fs.sudo_on(c), "account": c.user}
 
 
@@ -257,22 +289,174 @@ class PullBody(BaseModel):
     path: str
 
 
-def pull_problem(err):
+def remote_problem(err, no):
+    """Why talking to the remote did not work, in plain words; no: "Not pulled", "Not pushed" ..."""
     low = err.lower()
+    if "[rejected]" in low or "fetch first" in low or "non-fast-forward" in low:
+        return f"{no}: the remote has commits this branch does not have. Pull first, then push again."
+    if "[remote rejected]" in low or "protected branch" in low or "pre-receive hook declined" in low:
+        return f"{no}: the remote refused it. " + _said("\n".join(x for x in err.splitlines() if "reject" in x.lower() or x.startswith("remote:") and x[7:].strip()), "")
     if "not possible to fast-forward" in low or "diverging" in low or "divergent" in low:
-        return "Not pulled: this branch and the remote both have new commits, so they need a merge or a rebase. Do that in the Terminal. No files were changed."
+        return f"{no}: this branch and the remote both have new commits, so they need a merge or a rebase. Do that in the Terminal. No files were changed."
     if "would be overwritten" in low:
-        return "Not pulled: it would write over changes you have not committed. Commit them first. " + _said(err, "")
+        return f"{no}: it would write over changes you have not committed. Commit or discard them first. " + _said(err, "")
     if "could not read username" in low or "could not read password" in low or "authentication failed" in low:
-        return ("Not pulled: the remote asks for a user name and password, and no one can type them here. Use an SSH address with a key, "
+        return (f"{no}: the remote asks for a user name and password, and no one can type them here. Use an SSH address with a key, "
                 "or store a token with git's credential helper in the Terminal.")
     if "host key verification failed" in low:
-        return "Not pulled: this account has not connected to that server before. Run git pull once in the Terminal and accept its key."
+        return f"{no}: this account has not connected to that server before. Run git fetch once in the Terminal and accept its key."
     if "permission denied (publickey" in low:
-        return "Not pulled: the remote did not accept this account's SSH key (or it has a passphrase). Check the key, or pull in the Terminal."
+        return f"{no}: the remote did not accept this account's SSH key (or it has a passphrase). Check the key, or use the Terminal."
     if "no tracking information" in low or "no such ref was fetched" in low:
-        return "Not pulled: this branch does not follow a branch of a remote."
-    return "Not pulled: " + _said(err, "Git did not say why")
+        return f"{no}: this branch does not follow a branch of a remote."
+    return f"{no}: " + _said(err, "Git did not say why")
+
+
+def ready(c, path):
+    """(root, branch dict, files) of a repository that is not in the middle of something."""
+    root, gd = need_root(c, path)
+    st = state_of(c, gd)
+    if st:
+        raise HTTPException(409, f"This repository is in the middle of {st}. Finish or abort it in the Terminal first.")
+    return (root, *status(c, root))
+
+
+@router.post("/fetch")
+def fetch(body: PullBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """Looks at the remote for new commits; no file and no branch here changes."""
+    root, _ = need_root(c, body.path)
+    if not remotes(c, root):
+        raise HTTPException(409, "This repository has no remote")
+    code, out, err = git(c, root, ["fetch", "--quiet", "--no-recurse-submodules"], timeout=300, write=True)
+    audit(panel_user, request.client.host, "fs_git_fetch", target=c.user, path=root, ok=(code == 0))
+    if code != 0:
+        raise HTTPException(400, remote_problem(err or out, "Not fetched"))
+    b, _ = status(c, root)
+    return {"ok": True, "ahead": b["ahead"], "behind": b["behind"], "upstream": b["upstream"]}
+
+
+@router.post("/push")
+def push(body: PullBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    root, b, _ = ready(c, body.path)
+    if not b["branch"] or not b["head"]:
+        raise HTTPException(409, "There is no branch with commits to push here")
+    t = push_target(c, root, b)
+    if t is None:
+        raise HTTPException(409, "There is no remote to push this branch to, or more than one to choose from. Push it once in the Terminal: git push -u REMOTE BRANCH")
+    code, out, err = git(c, root, ["push", "--quiet", "--no-follow-tags"] + (["--set-upstream"] if t["new"] else [])
+                         + ["--", t["remote"], f"refs/heads/{b['branch']}:refs/heads/{t['to']}"], timeout=300, write=True)
+    audit(panel_user, request.client.host, "fs_git_push", target=c.user, path=root, remote=t["remote"], branch=t["to"], ok=(code == 0))
+    if code != 0:
+        raise HTTPException(400, remote_problem(err or out, "Not pushed"))
+    return {"ok": True, "remote": t["remote"], "branch": t["to"], "commits": b["ahead"], "new": t["new"]}
+
+
+def _branches(c, root):
+    code, out, err = git(c, root, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%1f%(upstream:short)%1f%(committerdate:unix)%1f%(subject)%1f%(symref)",
+                                   "refs/heads", "refs/remotes"])
+    if code != 0:
+        raise HTTPException(400, _said(err, "Git could not list the branches"))
+    rows = []
+    for ln in out.splitlines():
+        f = ln.split("\x1f")
+        if len(f) < 5 or f[-1]:                       # a symref: origin/HEAD, a second name for a branch
+            continue
+        local = f[0].startswith("refs/heads/")
+        rows.append({"name": f[0].split("/", 2)[2], "remote": not local, "upstream": f[1], "when": int(f[2]) if f[2].isdigit() else 0,
+                     "subject": "\x1f".join(f[3:-1])[:300]})
+    return rows
+
+
+@router.get("/branches")
+def branches(path: str, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """{branches: [{name, remote, upstream, when, subject}], more}: this repository's, then the remotes' that have no branch here."""
+    root, _ = need_root(c, path)
+    rows = _branches(c, root)
+    here = {r["name"] for r in rows if not r["remote"]}
+    rows = [r for r in rows if not r["remote"]] + [r for r in rows if r["remote"] and r["name"].split("/", 1)[-1] not in here]
+    return {"branches": rows[:MOST], "more": len(rows) > MOST}
+
+
+class SwitchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str
+    branch: str = Field(min_length=1, max_length=200)
+    create: bool = False
+
+
+@router.post("/switch")
+def switch(body: SwitchBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    root, b, _ = ready(c, body.path)
+    name = body.branch.strip()
+    rows = {(r["name"], r["remote"]) for r in _branches(c, root)}
+    if body.create:
+        code, _, _ = git(c, root, ["check-ref-format", "refs/heads/" + name])
+        if code != 0 or name.startswith("-") or name == "HEAD":
+            raise HTTPException(400, "That is not a name for a branch: use letters, digits, - and /, without spaces")
+        if (name, False) in rows:
+            raise HTTPException(409, f"There is a branch {name} already")
+        if not b["head"]:
+            raise HTTPException(409, "Make the first commit before a new branch")
+        args = ["--no-track", "-c", name]
+    elif (name, False) in rows:
+        args = [name]
+    elif (name, True) in rows and "/" in name:       # a remote's: a branch here that follows it
+        short = name.split("/", 1)[1]
+        if (short, False) in rows:
+            raise HTTPException(409, f"There is a branch {short} here already: switch to that one")
+        args, name = ["-c", short, "--track", name], short
+    else:
+        raise HTTPException(404, "That branch is not there any more")
+    code, out, err = git(c, root, ["switch", "--quiet", "--no-guess"] + args, timeout=300, write=True)
+    audit(panel_user, request.client.host, "fs_git_switch", target=c.user, path=root, branch=name, create=body.create, ok=(code == 0))
+    if code != 0:
+        why = remote_problem(err or out, "Not switched")
+        raise HTTPException(400, why)
+    return {"ok": True, "branch": name}
+
+
+class DiscardBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str
+    files: List[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/discard")
+def discard(body: DiscardBody, request: Request, c: Conn = Depends(conn_dep), panel_user: str = Depends(current_user)):
+    """These files as in the last commit: {discarded, kept: in versions, binned: in the recycle bin, failed: [{path, why}]}."""
+    import recyclebin
+    root, b, files = ready(c, body.path)
+    by = {f["path"]: f for f in files}
+    chosen = [by[p] for p in dict.fromkeys(body.files) if p in by]
+    if len(chosen) != len(set(body.files)):
+        raise HTTPException(409, "Some of these files have no changes any more. Look again.")
+    if any(f["what"] == "Conflict" for f in chosen):
+        raise HTTPException(409, "A file with a conflict can't be discarded here. Resolve it in the Terminal.")
+    full = lambda f: root.rstrip("/") + "/" + f["path"].rstrip("/")
+    gone = [f for f in chosen if f["what"] == "Deleted"]
+    new = [f for f in chosen if f not in gone and (f["x"] in "?ARC" or not b["head"])]      # not in the last commit under this name
+    changed = [f for f in chosen if f not in gone and f not in new]
+    failed, kept, binned = [], set(), set()
+    if changed:
+        kept = set(fs.keep_versions(c, [full(f) for f in changed]))
+        failed += [{"path": f["path"], "why": "Its text now could not be kept, so it was left as it is"} for f in changed if full(f) not in kept]
+    if new:
+        d = recyclebin._run(c, ["put"] + fs.deletable(c, [full(f) for f in new]), True)
+        binned = {x["path"] for x in d["moved"]}
+        why = {x["path"]: x["why"] for x in d["failed"]}
+        failed += [{"path": f["path"], "why": why.get(full(f), "It could not go to the recycle bin") + ", so it was left as it is"} for f in new if full(f) not in binned]
+    back = [f for f in changed if full(f) in kept] + gone
+    was_new = [f for f in new if full(f) in binned and f["x"] != "?"]
+    paths = [f["path"] for f in back + was_new] + [f["orig"] for f in was_new if f["orig"] and f["x"] == "R"]
+    if paths:
+        cmd = ["restore", "--source=HEAD", "--staged", "--worktree", "--"] if b["head"] else ["rm", "--cached", "--quiet", "--ignore-unmatch", "--"]
+        code, out, err = git(c, root, cmd + paths, timeout=300, write=True)
+        if code != 0:
+            audit(panel_user, request.client.host, "fs_git_discard", target=c.user, path=root, files=len(chosen), ok=False)
+            raise HTTPException(400, "Not discarded: " + _said(err or out, "Git did not say why") + ". What was changed is kept in the files' versions and the recycle bin.")
+    n = len(chosen) - len(failed)
+    audit(panel_user, request.client.host, "fs_git_discard", target=c.user, path=root, files=n, failed=len(failed), ok=True)
+    return {"discarded": n, "kept": len(kept), "binned": len(binned), "failed": failed}
 
 
 @router.post("/pull")
@@ -287,7 +471,7 @@ def pull(body: PullBody, request: Request, c: Conn = Depends(conn_dep), panel_us
     code, out, err = git(c, root, ["pull", "--ff-only", "--quiet"], timeout=300, write=True)
     audit(panel_user, request.client.host, "fs_git_pull", target=c.user, path=root, ok=(code == 0))
     if code != 0:
-        raise HTTPException(400, pull_problem(err or out))
+        raise HTTPException(400, remote_problem(err or out, "Not pulled"))
     _, head, _ = git(c, root, ["rev-parse", "HEAD"])
     new, n = head.strip(), 0
     if new != b["head"] and b["head"]:

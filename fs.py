@@ -294,14 +294,17 @@ def run(c, argv, timeout=840, limit=20000, plain=False):     # 7.9.16: under the
     su = c.sudo if sudo_on(c) and not plain else None     # plain (7.9.122): as the account itself, even with sudo on
     if su is not None:                               # 7.9.110: sudo reads the password, then /bin/sh the script, from stdin
         cmd = "sudo -S -k /bin/sh"
+    feed = su is not None or len(cmd) > 100000       # 7.9.124: Linux takes at most 128 KB as one argument, so a long one
+    if feed and su is None:                          # (hundreds of file names) goes on stdin too
+        cmd = "/bin/sh"
     chan = None
     try:
         chan = open_channel(c)
         chan.settimeout(timeout)
         chan.exec_command(cmd)  # nosec B601: every argument is shlex-quoted, then base64-wrapped (see above), or sent on stdin
         stdin, out, err = chan.makefile_stdin("wb"), chan.makefile("rb"), chan.makefile_stderr("rb")
-        if su is not None:
-            stdin.write(((su["pw"] + "\n") if su["pw"] is not None else "").encode() + script.encode() + b"\n")
+        if feed:
+            stdin.write(((su["pw"] + "\n") if su is not None and su["pw"] is not None else "").encode() + script.encode() + b"\n")
             stdin.flush()
             chan.shutdown_write()
         stdin.close()
@@ -980,6 +983,22 @@ def write_text(body: WriteBody, request: Request,
           **({"check": checked} if checked else {}), **({"forced": True} if body.force else {}))
     return {"ok": True, "version": version_of(st2), "backup": backup, "checked": checked, "note": note,
             "reload": reload_of(p) if checked and sudo_on(c) else None}
+
+
+def keep_versions(c, paths):
+    """7.9.124: the account's own versions of these files, as saving in the editor keeps them (never with sudo); the paths
+    kept. Only ordinary files: a link or a folder is not kept."""
+    where, stamp, kept = posixpath.join(c.home, VERSIONS), time.strftime("%Y%m%d-%H%M%S"), []
+    script = ('umask 077; d="$1"; shift; mkdir -p "$d" && chmod 700 "$d" || exit 1; while [ $# -gt 1 ]; do '
+              'if [ -f "$1" ] && [ ! -L "$1" ] && cp -p -- "$1" "$d/$2.' + stamp + '" && chmod 600 "$d/$2.' + stamp + '"; then echo ok; '
+              'ls -1t "$d" | grep -F -- "$2." | tail -n +' + str(KEEP_COPIES + 1) + ' | while IFS= read -r f; do rm -f -- "$d/$f"; done; '
+              'else echo no; fi; shift 2; done; exit 0')
+    args = [x for p in paths for x in (p, p.lstrip("/").replace("/", "%"))]
+    code, out, _ = run(c, ["/bin/sh", "-c", script, "sh", where] + args, timeout=300, plain=True)
+    said = out.split()
+    if code == 0 and len(said) == len(paths):
+        kept = [p for p, s in zip(paths, said) if s == "ok"]
+    return kept
 
 
 # ---------------- 7.9.113: earlier versions ----------------

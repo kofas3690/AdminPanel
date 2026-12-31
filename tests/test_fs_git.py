@@ -21,8 +21,8 @@ b, f = gitrepo.parse_status(Z.join(["# branch.oid " + "a" * 40, "# branch.head m
 check(b == {"head": "a" * 40, "branch": "main", "upstream": "origin/main", "ahead": 2, "behind": 1}, "the branch line")
 check([(x["path"], x["orig"], x["what"]) for x in f] == [("a b.txt", "", "Changed"), ("new.txt", "old.txt", "Renamed"), ("c.txt", "", "Conflict"), ("dir/", "", "New")], f"the files: {f}")
 check(not gitrepo.ID_RE.match("--output=x") and not gitrepo.ID_RE.match("HEAD") and bool(gitrepo.ID_RE.match("abcdef1")), "only a commit id is a commit")
-check("need a merge or a rebase" in gitrepo.pull_problem("fatal: Not possible to fast-forward, aborting.") and "no one can type" in gitrepo.pull_problem(
-    "fatal: could not read Username for 'https://github.com': terminal prompts disabled"), "why a pull did not work")
+check("need a merge or a rebase" in gitrepo.remote_problem("fatal: Not possible to fast-forward, aborting.", "Not pulled") and "no one can type" in gitrepo.remote_problem(
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled", "Not pulled"), "why a pull did not work")
 js, html = open("static/page/files.js").read(), open("static/files.html").read()
 check('post("git/commit"' in js and 'post("git/pull"' in js and 'id="gitdlg"' in html and 'id="gitbtn"' in html, "the page has it")
 check('f.what !== "Conflict" && f.x !== "?"' in js, "brand-new files start unticked")

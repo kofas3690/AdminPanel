@@ -143,6 +143,7 @@
   #gitdlg { width: min(1180px, 96vw); }
   #gitdlg[open] { display: flex; flex-direction: column; height: 88vh; max-height: 88vh; }
   #gitdlg [hidden] { display: none !important; }
+  #gitdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #gsync { white-space: nowrap; }
   .gpill { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; font-weight: 600; }
   .gtabs { display: flex; gap: 4px; margin-top: 10px; border-bottom: 1px solid var(--line); }
   .gtabs button { all: unset; cursor: pointer; padding: 7px 14px; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; }
@@ -155,8 +156,10 @@
   .grow { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
   .grow input { margin: 0 0 0 10px; }
   .ehlist li.grow button { border-bottom: 0; overflow-wrap: anywhere; font-size: 13px; }
-  #gform { display: flex; flex-direction: column; gap: 8px; }
-  #gform textarea, #gform input { width: 100%; box-sizing: border-box; }
+  #gform, #gnewform { display: flex; flex-direction: column; gap: 8px; }
+  #gdiff .gacts { font: 13px system-ui, sans-serif; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); }
+  #gdiff .gacts button { padding: 3px 10px; font-size: 12.5px; }
+  #gform textarea, #gform input, #gnewform input { width: 100%; box-sizing: border-box; }
   #gident { display: flex; flex-direction: column; gap: 6px; } #gident p { margin: 0; font-size: 12.5px; }
   #gdiff .gfile { font: 600 13px system-ui, sans-serif; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel-solid, var(--panel)); position: sticky; top: 0; overflow-wrap: anywhere; }
   #gdiff .gmeta { font: 13px system-ui, sans-serif; padding: 10px; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -348,9 +351,10 @@
 
 <dialog id="gitdlg" aria-label="Git repository">
   <div class="fhead"><h2 id="gtitle">Git</h2> <span id="gbranch" class="gpill" hidden></span> <span id="gsync" class="muted"></span><span class="edgap"></span>
-    <button type="button" id="gpull" hidden>Pull</button> <button type="button" id="gclose">Close</button></div>
+    <button type="button" id="gfetch" title="Look at the remote for new commits. No file here changes." hidden>Fetch</button> <button type="button" id="gpull" hidden>Pull</button>
+    <button type="button" id="gpush" hidden>Push&hellip;</button> <button type="button" id="gclose">Close</button></div>
   <div id="gtabs" class="gtabs" role="tablist" hidden><button type="button" role="tab" id="gtabc" aria-selected="true">Changes</button><button
-    type="button" role="tab" id="gtabh" aria-selected="false">History</button></div>
+    type="button" role="tab" id="gtabh" aria-selected="false">History</button><button type="button" role="tab" id="gtabb" aria-selected="false">Branches</button></div>
   <p id="gmsg" class="fmsg" role="status"></p>
   <div id="gbody" class="gbody" hidden>
     <div class="gside">
@@ -362,6 +366,10 @@
           <input id="gemail" type="text" maxlength="200" placeholder="Your email" aria-label="Your email" autocomplete="off"></div>
         <textarea id="gtext" rows="3" maxlength="5000" placeholder="What does this commit change?" aria-label="Commit message"></textarea>
         <button class="primary" id="gcommit">Commit</button>
+      </form>
+      <form id="gnewform" hidden>
+        <input id="gnew" type="text" maxlength="200" placeholder="Name of a new branch" aria-label="Name of a new branch" autocomplete="off" spellcheck="false">
+        <button id="gnewgo">Create and switch to it</button>
       </form>
     </div>
     <div id="gdiff" class="ehdiff"></div>
