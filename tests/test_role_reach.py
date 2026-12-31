@@ -132,6 +132,8 @@ REVIEWED = {
     ("POST", "/api/mobile/v1/containers/{cid}/joblimits"),
     ("POST", "/api/mobile/v1/containers/{cid}/recreate"),
     ("POST", "/api/mobile/v1/containers/{cid}/version"),     # 7.9.107: require(container_recreate), as Recreate
+    *[("POST", "/api/mobile/v1/files/" + x) for x in ("connect", "disconnect", "sudo", "reload", "new", "rename", "bin/put", "bin/restore")],   # 7.9.129: _as_phone, which is require(files)
+    ("PUT", "/api/mobile/v1/files/write"),
     ("POST", "/api/mobile/v1/templates/update-all"),          # 7.9.109: require(templates) and require(container_recreate)
     ("POST", "/api/mobile/v1/containers/{cid}/schedule"),
     ("PUT", "/api/mobile/v1/fleet-schedule"),
@@ -189,7 +191,7 @@ check(not gone, "(and the list is current)" + (f"; no longer reachable, remove: 
 # 3. every change for the phone asks for a capability, or only touches the asking phone or account
 OWN = {"/api/mobile/v1/notifications/preferences", "/api/mobile/v1/notifications/devices", "/api/mobile/v1/notifications/devices/me",
        "/api/mobile/v1/notifications/read", "/api/mobile/v1/cert/proof"}
-GUARD = re.compile(r"\brequire\(|\bgate\(|whose_known\(|E\.visible\(|capabilities_for\(")
+GUARD = re.compile(r"\brequire\(|_as_phone\(|\bgate\(|whose_known\(|E\.visible\(|capabilities_for\(")
 bare = []
 for m, p, ep in ROUTES:
     if m in ("GET", "HEAD") or not p.startswith("/api/mobile/v1/") or p in OWN or ep is None:

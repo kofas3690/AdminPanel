@@ -289,6 +289,13 @@
 <input type="file" id="picker" multiple hidden>
 <div id="ctx" class="ctx" hidden></div>
 
+<div id="phonebox" class="card" hidden>
+  <h3>Phone app</h3>
+  <label><input type="checkbox" id="phonefiles"> Let administrators use the File manager from the phone app</label>
+  <p class="muted">Off unless you turn it on. Only an administrator&rsquo;s full phone, not a read-only one. The phone still asks for the Linux account&rsquo;s password. It can look, edit text files, see their versions and use the recycle bin. Deleting for good, moving and permissions stay here.</p>
+  <p id="phonemsg" class="crit" role="status"></p>
+</div>
+
 <dialog id="editor" aria-label="Edit a file">
   <div class="edbar">
     <span class="edname"><span id="etitle"></span><span id="edirty" hidden title="Not saved yet">●</span></span>

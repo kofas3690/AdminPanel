@@ -65,6 +65,33 @@ def who(c):
     return c.user + " (sudo)" if sudo_on(c) else c.user
 
 
+def token_of(request):
+    """Whose connections these are: the browser's session, or (7.9.129, mobilefiles.py) one paired phone."""
+    ph = getattr(request.state, "phone", None)
+    return "phone:" + ph["id"] if ph else request.cookies.get("session")
+
+
+def token_live(token):
+    if str(token).startswith("phone:"):
+        try:
+            import mobilefiles
+            return mobilefiles.may_stay(token[6:])
+        except Exception:
+            return False
+    return sessions.get(token) is not None
+
+
+def close_phones():
+    """Every phone's connection, at once: the switch was turned off."""
+    with plock:
+        conns = [pool.pop(k) for k in [k for k in pool if str(k[0]).startswith("phone:")]]
+    for c in conns:
+        try:
+            c.client.close()
+        except Exception:
+            pass
+
+
 def alive(c):
     t = c.client.get_transport()
     return t is not None and t.is_active()
@@ -76,7 +103,7 @@ def reaper():
         now = time.time()
         with plock:
             dead = [k for k, c in pool.items()
-                    if now - c.last > IDLE or not alive(c) or sessions.get(c.token) is None]
+                    if now - c.last > IDLE or not alive(c) or not token_live(c.token)]
             conns = [pool.pop(k) for k in dead]
         for c in conns:
             try:
@@ -237,7 +264,7 @@ def check_name(name):
 def conn_dep(request: Request, user: str, panel_user: str = Depends(current_user)):
     if not USER_RE.fullmatch(user):
         raise HTTPException(400, "Invalid account name")
-    token = request.cookies.get("session")
+    token = token_of(request)
     with plock:
         c = pool.get((token, user))
         if c is not None and not alive(c):
@@ -373,7 +400,7 @@ pending = {}                   # panel session token -> sign-ins still being mad
 
 @router.post("/connect")
 def connect(body: ConnectBody, request: Request, panel_user: str = Depends(current_user)):
-    token = request.cookies.get("session")
+    token = token_of(request)
     if bool(body.password) == bool(body.private_key):
         raise HTTPException(400, "Enter either a password or a private key")
     if not KNOWN_HOSTS.exists():
@@ -476,7 +503,7 @@ def sign_in(body, request, panel_user, token, pw):
 
 @router.get("/accounts")
 def accounts(request: Request, panel_user: str = Depends(current_user)):
-    token = request.cookies.get("session")
+    token = token_of(request)
     with plock:
         return [{"user": c.user, "home": c.home, "sudo": sudo_on(c), "sudo_left": max(0, int(c.sudo["until"] - time.time())) if c.sudo else 0}
                 for (t, _), c in pool.items() if t == token and alive(c)]
@@ -484,7 +511,7 @@ def accounts(request: Request, panel_user: str = Depends(current_user)):
 
 @router.post("/disconnect")
 def disconnect(request: Request, user: str, panel_user: str = Depends(current_user)):
-    token = request.cookies.get("session")
+    token = token_of(request)
     with plock:
         c = pool.pop((token, user), None)
     if c is not None:
@@ -841,7 +868,7 @@ KEEP_COPIES = 10
 def checker(p):
     """(when, name, argv with "{}" for the file) for a file that has a check, else None."""
     if p == "/etc/sudoers" or p.startswith("/etc/sudoers.d/"):
-        return "pre", "visudo -c", ["visudo", "-c", "-q", "-f", "{}"]
+        return "pre", "visudo -c", ["visudo", "-c", "-f", "{}"]
     if p == "/etc/fstab":
         return "pre", "findmnt --verify", ["findmnt", "--verify", "--tab-file", "{}"]
     if p == "/etc/ssh/sshd_config":

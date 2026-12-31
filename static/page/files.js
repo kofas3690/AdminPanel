@@ -1868,6 +1868,24 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { S.sel.clear(); paintSel(); hideMenu(); }
 });
 
+/* 7.9.129: the File manager on the phone, on or off */
+async function loadPhoneSwitch() {
+  const r = await A("/api/fs/phones");
+  if (!r.ok) return;
+  $("phonefiles").checked = !!(await r.json()).enabled; $("phonebox").hidden = false;
+}
+$("phonefiles").onchange = async () => {
+  const box = $("phonefiles"), want = box.checked;
+  if (want && !confirm("Let administrators' phones open and change files on this server?\n\nEach phone still needs the password of a Linux account, and that account's rights decide what it can reach.")) { box.checked = false; return; }
+  box.disabled = true; $("phonemsg").textContent = "";
+  try {
+    const r = await A("/api/fs/phones", { method: "PUT", headers: JSON_H, body: JSON.stringify({ enabled: want }) });
+    if (!r.ok) { box.checked = !want; $("phonemsg").textContent = await errText(r); }
+  } catch (e) { box.checked = !want; $("phonemsg").textContent = "Could not reach the panel."; }
+  box.disabled = false;
+};
+loadPhoneSwitch();
+
 /* start */
 (async () => {
   const r = await A("/api/fs/accounts");

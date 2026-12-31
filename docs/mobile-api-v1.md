@@ -835,3 +835,34 @@ answers 409, and section 35's progress shows it too.
 - `GET /templates/update-all` answers the plan, `{running, error, apps, skipped, checked, job}`. Each of `apps` is `{key, kind, how, id, name, title, icon, image, tag, why}`: `key` is `c:NAME` (a container) or `s:NAME` (a stack); `how` is `build` (a newer build of its own tag, updated as the automatic update does: watched for its wait, put back and held if it does not stay up), `stack` (a stack with a newer image) or `version` (a newer fix version: changed to `tag`, as Change version does). `skipped` is `{key, name, title, why}`: what the automatic update leaves out (not running, in its scheduled run, held), a stack's container with only a newer version, and an app whose only newer version is a minor or major one. `checked` is when the images were last checked (null when that is too old to trust). `job` is the id of an Update all that is running, or "".
 - `POST /templates/update-all` with `{keys}` (1 to 30, from the plan) answers 202 `{job}`. The panel makes the plan again and updates only those of `keys` still in it, one at a time; 409 when none is, or when an update is running already. Idempotent.
 - `GET /templates/update-all/{job}` answers `{id, title, status, lines, error, started, ended, current, steps}`: `status` is `running`, `done` or `failed` (failed when any step failed); `current` is `{step, of, name}` while running; each of `steps` is `{key, name, title, how, tag, ok, rolled_back, error}`. A step that fails leaves that app as it was and does not stop the others.
+
+## 60. The File manager (since 7.9.129, `features.files`)
+
+Capability `files`: an administrator on a full phone, and only while it is switched on in the web panel (File manager, Phone app; off by default). Without it every call is a 403. `capabilities.files` false with `features.files` true means it is switched off or not for this person.
+
+As on the web, the phone first connects as a Linux account with that account's password. Everything then happens with that account's rights, and `account` (a query parameter of the GETs, a field of the rest) says which. A connection belongs to one paired phone and ends after 15 minutes without use, when the phone is unpaired, or when the switch is turned off. A 409 whose message ends in "Connect again." means there is none: connect and repeat.
+
+| Call | Answer |
+|---|---|
+| `GET /files/accounts` | `{accounts: [{user, home, sudo, sudo_left}]}` connected now |
+| `POST /files/connect {account, password}` | `{account, home}`; 403 a wrong password, 429 with `Retry-After` after three |
+| `POST /files/disconnect {account}` | `{ok}` |
+| `POST /files/sudo {account, on, password}` | `{sudo, sudo_left}`: seconds, at most 30 minutes |
+| `GET /files/list?account=&path=&q=` | `{path, items, count, more, free, sudo}`: folders first, at most 1000 rows; `q` keeps names that contain it |
+| `GET /files/read?account=&path=` | `{text, version, check, check_when}`; 413 over 256 KB, 415 not text |
+| `GET /files/tail?account=&path=` | `{text, size, from}`: the last 200 KB of a text file of any size, only to look at |
+| `PUT /files/write {account, path, text, version, force}` | `{saved: true, version, checked, note, reload, kept}`, or `{saved: false, check, output, message, force, version}` when a config check stopped it; 409 when the file changed since it was read |
+| `POST /files/reload {account, path}` | `{ok, message, log}`, after a save whose answer had `reload` `{name, what}` |
+| `POST /files/new {account, path, folder}` | `{path}` (Idempotency-Key) |
+| `POST /files/rename {account, path, name}` | `{path}` (Idempotency-Key) |
+| `GET /files/versions?account=&path=` | `{path, copies: [{id, when, size, where}], sudo, keep}`, newest first |
+| `GET /files/versions/diff?account=&path=&id=` | `{same, added, removed, more, lines: [[op, text]]}`: `op` is `" "` in both, `"-"` only in that version, `"+"` only in the file now, `"@"` a gap |
+| `GET /files/versions/text?account=&path=&id=` | `{text}`; putting it back is a `write` of it |
+| `POST /files/bin/put {account, paths}` | `{moved: [{path, bin, name, store}], failed: [{path, why, disk}]}` (Idempotency-Key) |
+| `GET /files/bin?account=` | `{items: [{store, bin, name, path, when, size, dir, days}], count, bytes, days, sudo}` |
+| `POST /files/bin/restore {account, items: [{store, bin, name}], rename}` | `{restored: [path], failed: [{name, why, there}]}` (Idempotency-Key) |
+
+- An item of a folder is `{name, type, link_dir, target, size, mtime, mode, owner, group}`; `type` is `dir`, `file`, `link` or `other`.
+- Every save keeps the old version first, and the web's checks for configuration files apply with sudo on.
+- Passwords are used for that one sign-in (and, for sudo, kept in the panel's memory for its 30 minutes). They are never stored, logged or sent back.
+- Deleting for good, moving, copying, uploading, permissions and owners are not offered to phones.
