@@ -1127,7 +1127,7 @@ $("findform").addEventListener("submit", async (e) => {
   else if (sz) { const [lo, hi] = sz.split("-"); if (lo) body.min_size = +lo; if (hi) body.max_size = +hi; }
   const age = $("fage").value;
   if (age) body[age[0] === "n" ? "newer_days" : "older_days"] = +age.slice(1);
-  $("fgo").disabled = true; $("fmsg").textContent = "Looking\u2026"; $("ftable").hidden = true;
+  $("fgo").disabled = true; $("fmsg").textContent = "Looking\u2026"; $("ftable").hidden = true; $("repform").hidden = true;
   try {
     const r = await A(U("find"), { method: "POST", headers: JSON_H, body: JSON.stringify(body) });
     if (!r.ok) { $("fmsg").textContent = await errText(r); return; }
@@ -1142,6 +1142,7 @@ $("findform").addEventListener("submit", async (e) => {
       $("fmsg").textContent = (n ? `"${d.contains}" in ${n.toLocaleString()} file${n === 1 ? "" : "s"} (${d.matches.toLocaleString()} line${d.matches === 1 ? "" : "s"}, at most ${d.per_file} per file), ${d.seconds} s`
         : `"${d.contains}" was not found (${d.seconds} s)`) + (notes.length ? ". " + notes.join("; ") + "." : ". Binary files and files over 10 MB are not searched.");
       drawGrep(d, body.match_case);
+      REP = { find: d.contains, match_case: body.match_case, paths: d.items.map((x) => x.path) }; $("repform").hidden = !n;      // 7.9.131
       return;
     }
     $("fmsg").textContent = (n ? `${n.toLocaleString()} found in ${d.seconds} s` : `Nothing found (${d.seconds} s)`) + (notes.length ? ". " + notes.join("; ") + "." : ".");
@@ -1167,6 +1168,117 @@ $("findform").addEventListener("submit", async (e) => {
     $("ftable").hidden = !n;
   } finally { $("fgo").disabled = false; }
 });
+
+/* ---------------- 7.9.131: replace in the files found ---------------- */
+const REP_MOST = 200;                                  // as the server takes in one go
+let REP = null;                                        // {find, match_case, paths} of the last Containing search
+let RP = null;                                         // the open preview: {what, files, done: Map(path -> result), busy}
+const repPost = (what, body) => A(U("replace" + what), { method: "POST", headers: JSON_H, body: JSON.stringify(body) });
+const rsay = (t, bad) => { $("rmsg").textContent = t || ""; $("rmsg").className = "fmsg " + (bad ? "crit" : "muted"); };
+const nfiles = (n) => `${n.toLocaleString()} file${n === 1 ? "" : "s"}`;
+$("repform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const what = { find: REP.find, put: $("rput").value, match_case: REP.match_case, whole: $("rwhole").checked };
+  $("rgo").disabled = true;
+  try {
+    const r = await repPost("/preview", { ...what, paths: REP.paths.slice(0, REP_MOST) });
+    if (!r.ok) { $("fmsg").textContent = await errText(r); return; }
+    const d = await r.json();
+    RP = { what, files: d.files, done: new Map(), busy: false };
+    const notes = [];
+    if (REP.paths.length > REP_MOST) notes.push(`These are the first ${REP_MOST} files found; search again afterwards for the rest.`);
+    if (d.skipped.length) notes.push(`Left out: ${d.skipped.slice(0, 5).map((x) => `${x.path} (${x.why[0].toLowerCase() + x.why.slice(1)})`).join(", ")}${d.skipped.length > 5 ? ` and ${d.skipped.length - 5} more` : ""}.`);
+    $("rtitle").textContent = what.put ? `Replace "${what.find}" with "${what.put}"` : `Take out "${what.find}"`;
+    rsay(!d.files.length ? "Nothing to replace. " + notes.join(" ") : `${d.count.toLocaleString()} place${d.count === 1 ? "" : "s"} in ${nfiles(d.files.length)}. Nothing is changed yet. ${notes.join(" ")}`);
+    drawRep(); $("repdlg").showModal();
+  } finally { $("rgo").disabled = false; }
+});
+function drawRep() {
+  const frag = document.createDocumentFragment();
+  for (const f of RP.files) {
+    const s = el("section"), h = el("h3"), l = el("label"), c = el("input"), res = el("span", undefined, "rres");
+    c.type = "checkbox"; c.checked = true; c.value = f.path; c.onchange = countRep;
+    l.append(c, f.path);
+    h.append(l, el("small", `${f.count.toLocaleString()} place${f.count === 1 ? "" : "s"}${f.check ? ", checked with " + f.check : ""}`), res); s.append(h);
+    for (const x of f.lines) {
+      const row = el("div", undefined, "rln"), t = el("span");
+      for (const [text, goes] of x.parts) { if (goes) { t.append(el("del", text)); if (RP.what.put) t.append(el("ins", RP.what.put)); } else t.append(text); }
+      row.append(el("span", String(x.line)), t); s.append(row);
+    }
+    if (f.more) s.append(el("p", "More lines than are shown here change too.", "muted"));
+    s.dataset.path = f.path; frag.append(s);
+  }
+  $("rlist").replaceChildren(frag); $("rundo").hidden = true;
+  countRep();
+}
+const repBoxes = () => [...$("rlist").querySelectorAll("input[type=checkbox]")];
+function countRep() { const n = repBoxes().filter((c) => c.checked && !c.disabled).length; $("rdo").textContent = `Replace in ${nfiles(n)}`; $("rdo").disabled = !n || RP.busy; $("rdo").hidden = !repBoxes().some((c) => !c.disabled); }
+/* sends the files a few at a time, those with the same check together, so progress shows and no request is long */
+function repParts(files) {
+  const by = new Map(), out = [];
+  for (const f of files) if (f.check) by.set(f.check, [...(by.get(f.check) || []), f]);
+  const plain = files.filter((f) => !f.check);
+  for (let i = 0; i < plain.length; i += 20) out.push(plain.slice(i, i + 20));
+  return [...by.values(), ...out];
+}
+function showRep(r, undone) {
+  const f = RP.files.find((x) => x.path === r.path), s = [...$("rlist").children].find((x) => x.dataset.path === r.path);
+  if (!f || !s) return;
+  RP.done.set(r.path, r);
+  if (r.version) f.version = r.version;
+  const res = s.querySelector(".rres"), box = s.querySelector("input");
+  s.querySelector("pre")?.remove(); res.replaceChildren();
+  if (r.ok) { box.disabled = !undone; res.append(el("span", undone ? "Put back" : "Replaced", "ok")); if (r.note) s.append(el("pre", r.note)); if (undone) RP.done.delete(r.path); return; }
+  res.append(el("span", r.why, "crit"));
+  if (r.output) s.append(el("pre", r.output));
+}
+async function runRep(parts, send, undone, doing) {
+  RP.busy = true; $("rdo").disabled = $("rundo").disabled = true;
+  let n = 0;
+  const all = parts.reduce((a, p) => a + p.length, 0), got = [];
+  try {
+    for (const p of parts) {
+      rsay(`${doing} ${n} of ${nfiles(all)}\u2026`);
+      const r = await send(p);
+      if (!r.ok) { rsay(`Stopped after ${nfiles(n)}: ${await errText(r)}`, true); return null; }
+      for (const x of (await r.json()).results) { got.push(x); showRep(x, undone); }
+      n += p.length;
+    }
+    return got;
+  } catch (e) { rsay(`Stopped after ${nfiles(n)}: the panel could not be reached. Preview again to see what is left.`, true); return null; }
+  finally { RP.busy = false; $("rundo").disabled = false; $("rundo").hidden = ![...RP.done.values()].some((x) => x.ok); countRep(); refresh(); }
+}
+const repSend = (force) => (p) => repPost("", { ...RP.what, force, files: p.map((f) => ({ path: f.path, version: f.version })) });
+async function doRep(files, force) {
+  const got = await runRep(repParts(files), repSend(force), false, "Replacing:");
+  if (!got) return;
+  const ok = got.filter((x) => x.ok), bad = got.length - ok.length;
+  rsay(`Replaced in ${nfiles(ok.length)}. Each one\u2019s old version is kept.${bad ? ` ${nfiles(bad)} ${bad === 1 ? "was" : "were"} left as before; the reason is beside each.` : ""}`, !!bad);
+  const anyway = got.filter((x) => !x.ok && x.force).map((x) => RP.files.find((f) => f.path === x.path)).filter(Boolean);
+  if (anyway.length) {
+    const b = el("button", `Replace in ${anyway.length === 1 ? "it" : "them"} anyway`, "danger"); b.type = "button";
+    b.onclick = () => { if (confirm(`Change ${nfiles(anyway.length)} although the check found a problem? The service may not start with it.`)) doRep(anyway, true); };
+    $("rmsg").append(" ", b);
+  }
+  for (const [name, path] of new Map(ok.filter((x) => x.reload).map((x) => [x.reload.name, x.path]))) {
+    const b = el("button", `Reload ${name}`); b.type = "button";
+    b.onclick = async () => {
+      b.disabled = true;
+      const r = await A(U("reload"), { method: "POST", headers: JSON_H, body: JSON.stringify({ path }) });
+      b.replaceWith(el("span", r.ok ? (await r.json()).message : await errText(r)));
+    };
+    $("rmsg").append(" ", b);
+  }
+}
+$("rdo").onclick = () => { const want = new Set(repBoxes().filter((c) => c.checked && !c.disabled).map((c) => c.value)); doRep(RP.files.filter((f) => want.has(f.path)), false); };
+$("rundo").onclick = async () => {
+  const files = RP.files.filter((f) => (RP.done.get(f.path) || {}).ok).map((f) => ({ ...f, id: RP.done.get(f.path).id }));
+  if (!files.length || !confirm(`Put the old text back in ${nfiles(files.length)}?`)) return;
+  const got = await runRep(repParts(files), (p) => repPost("/undo", { files: p.map((f) => ({ path: f.path, version: f.version, id: f.id })) }), true, "Putting back:");
+  if (got) { const bad = got.filter((x) => !x.ok).length; rsay(`Put back in ${nfiles(got.length - bad)}.${bad ? ` ${nfiles(bad)} could not be; the reason is beside each.` : ""}`, !!bad); }
+};
+$("rclose").onclick = () => $("repdlg").close();
+$("repdlg").addEventListener("cancel", (e) => { if (RP && RP.busy) e.preventDefault(); });
 
 function marked(text, q, matchCase) {                  // the line, with the text found marked
   const td = el("td", undefined, "ftext"), hay = matchCase ? text : text.toLowerCase(), needle = matchCase ? q : q.toLowerCase();

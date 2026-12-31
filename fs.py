@@ -852,6 +852,7 @@ class WriteBody(BaseModel):
     text: str = Field(max_length=MAX_EDIT)
     version: str
     force: bool = False                              # 7.9.112: save although its check failed (never for sudoers)
+    keep: bool = False                               # 7.9.131: do not save when the old version can't be kept
 
 
 # 7.9.112: editing as root, safely. With sudo on, saving a file that is not the account's own first keeps a copy of the
@@ -956,6 +957,8 @@ def write_text(body: WriteBody, request: Request,
                     note = f"{chk[1]} already found a problem before this change, so it did not stop this save:\n{base_text}"
                     chk = None
             backup = _backup(c, p)                   # 7.9.120: every save keeps the old version
+            if body.keep and not backup:
+                raise HTTPException(409, "Its old version could not be kept, so it was not changed")
             old = None
             if chk and chk[0] == "post":
                 with s.open(p, "rb") as f:

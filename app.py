@@ -127,6 +127,7 @@ from storeinstalled import router as storeinstalled_router      # 7.9.108: the a
 from updateall import router as updateall_router      # 7.9.109: its Update all
 from gitrepo import router as gitrepo_router          # 7.9.122: Git in the File manager
 from gitsignin import router as gitsignin_router      # 7.9.125
+from replacer import router as replacer_router        # 7.9.131: replace in files
 from deploys import router as deploys_router          # 7.9.126: deploy on push
 from recyclebin import router as recyclebin_router    # 7.9.123: the File manager's recycle bin
 from dockerhub import router as dockerhub_router          # 7.9.102: Docker Hub as a source for new containers
@@ -242,6 +243,7 @@ app.include_router(updateall_router)
 app.include_router(gitrepo_router)
 app.include_router(gitsignin_router)
 app.include_router(deploys_router)
+app.include_router(replacer_router)
 app.include_router(recyclebin_router)
 app.include_router(apptemplates_router)
 app.include_router(dockerhub_router)

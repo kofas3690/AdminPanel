@@ -106,6 +106,15 @@
   .fhead { display: flex; align-items: center; gap: 8px; }
   .fhead h2 { margin: 0; font-size: 18px; }
   .fhead .edgap { flex: 1; }
+  #repform { margin-top: 0; padding-bottom: 8px; }
+  #repdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #rtitle { overflow-wrap: anywhere; min-width: 0; }
+  #repdlg { width: min(1000px, 96vw); } #repdlg[open] { display: flex; flex-direction: column; max-height: 90vh; } #repdlg [hidden], #finddlg [hidden] { display: none !important; }
+  .rlist section { border-bottom: 1px solid var(--line); padding: 10px 14px; } .rlist section:last-child { border-bottom: 0; }
+  .rlist h3 { margin: 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; } .rlist h3 label { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; min-width: 0; }
+  .rlist h3 small { color: var(--muted); font-weight: 400; } .rlist h3 .ok { color: var(--ok); } .rlist h3 .crit { overflow-wrap: anywhere; }
+  .rln { display: grid; grid-template-columns: 52px 1fr; gap: 10px; font: 12.5px/1.6 ui-monospace, monospace; margin-top: 3px; } .rln > span:first-child { text-align: right; color: var(--muted); }
+  .rln > span:last-child { white-space: pre-wrap; overflow-wrap: anywhere; } .rln del { color: var(--crit); background: color-mix(in srgb, var(--crit) 14%, transparent); } .rln ins { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); text-decoration: none; }
+  .rlist pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
   .fform { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 12px 0 4px; }
   .fform label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
   .fform .fname { flex: 1 1 260px; }
@@ -446,7 +455,18 @@
     <button class="primary" id="fgo">Find</button>
   </form>
   <p id="fmsg" class="muted fmsg"></p>
+  <form id="repform" class="fform" hidden>
+    <label class="fname">Replace it with <input id="rput" type="text" autocomplete="off" maxlength="1000" spellcheck="false" placeholder="empty takes it out"></label>
+    <label class="fchk" title="Leave longer words that contain it alone"><input id="rwhole" type="checkbox"> Whole words</label>
+    <button id="rgo">Preview&hellip;</button>
+  </form>
   <div class="fres"><table id="ftable" hidden><thead><tr id="fhead"><th>Name</th><th>Folder</th><th>Size</th><th>Changed</th><th>Owner</th><th></th></tr></thead><tbody id="frows"></tbody></table></div>
+</dialog>
+
+<dialog id="repdlg" aria-label="Replace in files">
+  <div class="fhead"><h2 id="rtitle">Replace</h2><span class="edgap"></span><button type="button" id="rundo" hidden>Undo</button> <button type="button" class="primary" id="rdo">Replace</button> <button type="button" id="rclose">Close</button></div>
+  <p id="rmsg" class="muted fmsg" role="status"></p>
+  <div id="rlist" class="fres rlist"></div>
 </dialog>
 
 <dialog id="sudodlg" aria-label="Use sudo">
