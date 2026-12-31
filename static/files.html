@@ -144,6 +144,11 @@
   #gitdlg[open] { display: flex; flex-direction: column; height: 88vh; max-height: 88vh; }
   #gitdlg [hidden] { display: none !important; }
   #gitdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #gsync { white-space: nowrap; }
+  .gclone { display: flex; flex-direction: column; gap: 12px; max-width: 620px; } .gclone h3, #ghdlg h3 { margin: 10px 0 0; font-size: 15px; }
+  .gclone label { display: flex; flex-direction: column; gap: 5px; } .gclone p, #ghdlg p { margin: 6px 0; overflow-wrap: anywhere; } .gclone button { align-self: flex-start; }
+  #ghdlg { width: min(680px, 94vw); } #ghdlg [hidden] { display: none !important; }
+  #ghpub { width: 100%; box-sizing: border-box; font: 12.5px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; margin-top: 6px; resize: none; }
+  .ghrow { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; } #ghsaid { overflow-wrap: anywhere; } #ghsaid.good { color: var(--ok, #30a46c); }
   .gpill { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; font-weight: 600; }
   .gtabs { display: flex; gap: 4px; margin-top: 10px; border-bottom: 1px solid var(--line); }
   .gtabs button { all: unset; cursor: pointer; padding: 7px 14px; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; }
@@ -352,10 +357,18 @@
 <dialog id="gitdlg" aria-label="Git repository">
   <div class="fhead"><h2 id="gtitle">Git</h2> <span id="gbranch" class="gpill" hidden></span> <span id="gsync" class="muted"></span><span class="edgap"></span>
     <button type="button" id="gfetch" title="Look at the remote for new commits. No file here changes." hidden>Fetch</button> <button type="button" id="gpull" hidden>Pull</button>
-    <button type="button" id="gpush" hidden>Push&hellip;</button> <button type="button" id="gclose">Close</button></div>
+    <button type="button" id="gpush" hidden>Push&hellip;</button> <button type="button" id="ghbtn" title="An SSH key for this account, so Git can sign in to GitHub">GitHub&hellip;</button>
+    <button type="button" id="gclose">Close</button></div>
   <div id="gtabs" class="gtabs" role="tablist" hidden><button type="button" role="tab" id="gtabc" aria-selected="true">Changes</button><button
     type="button" role="tab" id="gtabh" aria-selected="false">History</button><button type="button" role="tab" id="gtabb" aria-selected="false">Branches</button></div>
   <p id="gmsg" class="fmsg" role="status"></p>
+  <form id="gclone" class="gclone" hidden>
+    <h3>Clone a repository into this folder</h3>
+    <label>Address <input id="gcaddr" type="text" maxlength="1000" placeholder="git@github.com:OWNER/NAME.git or https://&hellip;" autocomplete="off" spellcheck="false"></label>
+    <label>Name of the new folder <input id="gcname" type="text" maxlength="200" placeholder="As the repository" autocomplete="off" spellcheck="false"></label>
+    <p class="muted">A public repository needs no sign-in. For a private one, or to push, set up GitHub&hellip; first and use the git@ address.</p>
+    <button class="primary" id="gcgo">Clone</button>
+  </form>
   <div id="gbody" class="gbody" hidden>
     <div class="gside">
       <label id="gallrow" class="gall"><input type="checkbox" id="gall"> <span id="gcount"></span></label>
@@ -373,6 +386,23 @@
       </form>
     </div>
     <div id="gdiff" class="ehdiff"></div>
+  </div>
+</dialog>
+
+<dialog id="ghdlg" aria-label="Sign in to GitHub">
+  <div class="fhead"><h2>Sign in to GitHub</h2><span class="edgap"></span><button type="button" id="ghclose">Close</button></div>
+  <p id="ghmsg" class="muted fmsg" role="status"></p>
+  <div id="ghbody" hidden>
+    <h3>1. A key for <span id="ghacc"></span></h3>
+    <p id="ghkeysay" class="muted"></p>
+    <button type="button" class="primary" id="ghmake">Make a key</button>
+    <textarea id="ghpub" rows="3" readonly aria-label="Public key" spellcheck="false"></textarea>
+    <h3>2. Add it on GitHub</h3>
+    <p class="muted">Copy the public key and paste it on GitHub&rsquo;s New SSH key page. Anyone who can use this server account can then read and push to every repository your GitHub account can. To limit it to one repository, add the key in that repository instead, under Settings, Deploy keys.</p>
+    <p class="ghrow"><button type="button" id="ghcopy">Copy the public key</button> <a id="ghlink" href="https://github.com/settings/ssh/new" target="_blank" rel="noopener noreferrer">Open GitHub&rsquo;s New SSH key page</a></p>
+    <h3>3. Test it</h3>
+    <p class="ghrow"><button type="button" id="ghtest">Test the connection</button> <span id="ghsaid" role="status"></span></p>
+    <div id="ghrem"></div>
   </div>
 </dialog>
 

@@ -1370,7 +1370,7 @@ async function openGit(path) {
 async function loadGit(said) {
   const g = GIT, n = ++GSEQ;
   if (!g.d) {
-    for (const id of ["gbranch", "gfetch", "gpull", "gpush", "gtabs", "gbody"]) $(id).hidden = true;
+    for (const id of ["gbranch", "gfetch", "gpull", "gpush", "gtabs", "gbody", "gclone"]) $(id).hidden = true;
     $("gtitle").textContent = "Git"; $("gsync").textContent = ""; gsay("Looking\u2026");
   }
   const r = await A(U("git", { path: g.path }));
@@ -1378,6 +1378,7 @@ async function loadGit(said) {
   if (!r.ok) { gsay(await errText(r), true); return; }
   const d = await r.json(), first = !g.d;
   if (n !== GSEQ) return;
+  $("gclone").hidden = d.repo;                                                          // 7.9.125
   if (!d.repo) { gsay(`${g.path} is not in a Git repository.`); return; }
   g.d = d;
   const there = new Set(d.files.map((f) => f.path));
@@ -1505,6 +1506,75 @@ $("gform").addEventListener("submit", async (e) => {
     await loadGit(`Committed ${plural(d.files, "file")} as ${d.id.slice(0, 7)}.`);
   } finally { if (GIT.d) gitTicks(); }
 });
+/* 7.9.125: sign in to GitHub with an SSH key, and clone */
+$("gclone").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const address = $("gcaddr").value.trim(), g = GIT;
+  if (!address) { gsay("Give the repository\u2019s address.", true); $("gcaddr").focus(); return; }
+  $("gcgo").disabled = true; gsay("Cloning\u2026 A large repository can take minutes.");
+  try {
+    const r = await post("git/clone", { dir: g.path, address, name: $("gcname").value.trim() });
+    if (!r.ok) { if (GIT === g) gsay(await errText(r), true); return; }
+    const d = await r.json();
+    $("gcaddr").value = $("gcname").value = "";
+    if (S.path === g.path) refresh();
+    if (GIT !== g || !$("gitdlg").open) { status(`Cloned into ${d.path}.`); return; }
+    GIT = { path: d.path, d: null, tab: "c", sel: new Set(), cur: "", log: null };
+    await loadGit(`Cloned into ${d.path}.`);
+  } finally { $("gcgo").disabled = false; }
+});
+const ghsay = (t, bad) => { $("ghmsg").textContent = t || ""; $("ghmsg").className = "fmsg " + (bad ? "crit" : "muted"); };
+$("ghbtn").onclick = () => { $("ghbody").hidden = true; $("ghdlg").showModal(); loadHub(""); };
+$("ghclose").onclick = () => $("ghdlg").close();
+async function loadHub(said) {
+  if (!said) ghsay("Looking\u2026");
+  const r = await A(U("git/signin", { path: GIT.path }));
+  if (!r.ok) { ghsay(await errText(r), true); return; }
+  const d = await r.json(), k = d.key;
+  ghsay(said); $("ghbody").hidden = false; $("ghacc").textContent = d.account;
+  $("ghkeysay").textContent = k ? `Git signs in with ${k.file} (${k.fingerprint}). Below is its public half; the private half stays on the server.`
+    : (d.locked.length ? `${d.locked.join(", ")} has a passphrase, and no one can type it here. That key is left as it is; this makes a second one for GitHub.`
+      : `This account has no SSH key yet.`) + " The new key has no passphrase, so the panel can use it.";
+  $("ghmake").hidden = !!k; $("ghpub").hidden = !k; $("ghpub").value = k ? k.public : "";
+  $("ghcopy").disabled = $("ghtest").disabled = !k;
+  $("ghsaid").textContent = ""; $("ghrem").replaceChildren();
+  if (d.remotes.length) $("ghrem").append(el("h3", "4. Use it for this repository"), el("p", "This repository talks to GitHub with an https address, which does not use the key.", "muted"));
+  for (const m of d.remotes) {
+    const p = el("p", undefined, "ghrow"), b = el("button", `Change ${m.name} to SSH`);
+    b.type = "button"; b.disabled = !k;
+    b.onclick = async () => {
+      b.disabled = true;
+      const q = await post("git/signin/remote", { path: GIT.path, remote: m.name });
+      if (!q.ok) { ghsay(await errText(q), true); b.disabled = false; return; }
+      await loadHub(`${m.name} is now ${(await q.json()).address}.`);
+      loadGit("");
+    };
+    p.append(b, el("span", `${m.address} \u2192 ${m.ssh}`, "muted")); $("ghrem").append(p);
+  }
+}
+$("ghmake").onclick = async () => {
+  $("ghmake").disabled = true; ghsay("Making a key\u2026");
+  try {
+    const r = await post("git/signin/key", {});
+    if (!r.ok) { ghsay(await errText(r), true); return; }
+    await loadHub("The key is made. Add it on GitHub next.");
+  } finally { $("ghmake").disabled = false; }
+};
+$("ghcopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("ghpub").value); ghsay("Copied."); } catch (e) { $("ghpub").focus(); $("ghpub").select(); ghsay("Press Ctrl+C to copy it."); }
+};
+$("ghtest").onclick = async () => {
+  const s = $("ghsaid");
+  $("ghtest").disabled = true; s.className = "muted"; s.textContent = "Connecting to GitHub\u2026";
+  try {
+    const r = await post("git/signin/test", {});
+    if (!r.ok) { s.className = "crit"; s.textContent = await errText(r); return; }
+    const d = await r.json();
+    s.className = d.ok ? "good" : "crit";
+    s.textContent = !d.ok ? d.why : d.repo ? `It works, for ${d.name} only (a deploy key).` : `It works: GitHub knows this key as ${d.name}.`;
+  } finally { $("ghtest").disabled = false; }
+};
+
 /* 7.9.124: discard, branches, fetch and push */
 function discardRow(name) {
   const f = GIT.d.files.find((x) => x.path === name), row = el("div", undefined, "gacts");

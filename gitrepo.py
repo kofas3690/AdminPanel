@@ -292,6 +292,8 @@ class PullBody(BaseModel):
 def remote_problem(err, no):
     """Why talking to the remote did not work, in plain words; no: "Not pulled", "Not pushed" ..."""
     low = err.lower()
+    if "repository not found" in low or "does not appear to be a git repository" in low:
+        return f"{no}: there is no such repository there, or this account's key may not open it. Check the address and who may see it."
     if "[rejected]" in low or "fetch first" in low or "non-fast-forward" in low:
         return f"{no}: the remote has commits this branch does not have. Pull first, then push again."
     if "[remote rejected]" in low or "protected branch" in low or "pre-receive hook declined" in low:
@@ -301,12 +303,12 @@ def remote_problem(err, no):
     if "would be overwritten" in low:
         return f"{no}: it would write over changes you have not committed. Commit or discard them first. " + _said(err, "")
     if "could not read username" in low or "could not read password" in low or "authentication failed" in low:
-        return (f"{no}: the remote asks for a user name and password, and no one can type them here. Use an SSH address with a key, "
-                "or store a token with git's credential helper in the Terminal.")
+        return (f"{no}: the remote asks for a user name and password, and no one can type them here. Use an SSH address with a key "
+                "(for GitHub, the GitHub… button sets one up), or store a token with git's credential helper in the Terminal.")
     if "host key verification failed" in low:
-        return f"{no}: this account has not connected to that server before. Run git fetch once in the Terminal and accept its key."
+        return f"{no}: this account has not connected to that server before. Connect to it once with ssh in the Terminal and check its key. For GitHub, use Test the connection under GitHub…"
     if "permission denied (publickey" in low:
-        return f"{no}: the remote did not accept this account's SSH key (or it has a passphrase). Check the key, or use the Terminal."
+        return f"{no}: the remote did not accept this account's SSH key (or it has a passphrase). For GitHub, look under GitHub…; otherwise check the key in the Terminal."
     if "no tracking information" in low or "no such ref was fetched" in low:
         return f"{no}: this branch does not follow a branch of a remote."
     return f"{no}: " + _said(err, "Git did not say why")
