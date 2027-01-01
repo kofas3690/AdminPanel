@@ -106,6 +106,10 @@
   .fhead { display: flex; align-items: center; gap: 8px; }
   .fhead h2 { margin: 0; font-size: 18px; }
   .fhead .edgap { flex: 1; }
+  #shdlg { width: min(860px, 96vw); } #shdlg [hidden] { display: none !important; } #shdlg h3 { margin: 14px 0 6px; font-size: 15px; } #shdlg p { overflow-wrap: anywhere; }
+  .shnew { border: 1px solid var(--ok); border-radius: 10px; padding: 4px 14px 14px; margin-top: 8px; } .shrow { display: flex; gap: 8px; } .shrow input { flex: 1; min-width: 0; font: 12.5px ui-monospace, monospace; }
+  .shl { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); } .shl > div { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; } .shl small { display: block; color: var(--muted); }
+  .shl button { padding: 4px 11px; font-size: 13px; }
   #repform { margin-top: 0; padding-bottom: 8px; }
   #repdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #rtitle { overflow-wrap: anywhere; min-width: 0; }
   #repdlg { width: min(1000px, 96vw); } #repdlg[open] { display: flex; flex-direction: column; max-height: 90vh; } #repdlg [hidden], #finddlg [hidden] { display: none !important; }
@@ -271,6 +275,7 @@
     <button id="brename">Rename</button>
     <button id="bzip" title="Make a .zip or .tar.gz of the selected items">Compress&hellip;</button>
     <button id="bunzip" title="Extract the selected archive into a new folder">Extract&hellip;</button>
+    <button id="bshare" title="A download link for the selected file, for someone without a panel account; and the links there are">Share&hellip;</button>
     <button id="bdelete">Delete</button>
     <button id="bprops">Properties</button>
     <span class="sep"></span>
@@ -333,6 +338,27 @@
     <button type="button" id="erclose">OK</button>
   </div>
   <div class="edfoot"><span id="emsg" class="muted"></span> <button type="button" id="erbtn" class="primary" hidden></button> <span id="esafe" class="muted"></span></div>
+</dialog>
+
+<dialog id="shdlg" aria-label="Share by link">
+  <div class="fhead"><h2>Share by link</h2><span class="edgap"></span><button type="button" id="shclose">Close</button></div>
+  <form id="shform">
+    <p>Anyone with the link can download <b id="shname"></b>, without a panel account.</p>
+    <div class="fform">
+      <label>Works for <select id="shhours"><option value="1">1 hour</option><option value="24" selected>1 day</option><option value="168">7 days</option><option value="720">30 days</option></select></label>
+      <label>Downloads <select id="shmost"><option value="1">1</option><option value="5">5</option><option value="20">20</option><option value="0" selected>No limit</option></select></label>
+      <label>Password (optional) <input id="shpw" type="text" autocomplete="off" maxlength="200" spellcheck="false" placeholder="at least 6 characters"></label>
+      <button class="primary" id="shgo">Make the link</button>
+    </div>
+    <p class="muted">It shares a copy of the file as it is now. The person needs to be able to reach this panel&rsquo;s address, so on a home or office network it works only there or over your VPN.</p>
+  </form>
+  <div id="shnew" class="shnew" hidden>
+    <p><b>Copy it now: it is not shown again.</b> <span id="shwarn"></span></p>
+    <div class="shrow"><input id="shurl" type="text" readonly aria-label="The link"> <button type="button" class="primary" id="shcopy">Copy</button></div>
+  </div>
+  <p id="shmsg" class="muted fmsg" role="status"></p>
+  <h3>Shared now</h3>
+  <div id="shlist"></div>
 </dialog>
 
 <dialog id="zipdlg" aria-label="Compress">

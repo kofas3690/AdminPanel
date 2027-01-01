@@ -1021,6 +1021,64 @@ $("bpaste").onclick = paste;
 $("brename").onclick = renameSel;
 $("bdelete").onclick = deleteSel;
 
+/* ---------------- 7.9.132: share a file by link ---------------- */
+let SHP = "";                                          // the file the open window would share
+async function openShare() {
+  const sel = selected(), f = sel.length === 1 && sel[0].type === "file" ? sel[0] : null;
+  SHP = f ? join(S.path, f.name) : "";
+  $("shform").hidden = !f; $("shname").textContent = f ? f.name : ""; $("shpw").value = ""; $("shnew").hidden = true; $("shurl").value = "";
+  $("shmsg").textContent = f ? "" : "To share a file, select one first.";
+  $("shdlg").showModal(); await listShares();
+}
+$("bshare").onclick = openShare;
+$("shclose").onclick = () => $("shdlg").close();
+$("shdlg").addEventListener("close", () => { $("shurl").value = ""; $("shpw").value = ""; });
+const dayTime = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+function shownLink(token) {
+  $("shurl").value = `${location.origin}/share.html#${token}`; $("shnew").hidden = false;
+  $("shwarn").textContent = /^(localhost|127\.|\[::1\])/.test(location.hostname) ? "This address works only on this computer: open the panel at its network address and make the link there." : "";
+  $("shurl").focus(); $("shurl").select();
+}
+$("shcopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("shurl").value); $("shmsg").textContent = "Copied."; } catch (e) { $("shurl").select(); $("shmsg").textContent = "Press Ctrl+C to copy it."; }
+};
+$("shform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("shgo").disabled = true; $("shmsg").textContent = "Copying the file\u2026";
+  try {
+    const r = await post("links", { path: SHP, hours: +$("shhours").value, most: +$("shmost").value, password: $("shpw").value });
+    if (!r.ok) { $("shmsg").textContent = await errText(r); return; }
+    const d = await r.json();
+    $("shmsg").textContent = d.password ? "Send the password another way than the link." : "";
+    $("shform").hidden = true; shownLink(d.token); await listShares();
+  } finally { $("shgo").disabled = false; }
+});
+async function listShares() {
+  const r = await A("/api/fs/links"), box = $("shlist");
+  if (!r.ok) { box.textContent = await errText(r); return; }
+  const d = await r.json();
+  box.replaceChildren();
+  if (!d.links.length) box.append(el("p", "Nothing is shared by link.", "muted"));
+  for (const x of d.links) {
+    const row = el("div", undefined, "shl"), t = el("div"), again = el("button", "New link"), stop = el("button", "Cancel it", "danger");
+    t.append(el("b", x.name), el("small", x.path), el("small", [fmtSize(x.size), `until ${dayTime(x.expires)}`, `${x.used}${x.most ? " of " + x.most : ""} download${x.used === 1 && !x.most ? "" : "s"}`, x.last ? `last ${dayTime(x.last)}` : "", x.password ? "with a password" : "no password", `by ${x.maker}`].filter(Boolean).join(" \u00b7 ")));
+    again.type = stop.type = "button"; again.title = "Another link for the same file; the one sent before stops working";
+    again.onclick = async () => {
+      if (!confirm(`Make a new link for ${x.name}? The one sent before stops working.`)) return;
+      const q = await A(`/api/fs/links/${x.id}/renew`, { method: "POST" });
+      if (!q.ok) { $("shmsg").textContent = await errText(q); return; }
+      $("shmsg").textContent = `A new link for ${x.name}.`; shownLink((await q.json()).token);
+    };
+    stop.onclick = async () => {
+      if (!confirm(`Cancel the link to ${x.name}? It stops working at once.`)) return;
+      const q = await A(`/api/fs/links/${x.id}`, { method: "DELETE" });
+      $("shmsg").textContent = q.ok ? `${x.name} is not shared any more.` : await errText(q);
+      $("shnew").hidden = true; listShares();
+    };
+    row.append(t, again, stop); box.append(row);
+  }
+}
+
 /* ---------------- 7.9.119: compress and extract ---------------- */
 // Done on the server by its own python3, as the account (or root, with sudo). Extract always makes a new folder, after
 // showing what is inside; an archive with anything that would land outside it, or device files, is not extracted.
@@ -1941,7 +1999,7 @@ $("main").addEventListener("contextmenu", (e) => {
     const sel = selected(), one = sel.length === 1;
     const items = [];
     if (one) items.push(["Open", () => openEntry(sel[0])]);
-    if (one && sel[0].type === "file") items.push(["Edit", () => openEditor(sel[0].name)], ["Download", () => download(sel[0].name)], ["Copy download link", () => copyLink(sel[0].name)]);
+    if (one && sel[0].type === "file") items.push(["Edit", () => openEditor(sel[0].name)], ["Download", () => download(sel[0].name)], ["Copy download link", () => copyLink(sel[0].name)], ["Share by link\u2026", openShare]);
     if (one && sel[0].type === "file") items.push(["Versions\u2026", async () => { await openEditor(sel[0].name); if ($("editor").open && !$("ehistbtn").hidden) openHistory(); }]);
     items.push("-", ["Cut", () => clipSet("cut")], ["Copy", () => clipSet("copy")]);
     if (S.clip && S.clip.user === S.user && one && isDirEntry(sel[0])) items.push(["Paste into folder", async () => { await go(join(S.path, sel[0].name)); paste(); }]);

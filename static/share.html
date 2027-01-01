@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Shared file</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<style>
+  .sh h1 { overflow-wrap: anywhere; font-size: 20px; } .sh [hidden] { display: none !important; }
+  .sh form { margin-top: 14px; } .sh #said { overflow-wrap: anywhere; }
+</style>
+<body class="login">
+<main class="login-card sh">
+  <h1 id="name">Shared file</h1>
+  <p class="muted" id="about">Looking&hellip;</p>
+  <form id="f" hidden>
+    <label id="pwl" hidden>Password <input id="pw" type="password" autocomplete="off" maxlength="200"></label>
+    <button class="primary" id="go">Download</button>
+  </form>
+  <p id="said" role="status"></p>
+  <p class="muted" style="font-size:12px;margin-top:14px">Only open files from people you trust.</p>
+</main>
+<script src="/page/share.js"></script>

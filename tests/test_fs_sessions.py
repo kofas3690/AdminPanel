@@ -107,7 +107,7 @@ check(e is not None and e.status_code == 409 and "stopped answering" in e.detail
 check(fs.OPEN_TIMEOUT + fs.IO_TIMEOUT < 60, f"the panel answers before nginx's 60 s ({fs.OPEN_TIMEOUT} + {fs.IO_TIMEOUT})")
 from pathlib import Path
 ngx = Path("packaging/files/usr/share/adminpanel/nginx/adminpanel-upload.conf").read_text()
-blk = ngx[ngx.index("location ~ ^/api/fs/(copy|move|delete|info)$"):]
+blk = ngx[ngx.index("location ~ ^/api/fs/(copy|move|delete|info|links)$"):]
 check("proxy_read_timeout 900s" in blk and fs.run.__defaults__[0] < 900, "copy, move, delete and a folder's size: nginx waits 900 s, the panel 840 s")
 cl = Client(); c = conn(cl)
 with fs.sftp_for(c) as s:

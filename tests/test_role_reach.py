@@ -99,6 +99,7 @@ check(answered > 150 and not leaks, f"{answered} readable answers to a viewer an
 
 # 2. the changes a viewer can make are known
 REVIEWED = {
+    ("POST", "/api/share/open"), ("POST", "/api/share/start"),       # 7.9.132: for whoever has a shared link, signed in or not
     ("POST", "/api/backup/contents"),
     ("PUT", "/api/firstrun"),
     ("POST", "/api/firstrun/asked"),
