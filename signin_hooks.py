@@ -239,8 +239,9 @@ def clock():
     return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
 
 
-def send_all(subject, text):
-    """Send to every channel that is on. Returns the list of channel names that worked; raises nothing."""
+def send_all(subject, text, failed="signin_notice_failed"):
+    """Send to every channel that is on. Returns the list of channel names that worked; raises nothing. failed: the name
+    in the audit log when a channel does not take it."""
     import mailer, chatalerts
     done, errors = [], []
     mc = mailer.get()
@@ -259,7 +260,7 @@ def send_all(subject, text):
         except chatalerts.ChatError as e:
             errors.append(name + ": " + str(e))
     if errors:
-        audit("system", "-", "signin_notice_failed", error="; ".join(errors)[:300])
+        audit("system", "-", failed, error="; ".join(errors)[:300])
     return done
 
 

@@ -9,16 +9,19 @@
   no longer an administrator; the copy is deleted then. All of these answer the same, so a guess learns nothing.
 - With a password, ten wrong ones in a row stop the link for 15 minutes.
 - The download itself is an address that works once, for a minute.
+- 7.9.133: a message by the alert channels that are on (email and chat): when the file is downloaded, for a link that asks
+  for it, the first at once and then at most one every ten minutes, with all of them in it; and, for every link, when wrong
+  passwords have paused it, at most one every six hours. Sending never delays or stops a download.
 Making, seeing and cancelling links is for administrators (/api/fs/links). The panel's list of allowed addresses, where it
 is on, holds for shared links too."""
-import hashlib, os, re, secrets, shutil, threading, time
+import hashlib, os, re, secrets, shutil, socket, threading, time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from argon2 import PasswordHasher
 from argon2.exceptions import Argon2Error, InvalidHashError
 from urllib.parse import quote
-import auth, fs, roles, store
+import auth, fs, roles, signin_hooks as hooks, signinnotice, store
 from auth import current_user
 from audit import audit
 from fs import Conn, conn_dep
@@ -33,18 +36,23 @@ LEAVE_FREE = 1024 ** 3                               # disk space that stays fre
 MOST_HOURS = 30 * 24
 TRIES, PAUSE = 10, 15 * 60
 TICKET = 60
+TELL_EVERY, GUESS_EVERY = 10 * 60, 6 * 3600          # seconds between messages about one link
 GONE = "This link does not work. It may have ended or been cancelled. Ask the person who sent it for a new one."
 ph = PasswordHasher()
 _lock = threading.RLock()
 _wrong = {}                                          # link id -> [wrong passwords in a row, paused until]
+_news, _guessed = {}, {}                             # link id -> downloads to tell about; -> when guessing was last told
+_nlock = threading.Lock()
 _tickets = {}                                        # one-time download address -> (link id, until)
 
 with store._lock:
     store._conn.execute("CREATE TABLE IF NOT EXISTS share_links (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, name TEXT NOT NULL, path TEXT NOT NULL, "
                         "account TEXT NOT NULL, size INTEGER NOT NULL, made INTEGER NOT NULL, maker TEXT NOT NULL, expires INTEGER NOT NULL, "
                         "password TEXT NOT NULL, most INTEGER NOT NULL, used INTEGER NOT NULL, last INTEGER NOT NULL)")
+    if "tell" not in [x[1] for x in store._conn.execute("PRAGMA table_info(share_links)")]:      # 7.9.133
+        store._conn.execute("ALTER TABLE share_links ADD COLUMN tell INTEGER NOT NULL DEFAULT 0")
     store._conn.commit()
-COLS = ("id", "token", "name", "path", "account", "size", "made", "maker", "expires", "password", "most", "used", "last")
+COLS = ("id", "token", "name", "path", "account", "size", "made", "maker", "expires", "password", "most", "used", "last", "tell")
 
 
 def sql(q, a=()):
@@ -107,15 +115,69 @@ def start():
     threading.Thread(target=loop, daemon=True, name="sharelinks").start()
 
 
+# ---------------- messages (7.9.133) ----------------
+def send(subject, text):
+    hooks.send_all(f"[{socket.gethostname()}] {subject}", text + "\nTo cancel it or make a new link: File manager, Share.\n", failed="share_link_message_failed")
+
+
+def downloaded(r, ip, last):
+    """One more download of r (its row, already counted)."""
+    with _nlock:
+        now = time.time()
+        for k in [k for k, v in _news.items() if not v["got"] and v["after"] < now]:
+            _news.pop(k)
+        n = _news.setdefault(r["id"], {"got": [], "after": 0, "count": 0})
+        n["count"] += 1
+        n["r"], n["last"] = r, last
+        n["got"] = (n["got"] + [f"{hooks.clock()} from {hooks.clean(ip, 64)}"])[-20:]
+        if n["count"] > 1:
+            return                                   # a message is on its way already
+        t = threading.Timer(max(0, n["after"] - now), tell_downloads, [r["id"]])
+    t.daemon = True
+    t.start()
+
+
+def tell_downloads(i):
+    with _nlock:
+        n = _news[i]
+        r, got, count, last = n["r"], n["got"], n["count"], n["last"]
+        n.update(got=[], count=0, after=time.time() + TELL_EVERY)
+    name = hooks.clean(r["name"], 120)
+    lines = [f"{name} was downloaded {'once' if count == 1 else f'{count} times'} with its shared link:"]
+    lines += ["  " + g for g in got] + ([f"  and {count - len(got)} before these"] if count > len(got) else [])
+    lines += ["", f"File: {hooks.clean(r['path'], 400)}", f"Shared by: {hooks.clean(r['maker'], 64)}",
+              f"Downloads so far: {r['used']}" + (f" of {r['most']}" if r["most"] else "")]
+    if last:
+        lines.append("That was the last one it allowed, so the link has ended.")
+    send(f"{name} was downloaded" + (f" ({count} times)" if count > 1 else ""), "\n".join(lines))
+
+
+def guessing(r, ip):
+    """Wrong passwords have just paused r's link."""
+    now = time.time()
+    with _nlock:
+        for k in [k for k, v in _guessed.items() if now - v > GUESS_EVERY]:
+            _guessed.pop(k)
+        if r["id"] in _guessed:
+            return
+        _guessed[r["id"]] = now
+    name = hooks.clean(r["name"], 120)
+    text = (f"Someone typed {TRIES} wrong passwords in a row for the shared link to {name}, the last one at {hooks.clock()} from {hooks.clean(ip, 64)}.\n"
+            f"The link is paused for {PAUSE // 60} minutes each time this happens. Nothing was downloaded with those tries.\n\n"
+            f"File: {hooks.clean(r['path'], 400)}\nShared by: {hooks.clean(r['maker'], 64)}\n\n"
+            "If it was not the person you sent it to, the link has reached someone else: cancel it, or make a new one.")
+    threading.Thread(target=send, args=(f"Wrong passwords for the shared file {name}", text), daemon=True, name="sharelink-message").start()
+
+
 # ---------------- for administrators ----------------
 def shown(r):
-    return {**{k: r[k] for k in ("id", "name", "path", "account", "size", "made", "maker", "expires", "most", "used", "last")}, "password": bool(r["password"])}
+    return {**{k: r[k] for k in ("id", "name", "path", "account", "size", "made", "maker", "expires", "most", "used", "last")}, "password": bool(r["password"]), "tell": bool(r["tell"])}
 
 
 @router.get("")
 def links(user: str = Depends(current_user)):
     sweep()
-    return {"links": [shown(r) for r in sql("SELECT * FROM share_links ORDER BY made DESC")]}
+    return {"links": [shown(r) for r in sql("SELECT * FROM share_links ORDER BY made DESC")], "channels": signinnotice.channels()}
 
 
 class ShareBody(BaseModel):
@@ -124,6 +186,7 @@ class ShareBody(BaseModel):
     hours: int = Field(default=24, ge=1, le=MOST_HOURS)
     most: int = Field(default=0, ge=0, le=1000)      # downloads; 0: no limit
     password: str = Field(default="", max_length=200)
+    tell: bool = False                               # 7.9.133: a message when it is downloaded
 
 
 @router.post("")
@@ -153,7 +216,7 @@ def share(body: ShareBody, request: Request, c: Conn = Depends(conn_dep), panel_
                 out.write(chunk)
         now = int(time.time())
         r = dict(zip(COLS, (i, digest(token), p.rsplit("/", 1)[-1], p, c.user, got, now, panel_user, now + body.hours * 3600,
-                            ph.hash(body.password) if body.password else "", body.most, 0, 0)))
+                            ph.hash(body.password) if body.password else "", body.most, 0, 0, int(body.tell))))
         sql(f"INSERT INTO share_links ({', '.join(COLS)}) VALUES ({', '.join('?' * len(COLS))})", tuple(r[k] for k in COLS))      # nosec B608: fixed names
         done = True
     except HTTPException:
@@ -168,7 +231,7 @@ def share(body: ShareBody, request: Request, c: Conn = Depends(conn_dep), panel_
                 pass
         if not done:
             copy_of(i).unlink(missing_ok=True)
-    audit(panel_user, request.client.host, "share_link", target=fs.who(c), path=p, bytes=got, link=i[:8], hours=body.hours, most=body.most, password=bool(body.password))
+    audit(panel_user, request.client.host, "share_link", target=fs.who(c), path=p, bytes=got, link=i[:8], hours=body.hours, most=body.most, password=bool(body.password), tell=body.tell)
     return {**shown(r), "token": token}
 
 
@@ -190,6 +253,20 @@ def renew(i: str, request: Request, panel_user: str = Depends(current_user)):
             _tickets.pop(k, None)
     audit(panel_user, request.client.host, "share_link_new", path=r["path"], link=i[:8])
     return {**shown(r), "token": token}
+
+
+class TellBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tell: bool
+
+
+@router.put("/{i}")
+def set_tell(i: str, body: TellBody, request: Request, panel_user: str = Depends(current_user)):
+    """7.9.133: whether a message is sent when it is downloaded."""
+    r = one(i)
+    sql("UPDATE share_links SET tell=? WHERE id=?", (int(body.tell), i))
+    audit(panel_user, request.client.host, "share_link_tell", path=r["path"], link=i[:8], tell=body.tell)
+    return shown({**r, "tell": int(body.tell)})
 
 
 @router.delete("/{i}")
@@ -238,6 +315,8 @@ def start_download(body: Token, request: Request):
                 n += 1
                 _wrong[r["id"]] = [0, time.time() + PAUSE] if n >= TRIES else [n, 0]
                 audit("", request.client.host, "share_link_wrong_password", link=r["id"][:8], path=r["path"], paused=n >= TRIES)
+                if n >= TRIES:
+                    guessing(r, request.client.host)
                 raise HTTPException(403, "That is not the password")
     now = time.time()
     with _lock:
@@ -264,6 +343,8 @@ def get(ticket: str, name: str, request: Request):
         if last:
             end(i)                                   # the open file is still read to its end
     audit("", request.client.host, "share_link_download", link=i[:8], path=r["path"], by=r["maker"], number=r["used"] + 1, **({"last": True} if last else {}))
+    if r["tell"]:
+        downloaded({**r, "used": r["used"] + 1}, request.client.host, last)
 
     def gen():
         with f:

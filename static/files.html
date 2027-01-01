@@ -109,7 +109,7 @@
   #shdlg { width: min(860px, 96vw); } #shdlg [hidden] { display: none !important; } #shdlg h3 { margin: 14px 0 6px; font-size: 15px; } #shdlg p { overflow-wrap: anywhere; }
   .shnew { border: 1px solid var(--ok); border-radius: 10px; padding: 4px 14px 14px; margin-top: 8px; } .shrow { display: flex; gap: 8px; } .shrow input { flex: 1; min-width: 0; font: 12.5px ui-monospace, monospace; }
   .shl { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); } .shl > div { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; } .shl small { display: block; color: var(--muted); }
-  .shl button { padding: 4px 11px; font-size: 13px; }
+  .shl button { padding: 4px 11px; font-size: 13px; } .shl label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; } .shtell { display: block; margin: 10px 0 0; }
   #repform { margin-top: 0; padding-bottom: 8px; }
   #repdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #rtitle { overflow-wrap: anywhere; min-width: 0; }
   #repdlg { width: min(1000px, 96vw); } #repdlg[open] { display: flex; flex-direction: column; max-height: 90vh; } #repdlg [hidden], #finddlg [hidden] { display: none !important; }
@@ -350,6 +350,7 @@
       <label>Password (optional) <input id="shpw" type="text" autocomplete="off" maxlength="200" spellcheck="false" placeholder="at least 6 characters"></label>
       <button class="primary" id="shgo">Make the link</button>
     </div>
+    <label class="shtell"><input type="checkbox" id="shtell"> Send me a message when it is downloaded <span id="shch" class="muted"></span></label>
     <p class="muted">It shares a copy of the file as it is now. The person needs to be able to reach this panel&rsquo;s address, so on a home or office network it works only there or over your VPN.</p>
   </form>
   <div id="shnew" class="shnew" hidden>

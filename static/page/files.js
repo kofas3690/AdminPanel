@@ -1028,7 +1028,9 @@ async function openShare() {
   SHP = f ? join(S.path, f.name) : "";
   $("shform").hidden = !f; $("shname").textContent = f ? f.name : ""; $("shpw").value = ""; $("shnew").hidden = true; $("shurl").value = "";
   $("shmsg").textContent = f ? "" : "To share a file, select one first.";
-  $("shdlg").showModal(); await listShares();
+  $("shtell").checked = false; $("shch").textContent = "";
+  $("shdlg").showModal(); const ch = await listShares();
+  if (ch) { $("shtell").checked = ch.length > 0; $("shch").textContent = ch.length ? `(by ${ch.map((c) => ({ telegram: "Telegram", whatsapp: "WhatsApp" })[c] || c).join(" and ")})` : "(no email or chat is set up yet: do that on the Alerts page)"; }
 }
 $("bshare").onclick = openShare;
 $("shclose").onclick = () => $("shdlg").close();
@@ -1046,7 +1048,7 @@ $("shform").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("shgo").disabled = true; $("shmsg").textContent = "Copying the file\u2026";
   try {
-    const r = await post("links", { path: SHP, hours: +$("shhours").value, most: +$("shmost").value, password: $("shpw").value });
+    const r = await post("links", { path: SHP, hours: +$("shhours").value, most: +$("shmost").value, password: $("shpw").value, tell: $("shtell").checked });
     if (!r.ok) { $("shmsg").textContent = await errText(r); return; }
     const d = await r.json();
     $("shmsg").textContent = d.password ? "Send the password another way than the link." : "";
@@ -1055,7 +1057,7 @@ $("shform").addEventListener("submit", async (e) => {
 });
 async function listShares() {
   const r = await A("/api/fs/links"), box = $("shlist");
-  if (!r.ok) { box.textContent = await errText(r); return; }
+  if (!r.ok) { box.textContent = await errText(r); return null; }
   const d = await r.json();
   box.replaceChildren();
   if (!d.links.length) box.append(el("p", "Nothing is shared by link.", "muted"));
@@ -1075,8 +1077,15 @@ async function listShares() {
       $("shmsg").textContent = q.ok ? `${x.name} is not shared any more.` : await errText(q);
       $("shnew").hidden = true; listShares();
     };
-    row.append(t, again, stop); box.append(row);
+    const tl = el("label"), ck = el("input"); ck.type = "checkbox"; ck.checked = x.tell; tl.title = "Send a message when it is downloaded"; tl.append(ck, "Message me");
+    ck.onchange = async () => {
+      const q = await A(`/api/fs/links/${x.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ tell: ck.checked }) });
+      if (!q.ok) ck.checked = !ck.checked;
+      $("shmsg").textContent = !q.ok ? await errText(q) : !ck.checked ? `No messages about ${x.name}.` : d.channels.length ? `You get a message when ${x.name} is downloaded.` : "It is on, but no email or chat is set up yet: do that on the Alerts page.";
+    };
+    row.append(t, tl, again, stop); box.append(row);
   }
+  return d.channels;
 }
 
 /* ---------------- 7.9.119: compress and extract ---------------- */
