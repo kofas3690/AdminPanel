@@ -212,7 +212,7 @@ def together(c, request, panel_user, jobs, force):
     if not bad and not note and not force:
         ok, text, _ = fs._check(c, chk[2], jobs[0][0])
         if not ok:
-            bad = {"why": f"{chk[1]} found a problem with the new text, so all {len(jobs)} files were put back.", "check": chk[1], "output": text, "force": True}
+            bad = {"why": f"{chk[1]} found a problem with the new text, so " + ("the old text was put back." if len(jobs) == 1 else f"all {len(jobs)} files were put back."), "check": chk[1], "output": text, "force": True}
     if bad:
         with fs.sftp_for(c) as s:
             for r in done:

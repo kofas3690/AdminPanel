@@ -111,6 +111,13 @@
   .shl { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); } .shl > div { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; } .shl small { display: block; color: var(--muted); }
   .shl button { padding: 4px 11px; font-size: 13px; } .shl label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; } .shtell { display: block; margin: 10px 0 0; }
   #repform { margin-top: 0; padding-bottom: 8px; }
+  #cmpdlg { width: min(1300px, 97vw); } #cmpdlg[open] { display: flex; flex-direction: column; max-height: 94vh; } #cmpdlg [hidden] { display: none !important; }
+  #cmpdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #cmpdlg .fchk { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; } #cmpview { flex: 1; min-height: 160px; } #cmpview table { min-width: 680px; } #cmpdlg > :not(#cmpview) { flex-shrink: 0; }
+  #cmpview th { overflow-wrap: anywhere; z-index: 1; } #cmpview td.m { padding: 1px 2px; text-align: center; white-space: nowrap; user-select: none; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+  #cmpview td.m button { padding: 0 7px; font: 600 12px/1.5 system-ui, sans-serif; min-height: 0; border-radius: 6px; } #cmpview td.m button.on { background: var(--accent); color: #fff; }
+  #cmpview mark { background: rgba(255, 190, 60, .38); color: inherit; border-radius: 2px; } #cmpview tr.first td { border-top: 1px solid var(--line); }
+  #cmpview tr td.into { background: color-mix(in srgb, var(--accent) 24%, transparent) !important; } #cmpview td.goes { text-decoration: line-through; opacity: .55; }
+  #cmpout { white-space: pre-wrap; overflow: auto; max-height: 22vh; font-size: 12px; margin: 4px 0; } .cmpacts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; } .cmpacts .edgap { flex: 1; }
   #repdlg .fhead { flex-wrap: wrap; row-gap: 8px; } #rtitle { overflow-wrap: anywhere; min-width: 0; }
   #repdlg { width: min(1000px, 96vw); } #repdlg[open] { display: flex; flex-direction: column; max-height: 90vh; } #repdlg [hidden], #finddlg [hidden] { display: none !important; }
   .rlist section { border-bottom: 1px solid var(--line); padding: 10px 14px; } .rlist section:last-child { border-bottom: 0; }
@@ -275,6 +282,7 @@
     <button id="brename">Rename</button>
     <button id="bzip" title="Make a .zip or .tar.gz of the selected items">Compress&hellip;</button>
     <button id="bunzip" title="Extract the selected archive into a new folder">Extract&hellip;</button>
+    <button id="bcmp" title="Two files side by side: select two, or select one, press this, then do the same with the other in any folder">Compare&hellip;</button>
     <button id="bshare" title="A download link for the selected file, for someone without a panel account; and the links there are">Share&hellip;</button>
     <button id="bdelete">Delete</button>
     <button id="bprops">Properties</button>
@@ -338,6 +346,26 @@
     <button type="button" id="erclose">OK</button>
   </div>
   <div class="edfoot"><span id="emsg" class="muted"></span> <button type="button" id="erbtn" class="primary" hidden></button> <span id="esafe" class="muted"></span></div>
+</dialog>
+
+<dialog id="cmpdlg" aria-label="Compare two files">
+  <div class="fhead"><h2>Compare two files</h2><span class="edgap"></span>
+    <label class="fchk"><input type="checkbox" id="cmpspace"> Ignore spaces</label>
+    <button type="button" id="cmpswap" title="The left file to the right, and the right one to the left">Swap sides</button>
+    <button type="button" id="cmpagain" title="Read both files again">Refresh</button>
+    <button type="button" id="cmpclose">Close</button></div>
+  <p id="cmpinfo" class="muted fmsg"></p>
+  <div id="cmpview" class="ehdiff"></div>
+  <p id="cmpmsg" class="fmsg" role="status"></p>
+  <pre id="cmpout" hidden></pre>
+  <div class="cmpacts">
+    <button type="button" id="cmpallb">Copy all to the right &rarr;</button>
+    <button type="button" id="cmpalla">&larr; Copy all to the left</button>
+    <button type="button" id="cmpnone">Clear</button>
+    <span class="edgap"></span>
+    <button type="button" id="cmpundo" hidden>Undo</button>
+    <button type="button" id="cmpsave" class="primary">Save</button>
+  </div>
 </dialog>
 
 <dialog id="shdlg" aria-label="Share by link">

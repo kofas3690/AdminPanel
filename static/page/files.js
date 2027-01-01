@@ -386,6 +386,7 @@ function paintSel() {
   $("bpaste").disabled = !(S.clip && S.clip.user === S.user);
   $("brename").disabled = n !== 1; $("bdelete").disabled = !n; $("bprops").disabled = n > 1;
   $("bzip").disabled = !n;                                  // 7.9.119
+  $("bcmp").disabled = !(n && n < 3 && sel.every((e) => e.type === "file"));      // 7.9.134
   $("bunzip").disabled = !(n === 1 && isArchive(sel[0]));
 }
 
@@ -1020,6 +1021,160 @@ $("bcopy").onclick = () => clipSet("copy");
 $("bpaste").onclick = paste;
 $("brename").onclick = renameSel;
 $("bdelete").onclick = deleteSel;
+
+/* ---------------- 7.9.134: compare two files ---------------- */
+// Arrows mark the changes to copy; nothing is written before Save, so a file is saved (and its old version kept) once.
+let CMPPICK = null, CP = null;                         // the file picked to compare with the next one; the comparison shown
+const cmpReady = (name) => !!CMPPICK && CMPPICK.user === S.user && CMPPICK.path !== join(S.path, name);
+function compareSel() {
+  const sel = selected();
+  if (sel.length === 2) { openCompare(join(S.path, sel[0].name), join(S.path, sel[1].name)); return; }
+  if (sel.length !== 1) return;
+  const p = join(S.path, sel[0].name);
+  if (cmpReady(sel[0].name)) { const a = CMPPICK.path; CMPPICK = null; openCompare(a, p); return; }
+  CMPPICK = { user: S.user, path: p };
+  status(`${sel[0].name} is picked. Now select the other file, in any folder, and press Compare.`);
+}
+$("bcmp").onclick = compareSel;
+const cmpPost = (op, body) => A(U("compare" + op), { method: "POST", headers: JSON_H, body: JSON.stringify(body) });
+function cmpSay(t, bad) { $("cmpmsg").textContent = t; $("cmpmsg").className = "fmsg " + (bad ? "crit" : "muted"); }
+function openCompare(a, b) {
+  CP = { a, b, d: null, to: new Map(), undo: [], busy: false };
+  $("cmpspace").checked = false; $("cmpview").replaceChildren(); $("cmpundo").hidden = true; cmpSay("");
+  $("cmpdlg").showModal(); loadCompare();
+}
+async function loadCompare() {
+  const me = CP, top = $("cmpview").scrollTop;
+  me.to.clear(); $("cmpout").hidden = true; $("cmpinfo").textContent = "Comparing\u2026"; cmpCount();
+  const r = await cmpPost("", { a: me.a, b: me.b, space: $("cmpspace").checked });
+  if (CP !== me) return;
+  if (!r.ok) { me.d = null; $("cmpview").replaceChildren(el("div", await errText(r), "empty")); $("cmpinfo").textContent = ""; cmpCount(); return; }
+  me.d = await r.json();
+  drawCompare(); $("cmpview").scrollTop = top;
+}
+const nch = (n) => `${n.toLocaleString()} change${n === 1 ? "" : "s"}`;
+function cmpNotes(d) {
+  const nl = (x) => (x.crlf ? "Windows (CRLF)" : "Linux (LF)"), out = [];
+  if (d.a.lines && d.b.lines && d.a.crlf !== d.b.crlf) out.push(`Line endings differ: ${nl(d.a)} on the left, ${nl(d.b)} on the right. Copied lines get those of the file they go to.`);
+  if (d.a.ended !== d.b.ended) out.push(`The ${d.a.ended ? "right" : "left"} file has no line break at its end.`);
+  return out;
+}
+function edges(a, b) {                                  // where two lines start and stop being different
+  let i = 0, j = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  return [i, j];
+}
+function cmpCell(cls, text, edge) {
+  const td = el("td", undefined, cls);
+  if (text == null) return td;
+  if (!edge || (!edge[0] && !edge[1])) { td.append(text); return td; }
+  td.append(text.slice(0, edge[0]), el("mark", text.slice(edge[0], text.length - edge[1])), text.slice(text.length - edge[1]));
+  return td;
+}
+function drawCompare() {
+  const d = CP.d, notes = cmpNotes(d);
+  $("cmpinfo").textContent = d.same ? "" : [d.count ? `${nch(d.count)}: ${d.only_a.toLocaleString()} line${d.only_a === 1 ? "" : "s"} only on the left, ${d.only_b.toLocaleString()} only on the right.` : "", ...notes].filter(Boolean).join(" ");
+  cmpCount();
+  if (!d.count) {
+    $("cmpview").replaceChildren(el("div", d.same ? "The two files are the same." : $("cmpspace").checked ? "The text is the same apart from spaces, line endings or the last line break." : "The text is the same. Only the line endings or the last line break differ.", "empty"));
+    return;
+  }
+  const t = el("table"), cols = el("colgroup"), h = el("tr"), thead = el("thead"), body = el("tbody");
+  for (const w of ["3.6em", "", "5.4em", "3.6em", ""]) { const c = el("col"); if (w) c.style.width = w; cols.append(c); }
+  h.append(el("th", ""), el("th", d.a.path), el("th", ""), el("th", ""), el("th", d.b.path)); thead.append(h);
+  let before = -1;
+  d.groups.forEach((rows, gi) => {
+    const r0 = rows[0];
+    if (gi || (r0.an || r0.bn) > 1) { const g = el("tr", undefined, "gap"), td = el("td", "\u22ef"); td.colSpan = 5; g.append(td); body.append(g); }
+    for (const x of rows) {
+      const first = x.n !== null && x.n !== before, to = x.n === null ? undefined : CP.to.get(x.n), tr = el("tr", undefined, x.op + (first ? " first" : "")), m = el("td", undefined, "m");
+      const edge = x.op === "chg" && !to ? edges(x.a, x.b) : null;
+      let A1 = cmpCell("a", x.a, edge && [...edge]), B1 = cmpCell("b", x.b, edge && [...edge]);
+      if (to === "b") B1 = x.a == null ? cmpCell("b goes", x.b) : cmpCell("b into", x.a);      // as it will be
+      if (to === "a") A1 = x.b == null ? cmpCell("a goes", x.a) : cmpCell("a into", x.b);
+      if (first) {
+        for (const [dir, label, where] of [["a", "\u2190", "left"], ["b", "\u2192", "right"]]) {
+          const b = el("button", label, to === dir ? "on" : ""); b.type = "button"; b.dataset.n = x.n; b.dataset.dir = dir;
+          b.title = to === dir ? "Do not copy this change" : `Copy this change to the ${where}`; b.setAttribute("aria-label", b.title); b.setAttribute("aria-pressed", String(to === dir)); m.append(b);
+        }
+        before = x.n;
+      }
+      tr.append(el("td", x.an == null ? "" : String(x.an), "n"), A1, m, el("td", x.bn == null ? "" : String(x.bn), "n"), B1); body.append(tr);
+    }
+  });
+  t.append(cols, thead, body);
+  $("cmpview").replaceChildren(t);
+  if (d.shown < d.count) $("cmpview").append(el("div", `The first ${nch(d.shown)} are shown. Copy all takes the other ${(d.count - d.shown).toLocaleString()} too.`, "empty"));
+}
+$("cmpview").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b || CP.busy) return;
+  const n = +b.dataset.n, dir = b.dataset.dir, top = $("cmpview").scrollTop;
+  if (CP.to.get(n) === dir) CP.to.delete(n); else CP.to.set(n, dir);
+  drawCompare(); $("cmpview").scrollTop = top; $("cmpview").querySelector(`button[data-n="${n}"][data-dir="${dir}"]`)?.focus({ preventScroll: true });
+});
+const cmpTo = (dir) => [...CP.to].filter(([, x]) => x === dir).map(([n]) => n);
+function cmpCount() {
+  const has = CP.d && CP.d.count && !CP.busy, a = cmpTo("a").length, b = cmpTo("b").length, nm = (p) => p.split("/").pop();
+  $("cmpallb").disabled = $("cmpalla").disabled = !has; $("cmpnone").disabled = !has || !(a + b);
+  $("cmpsave").disabled = !has || !(a + b); $("cmpswap").disabled = $("cmpagain").disabled = $("cmpspace").disabled = $("cmpundo").disabled = CP.busy;
+  $("cmpsave").textContent = !(a + b) ? "Save" : a && b ? "Save both files" : `Save ${nch(a + b)} to ${nm(a ? CP.a : CP.b)}`;
+}
+function cmpAll(dir) { CP.to.clear(); if (dir) for (let n = 0; n < CP.d.count; n++) CP.to.set(n, dir); const top = $("cmpview").scrollTop; drawCompare(); $("cmpview").scrollTop = top; }
+$("cmpallb").onclick = () => cmpAll("b"); $("cmpalla").onclick = () => cmpAll("a"); $("cmpnone").onclick = () => cmpAll("");
+const cmpLose = () => !CP.to.size || confirm("The changes marked to copy are not saved yet. Go on without them?");
+$("cmpagain").onclick = () => { if (cmpLose()) { cmpSay(""); loadCompare(); } };
+$("cmpspace").onchange = () => { if (cmpLose()) loadCompare(); else $("cmpspace").checked = !$("cmpspace").checked; };
+$("cmpswap").onclick = () => { if (!cmpLose()) return; [CP.a, CP.b] = [CP.b, CP.a]; $("cmpview").scrollTop = 0; loadCompare(); };
+$("cmpclose").onclick = () => { if (!CP.busy && cmpLose()) $("cmpdlg").close(); };
+$("cmpdlg").addEventListener("cancel", (e) => { if (CP.busy || !cmpLose()) e.preventDefault(); });
+function cmpReload(ok) {                                // a service whose checked settings changed can be reloaded here
+  for (const [name, path] of new Map(ok.filter((x) => x.reload).map((x) => [x.reload.name, x.path]))) {
+    const b = el("button", `Reload ${name}`); b.type = "button";
+    b.onclick = async () => {
+      b.disabled = true;
+      const r = await A(U("reload"), { method: "POST", headers: JSON_H, body: JSON.stringify({ path }) });
+      b.replaceWith(el("span", r.ok ? (await r.json()).message : await errText(r)));
+    };
+    $("cmpmsg").append(" ", b);
+  }
+}
+async function cmpWrite(send, done) {
+  const me = CP;
+  me.busy = true; cmpCount(); cmpSay("Saving\u2026"); $("cmpout").hidden = true;
+  let res = null;
+  try {
+    const r = await send();
+    if (!r.ok) cmpSay(await errText(r), true); else res = (await r.json()).results;
+  } catch (e) { cmpSay("The panel could not be reached. Press Refresh to see how the files are now.", true); }
+  me.busy = false;
+  if (!res) { cmpCount(); return null; }
+  const ok = res.filter((x) => x.ok), bad = res.filter((x) => !x.ok), nm = (x) => x.path.split("/").pop();
+  if (ok.length) { await loadCompare(); refresh(); } else cmpCount();
+  cmpSay([ok.length ? `${done} ${ok.map(nm).join(" and ")}.` : "", ...bad.map((x) => `${nm(x)} was not changed: ${x.why}`), ...ok.map((x) => x.note)].filter(Boolean).join(" "), !!bad.length);
+  const out = bad.map((x) => x.output).filter(Boolean)[0];
+  $("cmpout").textContent = out || ""; $("cmpout").hidden = !out;
+  cmpReload(ok);
+  return res;
+}
+async function cmpSave(force) {
+  const d = CP.d, body = { a: CP.a, b: CP.b, space: $("cmpspace").checked, version_a: d.a.version, version_b: d.b.version, to_a: cmpTo("a"), to_b: cmpTo("b"), force };
+  const res = await cmpWrite(() => cmpPost("/save", body), "The old version is kept. Saved");
+  if (!res) return;
+  const ok = res.filter((x) => x.ok);
+  if (ok.length) { CP.undo = ok.map((x) => ({ path: x.path, version: x.version, id: x.id })); $("cmpundo").hidden = false; }
+  else if (res.some((x) => x.force)) {
+    const b = el("button", "Save anyway", "danger"); b.type = "button";
+    b.onclick = () => { if (confirm("Save although the check found a problem? The service may not start with it.")) cmpSave(true); };
+    $("cmpmsg").append(" ", b);
+  }
+}
+$("cmpsave").onclick = () => cmpSave(false);
+$("cmpundo").onclick = async () => {
+  if (!cmpLose()) return;
+  const res = await cmpWrite(() => repPost("/undo", { files: CP.undo }), "Put back");
+  if (res && res.some((x) => x.ok)) { CP.undo = []; $("cmpundo").hidden = true; }
+};
 
 /* ---------------- 7.9.132: share a file by link ---------------- */
 let SHP = "";                                          // the file the open window would share
@@ -2010,6 +2165,8 @@ $("main").addEventListener("contextmenu", (e) => {
     if (one) items.push(["Open", () => openEntry(sel[0])]);
     if (one && sel[0].type === "file") items.push(["Edit", () => openEditor(sel[0].name)], ["Download", () => download(sel[0].name)], ["Copy download link", () => copyLink(sel[0].name)], ["Share by link\u2026", openShare]);
     if (one && sel[0].type === "file") items.push(["Versions\u2026", async () => { await openEditor(sel[0].name); if ($("editor").open && !$("ehistbtn").hidden) openHistory(); }]);
+    if (sel.length === 2 && sel.every((e) => e.type === "file")) items.push(["Compare these two\u2026", compareSel]);
+    if (one && sel[0].type === "file") items.push([cmpReady(sel[0].name) ? `Compare with ${CMPPICK.path.split("/").pop()}\u2026` : "Compare with another file", compareSel]);
     items.push("-", ["Cut", () => clipSet("cut")], ["Copy", () => clipSet("copy")]);
     if (S.clip && S.clip.user === S.user && one && isDirEntry(sel[0])) items.push(["Paste into folder", async () => { await go(join(S.path, sel[0].name)); paste(); }]);
     items.push("-");
